@@ -118,6 +118,7 @@ type MapResponse = {
 | エンドポイント | 用途 | ドメイン |
 |---|---|---|
 | `GET /api/metrics` | **メトリクス・カタログ**（機械可読・自己記述）| `domain/metrics` |
+| `GET /api/guide` | **使い方ガイド**（このアプリで何ができるか：ひとこと・できること 4 つと例の質問・使われ方・入っていないもの・使い方・データの範囲。説明用ページ `/about`・About・メタ情報と同じ源。AI の「何ができる？」と MCP の `instructions` もここから作る・`docs/261128_fix_PLAN_app_description.md` §5・DB 不要）| `shared/guide` |
 | `GET /api/stations?bbox=…&q=…` | 駅検索・bbox・最寄（`municipality`・`lines`・`nearStation`＋`withinM` などを付けると対象集合の一覧。一覧では `bbox` も絞り込み、近傍なら各駅に起点からの距離 `distM`）| `domain/stations` |
 | `GET /api/stations/:grp` | 駅詳細（指標・年次推移・**年齢別の人口**〔`ageStructure`：全半径 × 2015〜2050 年の 4 区分・2026-11-25〕）| `domain/stations` |
 | `GET /api/stations/:grp/profile?radiusM=…` | **駅周辺のプロフィール**（駅×半径の要点 12 指標〔2026-11-25 に高齢化率〕と**県内・市内での位置**〔順位・駅数・上位◯%〕、性格の目安〔従業者 ÷ 人口と人の密度の規則〕、災害の要約〔事前計算〕、**見ていないこと**。駅詳細の「概要」タブ・AI の `getStationProfile`・MCP の `get_station_profile` が同じものを読む）| `domain/profile` |

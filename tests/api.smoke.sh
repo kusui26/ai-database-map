@@ -52,6 +52,14 @@ get "$BASE/api/metrics" "category=population"
 { [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq -r '[.entries[].category] | unique | .[0]')" = population ]; } &&
   ok "metrics?category=population" || ng "metrics category"
 
+# 3b) guide（使い方ガイド・DB 不要・docs/261128_fix_PLAN_app_description.md §5）
+#     できること 4 つと「試す」の例が返るか。言葉の正しさは tests/guide.test.ts が見ているので、ここは形だけ。
+get "$BASE/api/guide"
+{ [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq '.jobs | length')" = 4 ] &&
+  [ "$(echo "$BODY" | jq -r '.jobs[0].examples[0].id')" = know ] &&
+  [ "$(echo "$BODY" | jq -r '.tagline.longJa | length > 0')" = true ]; } &&
+  ok "guide（できること 4 つ・例の質問）" || ng "guide"
+
 # 4) stations?q=東京
 get "$BASE/api/stations" "q=東京"
 TOKYO_GRP=$(echo "$BODY" | jq -r '.[0].grp')

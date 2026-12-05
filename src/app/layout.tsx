@@ -2,10 +2,12 @@ import type { Metadata, Viewport } from 'next'
 import type { ReactNode } from 'react'
 import { NuqsAdapter } from 'nuqs/adapters/next/app'
 import { SwrProvider } from '@/components/SwrProvider'
+import { appGuide } from '@/shared/guide'
 import './globals.css'
 
-const DESCRIPTION =
-  'オープンデータ（乗降客数・人口・地価・バス・事業所…）を駅×半径で集約し、地図とAIで誰でも使えるようにするWebアプリ。'
+// 題と説明文は使い方ガイドから（説明用ページ・About・AI と同じ言葉・`docs/261128_fix_PLAN_app_description.md` §6.6）。
+const TITLE = appGuide.titleJa
+const DESCRIPTION = appGuide.descriptionJa
 
 // OG/canonical の基点。本番は NEXT_PUBLIC_SITE_URL、Vercel は本番URL、無ければ localhost。
 const SITE_URL =
@@ -17,11 +19,11 @@ const SITE_URL =
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: 'AI Database Map — 駅×半径のオープンデータ地図',
-    template: '%s | AI Database Map',
+    default: TITLE,
+    template: `%s | ${appGuide.appName}`,
   },
   description: DESCRIPTION,
-  applicationName: 'AI Database Map',
+  applicationName: appGuide.appName,
   keywords: [
     'オープンデータ',
     '駅',
@@ -39,13 +41,13 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     locale: 'ja_JP',
-    siteName: 'AI Database Map',
-    title: 'AI Database Map — 駅×半径のオープンデータ地図',
+    siteName: appGuide.appName,
+    title: TITLE,
     description: DESCRIPTION,
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'AI Database Map',
+    title: appGuide.appName,
     description: DESCRIPTION,
   },
 }

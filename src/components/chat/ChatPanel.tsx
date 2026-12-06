@@ -130,6 +130,16 @@ function ChatBody() {
     setInput('')
   }
 
+  // 開いたら送る質問（説明用ページの「試す」・`useTryLink.ts`）。回答を待っている間は待たせておき、送れるときに 1 回だけ
+  // 受け取って送る。受け取れるのは chatStore で 1 回だけなので、効果が 2 回走っても（開発時の StrictMode）二度は送らない。
+  const queuedQuestion = useChatStore((state) => state.queuedQuestion)
+  const takeQueuedQuestion = useChatStore((state) => state.takeQueuedQuestion)
+  useEffect(() => {
+    if (queuedQuestion === null || busy) return
+    const question = takeQueuedQuestion()
+    if (question !== null) send(question)
+  }, [queuedQuestion, busy, takeQueuedQuestion, send])
+
   const resetMap = (): void => {
     void setGrp(null)
     setHighlightedGrps([])

@@ -12,6 +12,7 @@ import { useColoringUrlState } from './map/useColoringUrlState'
 import { useFigureUrl } from './figure/useFigureUrl'
 import { useAlertTarget, useHazardAlerts } from './hazard/useHazardAlerts'
 import { useWarningMode } from './hazard/useWarningMode'
+import { useTryLink } from './chat/useTryLink'
 import { isWarningMode } from '@/domain/hazard/warning-mode'
 import { AppHeader } from './AppHeader'
 import { Fab } from './Fab'
@@ -92,6 +93,8 @@ export function MapShell() {
   useEffect(() => {
     if (window.matchMedia('(min-width: 640px)').matches) setChatOpen(true)
   }, [setChatOpen])
+  // 説明用ページの「試す」（`/?try=`）から来たら、その例の質問をチャットで聞く（携帯でもチャットを開く）。
+  useTryLink()
 
   useEffect(() => {
     if (chatOpen) setChatSeen(true)

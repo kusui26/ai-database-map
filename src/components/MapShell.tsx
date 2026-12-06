@@ -13,6 +13,7 @@ import { useFigureUrl } from './figure/useFigureUrl'
 import { useAlertTarget, useHazardAlerts } from './hazard/useHazardAlerts'
 import { useWarningMode } from './hazard/useWarningMode'
 import { useTryLink } from './chat/useTryLink'
+import { GuideHint } from './guide/GuideHint'
 import { isWarningMode } from '@/domain/hazard/warning-mode'
 import { AppHeader } from './AppHeader'
 import { Fab } from './Fab'
@@ -79,11 +80,12 @@ export function MapShell() {
   const alertTarget = useAlertTarget()
   const { alerts } = useHazardAlerts(alertTarget)
   useWarningMode({ alerts, layerKeys, setLayerKeys })
+  const warning = alerts !== undefined && isWarningMode(alerts.alertLevel)
   // オフラインで効かせるには**オフラインになる前に**落としておくしかない（§8.3）。
   // 現在地に加えて、**警戒中に見ている場所**も落とす——これから通信が切れる側だから。
   useOfflineHazardCache(
     useGeoStore((state) => state.position),
-    alerts !== undefined && isWarningMode(alerts.alertLevel) ? alertTarget : null,
+    warning ? alertTarget : null,
   )
   const geoActive = useGeoStore((state) => state.active)
   const [geoSeen, setGeoSeen] = useState(false)
@@ -126,6 +128,14 @@ export function MapShell() {
       <AppHeader />
       <OfflineBanner />
       <Fab />
+      {/* 携帯の初回の案内（ほかに何か開いているときは出さない・`guide/hint.ts`） */}
+      <GuideHint
+        stationSelected={grp !== null}
+        figureOpen={figure !== null}
+        coloring={coloring !== null}
+        locating={geoActive}
+        warning={warning}
+      />
       {coloring !== null && <ColoringHost />}
       {geoSeen && <CurrentPositionPanel />}
       {detailSeen && <StationDetailPanel />}

@@ -32,6 +32,7 @@ import { ChatMessage } from './ChatMessage'
 import { JumpToLatest } from './JumpToLatest'
 import { viewportOf, type Viewport } from './presentation'
 import { SuggestionChips } from './SuggestionChips'
+import { GuideWelcome } from '@/components/guide/GuideWelcome'
 import { useApplyDetailFocus } from './useApplyDetailFocus'
 import { useApplyMapActions } from './useApplyMapActions'
 import { useCanvasAutoOpen } from './useCanvasAutoOpen'
@@ -39,6 +40,13 @@ import { useChatScroll } from './useChatScroll'
 
 /** 入力の最大文字数（サーバ /api/chat の 500 字上限に合わせる）。 */
 const MAX_INPUT_CHARS = 500
+
+/**
+ * 入力欄の例（どう始めるか・`docs/261128_fix_PLAN_app_description.md` §6.3）。駅名だけでも聞ける。
+ * 計画の文案「駅名か、聞きたいことを入力…」より短くした——最初の画面の文字を前より増やさないため
+ * （ひとこと・できること 4 つ・説明用ページへの入口と合わせて数える・`tests/ui.first-screen.smoke.py`）。
+ */
+const INPUT_PLACEHOLDER_JA = '駅名か、質問を入力…'
 
 function SparkleIcon() {
   return (
@@ -190,10 +198,9 @@ function ChatBody() {
         <div ref={scroll.scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
           <div ref={scroll.contentRef}>
             {!hasMessages ? (
-              <div className="mt-2 space-y-3 px-1">
-                <p className="text-sm leading-relaxed text-slate-500">
-                  駅周辺のデータ（乗降客数、人口、地価、バス停数、事業所数、従業者数）について質問してください。
-                </p>
+              // 最初の画面：ひとこと＋できること 4 つ（言葉はガイドから・`guide/GuideWelcome.tsx`）。
+              <div className="mt-1">
+                <GuideWelcome onPick={send} disabled={busy} />
               </div>
             ) : (
               <Thread messages={messages} busy={busy} viewport={viewport} />
@@ -262,7 +269,7 @@ function ChatBody() {
               }
             }}
             rows={1}
-            placeholder="質問を入力…（例：新宿駅の地価は？）"
+            placeholder={INPUT_PLACEHOLDER_JA}
             aria-label="チャット入力"
             className="max-h-32 min-h-[2.5rem] flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
           />

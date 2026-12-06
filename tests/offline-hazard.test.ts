@@ -55,7 +55,11 @@ describe('オフライン：落ちてはいけない経路が残っている', (
   it('警戒中は、現在地を使っていなくてもメッシュを先に落とす', () => {
     const shell = source('src/components/MapShell.tsx')
     expect(shell).toContain('useOfflineHazardCache')
-    expect(shell).toContain('isWarningMode(alerts.alertLevel) ? alertTarget : null')
+    // 警戒中かは 1 か所で決め（携帯の初回の案内も同じ値で引っ込む・2026-12）、オフラインの先読みに渡す。
+    expect(shell).toContain(
+      'const warning = alerts !== undefined && isWarningMode(alerts.alertLevel)',
+    )
+    expect(shell).toContain('warning ? alertTarget : null')
   })
 
   /**

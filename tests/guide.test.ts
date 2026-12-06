@@ -7,6 +7,8 @@
  *   「物件」「家賃」「治安」「学校」は入っていないもの（`limits`）の行にだけ出る
  * - **分かることはデータにあるものだけ**（計画 §5.1）：書いた言葉の元が、カタログ・災害の図・エリアの要約に実在する
  * - 例の質問と `?try`：ガイドにある id だけを受ける（空・大文字・前後の空白・`__proto__` などは受けない）
+ * - **例の質問は評価の問に入っている**（計画 §5.2）：最初の画面のボタンと「試す」が送る問の答えを、評価で見続ける
+ * - **最初の画面の言葉は前より増やさない**：ひとこと＋できることの名前は、前の 1 文と例のチップ 4 つを超えない
  * - **1 つの源**：ひとことと できることの名前は `guide.ts` にしか書かれていない（画面・メタ情報はガイドから読む）
  */
 
@@ -19,11 +21,14 @@ import {
   exampleForTry,
   guideExamples,
   guideJobIdSchema,
+  primaryExample,
   TRY_PARAM,
   tryHref,
   type AppGuide,
+  type GuideJob,
   type GuideJobId,
 } from '@/shared/guide'
+import { EVAL_CASES } from '@/ai/eval/cases'
 import { catalog } from '@/shared/catalog'
 import { hazardCatalog } from '@/shared/hazard'
 import { areaCatalog } from '@/shared/area-catalog'
@@ -271,6 +276,47 @@ describe('例の質問と ?try（計画 §6.1）', () => {
   })
 })
 
+describe('例の質問は評価の問に入っている（計画 §5.2）', () => {
+  // 最初の画面のボタンと「試す」は、押した人が答えを選べない。だから答えが 1 回で図まで出ることを評価で見続ける。
+  it.each(guideExamples.map((example) => [example.id, example.questionJa] as const))(
+    '%s（「%s」）の問が評価にあり、図を求めている',
+    (_id, question) => {
+      const evalCase = EVAL_CASES.find((testCase) => testCase.query === question)
+      expect(evalCase, question).toBeDefined()
+      expect(evalCase?.expect.panels?.length ?? 0, question).toBeGreaterThan(0)
+    },
+  )
+})
+
+describe('代表の例の質問（最初の画面のボタン・携帯の案内が聞く）', () => {
+  it('できることごとに 1 つ目の例を返す', () => {
+    appGuide.jobs.forEach((job) => expect(primaryExample(job)).toBe(job.examples[0]))
+    expect(appGuide.jobs.map((job) => primaryExample(job).id)).toEqual(guideJobIdSchema.options)
+  })
+
+  it('例の質問が無いできることは、壊れたガイドとして投げる（黙って空のボタンを出さない）', () => {
+    const broken: GuideJob = {
+      id: 'know',
+      nameJa: '名前',
+      learnsJa: '分かること',
+      icon: 'bars',
+      examples: [],
+    }
+    expect(() => primaryExample(broken)).toThrow('know')
+  })
+})
+
+describe('最初の画面の言葉は前より増やさない（計画 §6.3・2026-12 の PR-2）', () => {
+  // 前の最初の画面：「駅周辺のデータ（乗降客数、人口、地価、バス停数、事業所数、従業者数）について質問してください。」（47 字）と、
+  // 例のチップ 4 つ（東京駅の人口推移を見せて・亀有駅は浸水しますか？・神奈川県の乗降客の増加が大きい駅は？・品川駅について教えて＝51 字）。
+  const BEFORE_CHARS = 47 + 51
+
+  it(`ひとこと＋できること 4 つの名前は ${BEFORE_CHARS} 字以内`, () => {
+    const names = appGuide.jobs.map((job) => job.nameJa).join('')
+    expect(appGuide.tagline.longJa.length + names.length).toBeLessThanOrEqual(BEFORE_CHARS)
+  })
+})
+
 describe('形（Zod）', () => {
   it('ガイドは自分の形を通り、JSON にしても変わらない（共通 API がそのまま返す）', () => {
     expect(appGuideSchema.parse(appGuide)).toEqual(appGuide)
@@ -337,7 +383,7 @@ describe('1 つの源（説明の文を画面に直書きしない・計画 §5.
   }))
 
   // 説明の文。**例の質問は入れない**——例の質問は評価の問（`src/ai/eval/cases.ts`）にも入れて答えを見続けるもの
-  // （計画 §5.2）で、いまの例のチップ（`SuggestionChips.tsx`・計画の PR-2 で置き換える）にも同じ問がある。
+  // （計画 §5.2・下の「例の質問は評価の問に入っている」）。
   const COPY = [
     appGuide.tagline.useJa,
     appGuide.tagline.whatJa,

@@ -11,9 +11,10 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { DataSourceSections } from '@/components/about/DataSourceSections'
+import { JobIcon } from '@/components/guide/JobIcon'
 import { PHRASE_WRAP_CLASS } from '@/components/panels/phraseWrap'
 import { cn } from '@/lib/utils'
-import { appGuide, tryHref, type GuideExample, type GuideIcon, type GuideJob } from '@/shared/guide'
+import { appGuide, tryHref, type GuideExample, type GuideJob } from '@/shared/guide'
 
 export const metadata: Metadata = {
   title: 'このアプリについて',
@@ -26,36 +27,6 @@ export const metadata: Metadata = {
     title: appGuide.titleJa,
     description: appGuide.descriptionJa,
   },
-}
-
-/** できることの絵（線の path）。形の名前はガイドが持ち、線はここが持つ。 */
-const ICON_PATHS: Readonly<Record<GuideIcon, readonly string[]>> = {
-  bars: ['M6 20v-7', 'M12 20V5', 'M18 20v-11'],
-  filter: ['M4 7h16', 'M7 12h10', 'M10 17h4'],
-  waves: [
-    'M2 9c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2 2-2 4-2',
-    'M2 15c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2 2-2 4-2',
-  ],
-  trend: ['M4 17l5-5 4 3 7-7', 'M15 8h5v5'],
-}
-
-function JobIcon({ icon }: { icon: GuideIcon }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="size-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      {ICON_PATHS[icon].map((path) => (
-        <path key={path} d={path} />
-      ))}
-    </svg>
-  )
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

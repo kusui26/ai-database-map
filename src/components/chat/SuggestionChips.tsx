@@ -1,22 +1,19 @@
 'use client'
 
 /**
- * サジェストチップ（plan_fable §2.4）。初回は代表的な 3 問、会話開始後は文脈追従の候補。
- * 駅選択中は「その駅」を掘り下げる候補を出す（駅名は不要な汎用表現でクリック→送信）。
+ * サジェストチップ（plan_fable §2.4）。会話開始後は文脈追従の候補、駅選択中は「その駅」を掘り下げる候補
+ * （駅名は不要な汎用表現でクリック→送信）。
+ *
+ * **会話がまだ無く、駅も選んでいないときは出さない**（2026-12・`docs/261128_fix_PLAN_app_description.md` §6.3）。
+ * そのときの最初の画面は、ひとこと＋できること 4 つのボタン（`guide/GuideWelcome.tsx`）が担う——以前ここにあった
+ * 最初の 4 問（東京駅の人口推移・亀有駅の浸水・神奈川県の乗降・品川駅）は、データの例であって、何ができるかを言っていなかった。
  *
  * ⚠ **災害の問いを必ず 1 つ入れる。** AI は災害に答えられる（`getHazardAtPoint` ほか）のに、
  * サジェストが人口・地価・バスだけだった頃は**そもそも聞かれなかった**。
- * 「何が聞けるか」を示すのがこのチップの役目なので、答えられることは出す。
+ * 「何が聞けるか」を示すのがこのチップの役目なので、答えられることは出す（最初の画面は、できることの `hazard` のボタンが担う）。
  */
 
 import { useMapUrlState } from '@/components/map/useMapUrlState'
-
-const INITIAL: readonly string[] = [
-  '東京駅の人口推移を見せて',
-  '亀有駅は浸水しますか？',
-  '神奈川県の乗降客の増加が大きい駅は？',
-  '品川駅について教えて',
-]
 
 // 駅選択中の掘り下げ（「この駅」はサーバの地図文脈が選択駅に解決＝P8e）。
 const AFTER_STATION: readonly string[] = [
@@ -36,6 +33,12 @@ const AFTER_GENERAL: readonly string[] = [
   'いま警報は出ていますか？',
 ]
 
+/** 出すチップ。駅選択中は会話の有無に依らず掘り下げ（選んですぐ「ポチポチ」探索できる・P8e）、会話後は文脈の候補。 */
+export function chipsFor(stationSelected: boolean, hasMessages: boolean): readonly string[] {
+  if (stationSelected) return AFTER_STATION
+  return hasMessages ? AFTER_GENERAL : []
+}
+
 export function SuggestionChips({
   hasMessages,
   onPick,
@@ -50,8 +53,8 @@ export function SuggestionChips({
   disabled: boolean
 }) {
   const { grp } = useMapUrlState()
-  // 駅選択中は会話の有無に依らず掘り下げサジェストを出す（選んですぐ「ポチポチ」探索できる・P8e）。
-  const chips = grp !== null ? AFTER_STATION : hasMessages ? AFTER_GENERAL : INITIAL
+  const chips = chipsFor(grp !== null, hasMessages)
+  if (chips.length === 0) return null
 
   return (
     <div className="flex flex-wrap gap-1.5">

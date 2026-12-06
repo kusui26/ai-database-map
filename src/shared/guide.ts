@@ -240,6 +240,17 @@ export const TRY_PARAM = 'try'
 export const guideExamples: readonly GuideExample[] = appGuide.jobs.flatMap((job) => job.examples)
 
 /**
+ * できることの代表の例の質問（1 つ目）。最初の画面のボタンと携帯の初回の案内が聞く。
+ * 形の検査（1 つ目の例の id ＝ できることの id）を通っているので必ずある。無ければガイドが壊れている。
+ */
+export function primaryExample(job: GuideJob): GuideExample {
+  const example = job.examples[0]
+  if (example === undefined)
+    throw new Error(`できること ${job.id} に例の質問が無い（src/shared/guide.ts）`)
+  return example
+}
+
+/**
  * `?try=` の値 → 例の質問。**ガイドにある id だけ**を受け、それ以外（空・大文字・前後の空白・`__proto__` など）は null。
  * 任意の文を URL から送らせない——リンクを踏ませて勝手に質問させないため（計画 §6.1）。
  */

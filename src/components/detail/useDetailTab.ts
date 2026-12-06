@@ -14,8 +14,8 @@
 import { useCallback, useState } from 'react'
 import { parseAsStringLiteral, useQueryState, type HistoryOptions } from 'nuqs'
 import { DETAIL_TABS, type DetailTab } from '@/shared/constants'
+import { browserStorage } from '@/lib/browser-storage'
 import {
-  browserTabStorage,
   DETAIL_TAB_PARAM,
   readRememberedDetailTab,
   rememberDetailTab,
@@ -33,7 +33,7 @@ export function useSelectDetailTab(): (tab: DetailTab, history?: HistoryOptions)
   const [, setUrlTab] = useQueryState(DETAIL_TAB_PARAM, tabParser)
   return useCallback(
     (tab: DetailTab, history: HistoryOptions = 'replace') => {
-      rememberDetailTab(browserTabStorage(), tab)
+      rememberDetailTab(browserStorage(), tab)
       void setUrlTab(tab, { history })
     },
     [setUrlTab],
@@ -44,7 +44,7 @@ export function useSelectDetailTab(): (tab: DetailTab, history?: HistoryOptions)
 export function useDetailTab(): readonly [DetailTab, (tab: DetailTab) => void] {
   const [urlTab] = useQueryState(DETAIL_TAB_PARAM, tabParser)
   // 記憶は最初の描画で 1 回だけ読む。以後に選んだタブは URL に載るので、読み直す必要が無い。
-  const [rememberedTab] = useState(() => readRememberedDetailTab(browserTabStorage()))
+  const [rememberedTab] = useState(() => readRememberedDetailTab(browserStorage()))
   const selectTab = useSelectDetailTab()
   return [resolveDetailTab(urlTab, rememberedTab), selectTab]
 }

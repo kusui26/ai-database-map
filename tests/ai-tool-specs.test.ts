@@ -6,7 +6,7 @@ import {
   type ToolRunContext,
   type ToolRunResult,
 } from '@/ai/tool-specs'
-import { createTools, executeFromSpec } from '@/ai/tools'
+import { activeToolNames, createTools, executeFromSpec } from '@/ai/tools'
 import { CHAT_INPUT_SCHEMA as AREA_SUMMARY_CHAT_INPUT_SCHEMA } from '@/ai/area-summary/tool'
 import { APP_GUIDE_TOOL } from '@/ai/guide/tool'
 import { createCollector, type ToolEffect } from '@/ai/types'
@@ -108,6 +108,14 @@ describe('Gemini のツール表面 ＝ Spec（同一の参照・ずれない）
     expect(chatOnly).toEqual([...CHAT_ONLY])
     expect(tools.getAppGuide.description).toBe(APP_GUIDE_TOOL.description)
     expect(tools.getAppGuide.inputSchema).toBe(APP_GUIDE_TOOL.inputSchema)
+  })
+
+  it('モデルに見せるのは、アプリそのものについての問いの回だけ全部・ほかの回は getAppGuide を除いた同じ並び（2026-12-06）', () => {
+    // 見せるだけで、関係の無い問い（2 駅の比較）の道具の選び方が変わった。外すのは見せる道具（activeTools）だけ
+    const all = Object.keys(tools)
+    expect(activeToolNames(tools, true)).toEqual(all)
+    expect(activeToolNames(tools, false)).toEqual(all.filter((key) => key !== 'getAppGuide'))
+    expect(all.at(-1)).toBe('getAppGuide')
   })
 })
 

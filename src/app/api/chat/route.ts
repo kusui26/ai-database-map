@@ -45,7 +45,7 @@ import {
 } from '@/ai/chat-errors'
 import { CHAT_FAILURE_JA } from '@/shared/chat-errors'
 import { createCollector, type ToolEffect } from '@/ai/types'
-import { type ChatUIMessage, createTools } from '@/ai/tools'
+import { activeToolNames, type ChatUIMessage, createTools } from '@/ai/tools'
 import {
   addressQuestionPrompt,
   buildSystemPrompt,
@@ -56,6 +56,7 @@ import { areaDeps } from '@/ai/area/catalog'
 import { describeMapView, type MapView } from '@/ai/area/map-view'
 import { hidesMapViewOption } from '@/ai/area/ward-question'
 import { addressLikeStationNames, asksAboutAddress } from '@/ai/address-question'
+import { asksAboutApp } from '@/ai/guide/app-question'
 import { isTooWideForArea } from '@/domain/map/view-scale'
 import { type AreaIndex } from '@/ai/area/place-index'
 import {
@@ -224,7 +225,7 @@ async function areaIndexOrNull(): Promise<AreaIndex | null> {
 
 /**
  * 住所らしい言い方（丁目・番地）のある問いか（2026-12・261128 §7.2 ②-1）。言い方が当たったときだけ全駅の索引を読み、
- * 駅名の「丁目」（本郷三丁目）を外して見直す。索引が読めなければ、外さずに足す側に倒す（断り方は駅名なら書かないとも言う）。
+ * 駅名の「丁目」（本郷三丁目）を外して見直す。索引が読めなければ、外さずに足す側に倒す（住所を黙って読み替えるよりよい）。
  */
 async function isAddressQuestion(question: string): Promise<boolean> {
   if (!asksAboutAddress(question)) return false
@@ -312,6 +313,9 @@ export async function POST(request: Request): Promise<Response> {
   const addressText = addressQuestion ? addressQuestionPrompt() : ''
   // 「この区」の問いの回は、地図の範囲で絞る選択肢を道具から外す（2026-11-12・261110 §3.4.1）。
   const toolOptions = { hideMapView: hidesMapViewOption(lastUser.text, mapView), addressQuestion }
+  // 案内の道具は、アプリそのものについての問いの回だけモデルに見せる（2026-12・261128 §6.4）。ほかの問いに
+  // 見える道具は main と同じ（見せるだけで、関係の無い問いの道具の選び方が変わった）。
+  const appQuestion = asksAboutApp(lastUser.text)
   // 失敗を記録するとき、提供元の説明に紛れた発話を伏せるために使う（ログには決して出さない）。
   const utterances = conversation.map((message) => message.text)
 
@@ -323,6 +327,7 @@ export async function POST(request: Request): Promise<Response> {
       // ツールが成果を出すたびに、その時点のパネル/地図操作を先に送る（fail-soft）。
       // 同じ id で上書きするため、最後に送る完全版が常に権威になる。
       const collector = createCollector((effects) => writeMap(writer, effects, ''))
+      const tools = createTools(collector, new URL(request.url).origin, viewport, toolOptions)
       const modelMessages = await convertToModelMessages(uiMessages)
       const abortSignal = AbortSignal.timeout(CHAT_TIMEOUT_MS)
       // モデルの失敗（ターンの失敗）と、ツールの失敗（モデルに差し戻されて手順が続く）は別に数える。
@@ -336,7 +341,8 @@ export async function POST(request: Request): Promise<Response> {
       const result = streamText({
         model: chatModel(),
         system: buildSystemPrompt() + mapContext + mapViewText + addressText,
-        tools: createTools(collector, new URL(request.url).origin, viewport, toolOptions),
+        tools,
+        activeTools: activeToolNames(tools, appQuestion),
         stopWhen: stepCountIs(MAX_TOOL_STEPS),
         temperature: CHAT_TEMPERATURE,
         // 対話は fail-fast 寄りに。既定 2 だと無料枠 429 の retry-after を待って長く固まる。

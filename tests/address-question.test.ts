@@ -1,18 +1,18 @@
 /**
  * 住所らしい言い方のある問いか（`src/ai/address-question.ts`・`docs/261128_fix_PLAN_app_description.md` §7.2 ②-1・PR-3）。
  *
- * 真の回だけ、システムプロンプトに断り方（`addressQuestionPrompt`）を足し、値を返す道具の結果に断り方（`addressNote`）を添える。
- * ほかの問いのプロンプトと道具の結果は 1 文字も変えない（「この区」の守り〔`ward-question.test.ts`〕と同じ作り）。
+ * 真の回だけ、システムプロンプトに断り方（`addressQuestionPrompt`）を足し、値を返す道具の結果に断り方（`addressNote`・
+ * 答え方の先頭）を添える。ほかの問いのプロンプトと道具の結果は 1 文字も変えない（「この区」の守り〔`ward-question.test.ts`〕と同じ作り）。
  *
  * 見ること：
  * - **境目**：「丁目」「番地」「◯番◯号」で当たる。「〜町駅」「〜番線」「〜番目」「丁目駅」は当たらない（計画 §9）
- * - 駅名にも「丁目」が入る（新宿三丁目）。駅のあとに「駅」が続けば数えず、続かなければ足す側に倒す（足す言葉が
- *   「駅名を言っているだけならふつうに答える」と言う）
- * - **評価の問で当たるのは住所の 2 問だけ**——ほかの 76 問のプロンプトは、この節で変わらない
+ * - 駅名にも「丁目」が入る（新宿三丁目）。駅のあとに「駅」が続けば数えず、続かなければ全駅の索引の駅名を先に外す
+ * - **評価の問で当たるのは住所の 1 問だけ**（駅名を外したあと）——ほかの 77 問のプロンプトは、この節で変わらない
  */
 
 import { describe, expect, it } from 'vitest'
 import {
+  ADDRESS_GUIDE_LEAD_JA,
   ADDRESS_NOTE_JA,
   addressLikeStationNames,
   asksAboutAddress,
@@ -113,7 +113,7 @@ describe('断り方（addressQuestionPrompt）', () => {
   it('駅のまわりの値でいつもどおりに答え、値を言う最初の文に括弧で断る（黙って読み替えない・断りだけで終えない）', () => {
     expect(prompt).toContain('いつもどおりに答え')
     expect(prompt).toContain(
-      '**値を言う最初の文に**「（住所の地点の値ではなく、◯◯駅から N km の範囲の値です）」と括弧で添える',
+      '**値を言う最初の文に**「（住所の地点の値ではなく、◯◯駅から N km の範囲の値です）」と括弧で必ず添える',
     )
     expect(prompt).toContain('addressNote')
     expect(prompt).toContain('断らずに住所の代わりにしない')
@@ -124,8 +124,10 @@ describe('断り方（addressQuestionPrompt）', () => {
     expect(prompt).toContain('駅名を聞くのはよい')
   })
 
-  it('駅名を言っているだけなら、ふつうに答える（新宿三丁目）', () => {
-    expect(prompt).toContain('**駅名**を言っているだけなら、ふつうに駅として答える')
+  it('断るかどうかの条件を書かない（駅名の「丁目」はルートが先に外す）', () => {
+    expect(prompt).not.toContain('聞いているなら')
+    expect(prompt).not.toContain('駅名**を言っているだけなら')
+    expect(prompt).not.toContain('住所のような')
   })
 })
 
@@ -143,16 +145,22 @@ describe('いつものプロンプト（全部の問いに入る）', () => {
 })
 
 describe('道具の結果に添える断り方（addressNote）', () => {
-  it('いつもどおりに値を答え、値を言う最初の文に括弧で断る。区域の値の言い方と、駅名だけなら書かないことも言う', () => {
+  it('いつもどおりに値を答え、値を言う最初の文に括弧で必ず断る。区域の値の言い方も言う', () => {
     expect(ADDRESS_NOTE_JA).toContain('住所の地点の値ではない')
     expect(ADDRESS_NOTE_JA).toContain(
       'いつもどおりに値を答え（answerGuide があれば、その答え方で）',
     )
     expect(ADDRESS_NOTE_JA).toContain(
-      '値を言う最初の文に「（住所の地点の値ではなく、◯◯駅から N km の範囲の値です）」と括弧で添える',
+      '値を言う最初の文に「（住所の地点の値ではなく、◯◯駅から N km の範囲の値です）」',
     )
     expect(ADDRESS_NOTE_JA).toContain('（住所の地点の値ではなく、◯◯区全体の値です）')
-    expect(ADDRESS_NOTE_JA).toContain('駅名を言っているだけなら、この括弧は書かない')
+    expect(ADDRESS_NOTE_JA).toContain('と括弧で必ず添える。')
+  })
+
+  it('断るかどうかの条件を書かない（夕方の Gemini は、条件つきの断り方を 4 回中 3 回落とした・2026-12-06）', () => {
+    expect(ADDRESS_NOTE_JA).not.toContain('聞いているなら')
+    expect(ADDRESS_NOTE_JA).not.toContain('駅名を言っているだけなら')
+    expect(ADDRESS_NOTE_JA).not.toContain('書かない')
   })
 
   it('断りの文の型（「1 文目を…にする」）を書かない（5 回中 5 回、断りの 1 文で答えを終えた・2026-12-06）', () => {
@@ -160,12 +168,39 @@ describe('道具の結果に添える断り方（addressNote）', () => {
     expect(ADDRESS_NOTE_JA).not.toContain('2 文目')
   })
 
-  it('オブジェクトの結果に添え、元の項目はそのまま', () => {
+  it('オブジェクトの結果に添え、元の項目はそのまま（答え方の欄の無い結果に、答え方を足さない）', () => {
     expect(withAddressNote({ name: '日吉本町', value: 52671 })).toEqual({
       name: '日吉本町',
       value: 52671,
       addressNote: ADDRESS_NOTE_JA,
     })
+  })
+
+  it('答え方（answerGuide）を持つ結果は、その先頭に括弧の 1 文を置く（元の答え方はそのまま後ろに）', () => {
+    const guide = '答え方：性格の目安 → 目立つ位置 → 災害 → 見ていないこと'
+    expect(withAddressNote({ value: 1, answerGuide: guide })).toEqual({
+      value: 1,
+      answerGuide: `${ADDRESS_GUIDE_LEAD_JA}${guide}`,
+      addressNote: ADDRESS_NOTE_JA,
+    })
+  })
+
+  it('答え方の先頭の 1 文は、addressNote と同じ括弧を「必ず」で言い、条件を書かない', () => {
+    expect(ADDRESS_GUIDE_LEAD_JA.startsWith('住所の問い：値を言う最初の文に')).toBe(true)
+    expect(ADDRESS_GUIDE_LEAD_JA).toContain(
+      '（住所の地点の値ではなく、◯◯駅から N km の範囲の値です）',
+    )
+    expect(ADDRESS_GUIDE_LEAD_JA).toContain('（住所の地点の値ではなく、◯◯区全体の値です）')
+    expect(ADDRESS_GUIDE_LEAD_JA.endsWith('と括弧で必ず添える。')).toBe(true)
+    expect(ADDRESS_GUIDE_LEAD_JA).not.toContain('なら、')
+  })
+
+  it.each([
+    ['数', 3],
+    ['null', null],
+    ['配列', ['答え方']],
+  ])('答え方の欄が文字列でない（%s）ときは、その欄に触らない', (_label, answerGuide) => {
+    expect(withAddressNote({ answerGuide })).toEqual({ answerGuide, addressNote: ADDRESS_NOTE_JA })
   })
 
   it('失敗の結果（error）には添えない（謝って言い直す回に、値の断りは要らない）', () => {

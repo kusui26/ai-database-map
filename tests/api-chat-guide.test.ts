@@ -4,7 +4,8 @@
  * - **答えのあとの候補**：モデルがアプリの案内（getAppGuide）を呼んだ回だけ、できること 4 つの代表の質問を `data-suggestions` で
  *   送る。図（パネル・地図の操作）は作らない。ほかの道具の回・道具を呼ばない回には送らない（画面はいつもの候補を出す）
  * - **住所の問いの断り方**：住所らしい言い方（丁目・番地）のある回だけ、システムプロンプトに節を足す。ほかの回は 1 文字も変えない
- * - モデルに見せる道具に getAppGuide が入る（アプリのチャットだけの道具）
+ * - **モデルに見せる道具**：getAppGuide（アプリのチャットだけの道具）を見せるのは、アプリそのものについての問いの回だけ。
+ *   ほかの回に見える道具は main と同じ 12 本・同じ並び（見せるだけで 2 駅の比較の道具の選び方が変わった・2026-12-06）
  *
  * やり方は `api-chat-promotions.test.ts` と同じ：モデルは `MockLanguageModelV3`、データベースは `@/db/queries` の 1 関数だけを
  * 差し替え、道具・SDK・ルートは本物を通す。
@@ -14,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { resetRateLimitStore } from '@/ai/rate-limit'
-import { ADDRESS_NOTE_JA } from '@/ai/address-question'
+import { ADDRESS_GUIDE_LEAD_JA, ADDRESS_NOTE_JA } from '@/ai/address-question'
 import { guideSuggestionsJa } from '@/ai/guide/tool'
 import { addressQuestionPrompt, buildSystemPrompt } from '@/ai/system-prompt'
 import { clearAreaCache } from '@/ai/area/catalog'
@@ -233,7 +234,7 @@ describe('住所の問いの断り方（システムプロンプト）', () => {
     expect(systemPrompt()).toBe(buildSystemPrompt() + addressQuestionPrompt())
   })
 
-  it('全駅の索引が読めなければ、足す側に倒す（断り方は「駅名を言っているだけなら書かない」とも言う）', async () => {
+  it('全駅の索引が読めなければ、足す側に倒す（住所を黙って読み替えるより、要らない括弧のほうがよい）', async () => {
     db.stationCatalog.mockRejectedValue(new Error('接続できません'))
     current.model = modelAnswering([textStep('表示しました。')])
     await ask('新宿三丁目から 3km 以内で人口が増えている駅は？')
@@ -272,16 +273,61 @@ describe('住所の問いの断り方（道具の結果の addressNote）', () =
     ['getAppGuide', {}],
   ])('値を返さない道具（%s）には、住所らしい問いの回も添えない', async (toolName, input) => {
     current.model = modelAnswering([toolCallStep(toolName, input), textStep('案内しました。')])
-    const chunks = await ask('日吉本町3丁目のまわりは何が分かる？')
+    // アプリについての問い（案内の道具が見える）で、住所らしい言い方もある回。
+    const chunks = await ask('このアプリで、日吉本町3丁目のまわりの何が分かる？')
+    expect(shownToolNames()).toContain('getAppGuide')
     expect(partsOf(chunks, 'tool-output-available').length).toBe(1)
     expect(toolOutputs(chunks)).not.toContain('addressNote')
+    expect(toolOutputs(chunks)).not.toContain(ADDRESS_GUIDE_LEAD_JA)
   })
 })
 
 describe('モデルに見せる道具', () => {
-  it('アプリのチャットだけの getAppGuide が入る', async () => {
-    current.model = modelAnswering([textStep('こんにちは。')])
-    await ask('こんにちは')
-    expect(shownToolNames()).toContain('getAppGuide')
+  /** main（案内の道具が無かったとき）にモデルが見ていた道具と並び。 */
+  const MAIN_TOOL_NAMES = [
+    'searchStations',
+    'listStations',
+    'getStationDetail',
+    'getStationProfile',
+    'getAreaSummary',
+    'rankStations',
+    'compareGrowth',
+    'getHazardAtPoint',
+    'getHazardAlerts',
+    'findEvacuationSites',
+    'findEscapeDirection',
+    'getMetricsCatalog',
+  ]
+
+  it.each(['このアプリで何ができますか？', 'はじめてです。何から聞けばいい？', '家探しに使える？'])(
+    'アプリそのものについての問い（%s）の回は、getAppGuide を足して見せる',
+    async (question) => {
+      current.model = modelAnswering([textStep('案内しました。')])
+      await ask(question)
+      expect(shownToolNames()).toEqual([...MAIN_TOOL_NAMES, 'getAppGuide'])
+    },
+  )
+
+  it.each([
+    '東京駅と新宿駅の人口を比べて',
+    'こんにちは',
+    '横浜市港北区日吉本町3丁目の周り1kmの人口は？',
+  ])('ほかの問い（%s）には見せない（見える道具と並びは main と同じ）', async (question) => {
+    current.model = modelAnswering([textStep('表示しました。')])
+    await ask(question)
+    expect(shownToolNames()).toEqual(MAIN_TOOL_NAMES)
+  })
+
+  it('見せない回も、道具の組は変えない（あとの手順で見える道具も同じ）', async () => {
+    current.model = modelAnswering([
+      toolCallStep('rankStations', { metric: 'pop_gr_2020_2015_1km', prefectures: ['千葉県'] }),
+      textStep('表示しました。'),
+    ])
+    await ask('千葉県で人口が増えている駅は？')
+    const calls = current.model.doStreamCalls
+    expect(calls).toHaveLength(2)
+    const namesOf = (index: number): readonly string[] =>
+      (calls[index]?.tools ?? []).flatMap((each) => (each.type === 'function' ? [each.name] : []))
+    expect(namesOf(1)).toEqual(MAIN_TOOL_NAMES)
   })
 })

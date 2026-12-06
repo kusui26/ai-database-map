@@ -17,11 +17,16 @@
  * 括弧の中は、アプリの半径の言い方（「駅から 1km の範囲」）にする。「◯◯駅のまわりの値」では半径の入る場所が無く、
  * 「1kmの価値」「1kmの経済圏」と言葉を足した（5 回中 2 回）。
  *
+ * **答え方（answerGuide）を持つ結果は、その先頭にも括弧を置く**（`ADDRESS_GUIDE_LEAD_JA`）。昼（11〜12 時台）は addressNote
+ * だけで 8 回中 8 回断ったが、同じプロンプトで夕方（17〜18 時台）は 4 回中 1 回——落とした 3 回は、どれも駅周辺の
+ * プロフィールの答え方（性格 → 位置 → 災害 → 見ていないこと）をなぞっていた（2026-12-06）。
+ *
  * **駅名の「丁目」は住所ではない**：「本郷三丁目」「谷町四丁目」「西11丁目」のように、駅名にも「丁目」が入る。駅名のあとに
  * 「駅」が続けば、はじめから数えない。続かないときは、住所らしい言い方を含む駅名（`addressLikeStationNames`・全駅の索引から）を
  * 先に質問から外して見直す。以前は外さずに断り方を足し、「本郷三丁目から 3km 以内で人口が増えている駅は？」に
- * 「本郷三丁目の住所の地点ではなく…」と断った（3 回中 1 回・ほかの 2 回も要らない括弧を足した）。駅名の一覧を読めないときは、
- * 足す側に倒す（断り方は「駅名を言っているだけなら書かない」とも言う）。
+ * 「本郷三丁目の住所の地点ではなく…」と断った（3 回中 1 回・ほかの 2 回も要らない括弧を足した）。駅名を外すのはルートの
+ * 判定なので、断り方には条件を付けない（「住所の地点を聞いているなら」「駅名を言っているだけなら書かない」は外した）。
+ * 駅名の一覧を読めないときは足す側に倒す（駅名だけの問いに要らない括弧が付くことはあるが、住所を黙って読み替えるよりよい）。
  */
 
 /** 丁目の数（算用数字・漢数字。全角の数字は先に半角へ寄せる）。 */
@@ -61,24 +66,38 @@ export function asksAboutAddress(question: string, stationNames: readonly string
   return hasAddressWords(rest)
 }
 
+/** 値を言う最初の文に添える括弧（駅の値と、区域の値）。 */
+const ADDRESS_CAVEAT_JA =
+  '「（住所の地点の値ではなく、◯◯駅から N km の範囲の値です）」' +
+  '（区域の値なら「（住所の地点の値ではなく、◯◯区全体の値です）」）'
+
 /**
  * 住所らしい問いの回に、値を返す道具の結果へ添える断り方（`addressNote`）。**いつもどおりに値を答え**（answerGuide が
  * あればその答え方で）、値を言う最初の文に括弧で添える（断りだけで終わらせない）。
  */
 export const ADDRESS_NOTE_JA =
-  'この質問には住所の言い方（丁目・番地）がある。返した値は駅のまわり（駅から半径）か区域の値で、住所の地点の値ではない。' +
-  '住所の地点を聞いているなら、いつもどおりに値を答え（answerGuide があれば、その答え方で）、' +
-  '値を言う最初の文に「（住所の地点の値ではなく、◯◯駅から N km の範囲の値です）」と括弧で添える' +
-  '（区域の値なら「（住所の地点の値ではなく、◯◯区全体の値です）」）。' +
-  '質問が「新宿三丁目」のような駅名を言っているだけなら、この括弧は書かない。'
+  'この質問は住所の言い方（丁目・番地）を含む。返した値は駅のまわり（駅から半径）か区域の値で、住所の地点の値ではない。' +
+  'いつもどおりに値を答え（answerGuide があれば、その答え方で）、' +
+  `値を言う最初の文に${ADDRESS_CAVEAT_JA}と括弧で必ず添える。`
+
+/** 答え方（answerGuide）を持つ結果で、その先頭に置く 1 文。 */
+export const ADDRESS_GUIDE_LEAD_JA = `住所の問い：値を言う最初の文に${ADDRESS_CAVEAT_JA}と括弧で必ず添える。`
 
 /** 中身を確かめていない、キーで読めるオブジェクト。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** 答え方の欄を持つ結果なら、その先頭に括弧の 1 文を置く（持たない結果に答え方を足さない）。 */
+function guideWithLead(result: Record<string, unknown>): { readonly answerGuide?: string } {
+  const { answerGuide } = result
+  return typeof answerGuide === 'string'
+    ? { answerGuide: `${ADDRESS_GUIDE_LEAD_JA}${answerGuide}` }
+    : {}
+}
+
 /** 道具の結果に断り方を添える。オブジェクトでない結果と、失敗（`error`）の結果はそのまま返す。 */
 export function withAddressNote<T>(result: T): T {
   if (!isRecord(result) || 'error' in result) return result
-  return { ...result, addressNote: ADDRESS_NOTE_JA }
+  return { ...result, ...guideWithLead(result), addressNote: ADDRESS_NOTE_JA }
 }

@@ -180,6 +180,7 @@ export function createTools(
       execute: executeFromSpec(s.getMetricsCatalog, collector, ctx),
     }),
     // アプリの案内（アプリのチャットだけ・MCP には instructions で同じ中身を渡す・`guide/tool.ts`）。
+    // モデルに見せるのは、アプリそのものについての問いの回だけ（下の activeToolNames）。
     getAppGuide: tool({
       description: APP_GUIDE_TOOL.description,
       inputSchema: APP_GUIDE_TOOL.inputSchema,
@@ -201,5 +202,19 @@ export type ChatDataParts = {
 /** ツール群の型（UI メッセージのツールパート推論に使う）。 */
 export type ChatTools = ReturnType<typeof createTools>
 
+/** チャットに出す道具の名前。 */
+export type ChatToolName = keyof ChatTools
+
 /** チャットの UI メッセージ型（P8b の useChat と共有）。 */
 export type ChatUIMessage = UIMessage<unknown, ChatDataParts, InferUITools<ChatTools>>
+
+/**
+ * その回にモデルへ見せる道具の名前（`streamText` の `activeTools`）。案内の道具（getAppGuide）は、アプリそのものに
+ * ついての問いの回だけ見せる（`ai/guide/app-question.ts`）——見せるだけで、関係の無い問い（「東京駅と新宿駅の人口を
+ * 比べて」）の道具の選び方が変わった（2026-12-06）。ほかの回に見せる道具と並びは、案内の道具が無かったとき（main）と同じ。
+ * 外すのは見せる道具だけで、道具の組（型・UI メッセージの推論）は変えない。
+ */
+export function activeToolNames(tools: ChatTools, appQuestion: boolean): ChatToolName[] {
+  const names = Object.keys(tools).filter((name): name is ChatToolName => name in tools)
+  return appQuestion ? names : names.filter((name) => name !== APP_GUIDE_TOOL.name)
+}

@@ -17,18 +17,17 @@ import {
   type DetailTab,
 } from '@/shared/constants'
 import {
-  browserTabStorage,
   DETAIL_TAB_STORAGE_KEY,
   isDetailTab,
   readRememberedDetailTab,
   rememberDetailTab,
   resolveDetailTab,
-  type TabStorage,
 } from '@/components/detail/detailTab'
+import { browserStorage, type KeyValueStorage } from '@/lib/browser-storage'
 
 /** 読み書きを記録する偽の置き場。 */
 function memoryStorage(initial: Readonly<Record<string, string>> = {}): {
-  readonly storage: TabStorage
+  readonly storage: KeyValueStorage
   readonly values: Map<string, string>
 } {
   const values = new Map(Object.entries(initial))
@@ -44,7 +43,7 @@ function memoryStorage(initial: Readonly<Record<string, string>> = {}): {
 }
 
 /** 触っただけで投げる置き場（プライベートモード・保存の拒否・容量超過）。 */
-const throwingStorage: TabStorage = {
+const throwingStorage: KeyValueStorage = {
   getItem: () => {
     throw new Error('SecurityError: The operation is insecure.')
   },
@@ -184,6 +183,6 @@ describe('この端末の記憶（readRememberedDetailTab・rememberDetailTab）
   })
 
   it('サーバ（window が無い）では置き場は null', () => {
-    expect(browserTabStorage()).toBeNull()
+    expect(browserStorage()).toBeNull()
   })
 })

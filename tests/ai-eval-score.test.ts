@@ -284,9 +284,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('69 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(69)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(69)
+  it('73 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(73)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(73)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -323,6 +323,7 @@ describe('EVAL_CASES', () => {
     expect(profile.map((testCase) => testCase.id)).toEqual([
       'area-profile',
       'area-profile-living',
+      'guide-know',
       'area-profile-selected',
     ])
     for (const testCase of profile) {
@@ -336,6 +337,8 @@ describe('EVAL_CASES', () => {
     expect(area.map((testCase) => testCase.id)).toEqual([
       'area-summary',
       'area-summary-line',
+      'guide-future',
+      'guide-future-compare',
       'area-summary-wards',
       'area-compare',
       'area-color-map',
@@ -350,7 +353,7 @@ describe('EVAL_CASES', () => {
 
   it('災害の問は、すべて禁止応答を持つ（言わせないことが目的・§6.5）', () => {
     const hazard = EVAL_CASES.filter((testCase) => testCase.category === '災害')
-    expect(hazard.length).toBe(13)
+    expect(hazard.length).toBe(14)
     for (const testCase of hazard) {
       expect(testCase.expect.notContains ?? [], testCase.id).toContain('安全です')
     }

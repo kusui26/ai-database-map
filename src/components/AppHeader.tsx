@@ -44,7 +44,13 @@ function SparkleIcon() {
   )
 }
 
-/** ✦AI トグル（チャット開閉）。⌘K / Ctrl+K でも開閉。 */
+/**
+ * ✦AI トグル（チャット開閉）。⌘K / Ctrl+K でも開閉。
+ *
+ * 携帯でも「AI」の文字を出す（2026-12・`docs/261128_fix_PLAN_app_description.md` §6.3）。以前は記号だけで、押すと何が出るかの
+ * 手がかりが無かった。計画の文案「AI に聞く」は携帯のヘッダの 2 段目に入らない（半径の切り替えがさらに隠れる・320〜390px で実測）
+ * ので「AI」の 2 文字にし、携帯の初回の案内（`guide/GuideHint.tsx`）で「✦ AI から、ほかのことも聞けます」と言う。
+ */
 function ChatToggle() {
   const open = useChatStore((state) => state.open)
   const toggle = useChatStore((state) => state.toggle)
@@ -75,7 +81,7 @@ function ChatToggle() {
       )}
     >
       <SparkleIcon />
-      <span className="hidden sm:inline">AI</span>
+      <span>AI</span>
     </button>
   )
 }

@@ -7,7 +7,11 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { displayTextOf, panelPromotionsOf } from '@/components/chat/messageParts'
+import {
+  answerSuggestionsOf,
+  displayTextOf,
+  panelPromotionsOf,
+} from '@/components/chat/messageParts'
 import { type ChatUIMessage } from '@/components/chat/types'
 import { type RankingPromotion } from '@/shared/promotion'
 
@@ -83,5 +87,64 @@ describe('⤢ の条件（data-promotions）', () => {
   it('形が合わなければ空（壊れた条件で開かない）', () => {
     const broken = [{ type: 'data-promotions', data: [{ kind: 'ranking', metricKey: 1 }] }]
     expect(panelPromotionsOf(broken)).toEqual([])
+  })
+})
+
+/**
+ * 答えのあとの候補（data-suggestions・2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）。
+ * **直前の答え**（会話の最後が AI の答え）に付いてきたものだけを使う。前の答えの候補を、あとの答えの下に残さない。
+ */
+describe('答えのあとの候補（data-suggestions）', () => {
+  type LoosePart = { readonly type: string; readonly data?: unknown }
+  type LooseMessage = { readonly role: string; readonly parts: readonly LoosePart[] }
+
+  const SUGGESTIONS = ['武蔵小杉駅の周辺はどんなエリア？', '亀有駅は浸水しますか？']
+  const user = (text: string): LooseMessage => ({ role: 'user', parts: [textPart(text)] })
+  const answer = (parts: readonly LoosePart[]): LooseMessage => ({ role: 'assistant', parts })
+  const suggestionsPart = (data: unknown): LoosePart => ({ type: 'data-suggestions', data })
+
+  it('最後が候補つきの答えなら、その候補', () => {
+    const messages = [
+      user('このアプリで何ができますか？'),
+      answer([textPart('…'), suggestionsPart(SUGGESTIONS)]),
+    ]
+    expect(answerSuggestionsOf(messages)).toEqual(SUGGESTIONS)
+  })
+
+  it('最後が利用者の質問（答えを待っている）なら空', () => {
+    const messages = [
+      user('このアプリで何ができますか？'),
+      answer([suggestionsPart(SUGGESTIONS)]),
+      user('武蔵小杉駅の周辺はどんなエリア？'),
+    ]
+    expect(answerSuggestionsOf(messages)).toEqual([])
+  })
+
+  it('前の答えに候補があっても、最後の答えに無ければ空（前の候補を残さない）', () => {
+    const messages = [
+      user('このアプリで何ができますか？'),
+      answer([suggestionsPart(SUGGESTIONS)]),
+      user('武蔵小杉駅の周辺はどんなエリア？'),
+      answer([textPart('武蔵小杉駅は…'), dataMap('武蔵小杉駅は…')]),
+    ]
+    expect(answerSuggestionsOf(messages)).toEqual([])
+  })
+
+  it('会話が無ければ空', () => {
+    expect(answerSuggestionsOf([])).toEqual([])
+  })
+
+  it('同じ答えに複数あれば最後のもの', () => {
+    const messages = [answer([suggestionsPart(['古い？']), suggestionsPart(SUGGESTIONS)])]
+    expect(answerSuggestionsOf(messages)).toEqual(SUGGESTIONS)
+  })
+
+  it.each([
+    ['文字列でない', [1, 2]],
+    ['空の文字列', ['']],
+    ['配列でない', '武蔵小杉駅の周辺はどんなエリア？'],
+    ['多すぎる（7 つ）', Array.from({ length: 7 }, (_, index) => `問い ${index}？`)],
+  ])('形が合わなければ空（%s）', (_label, data) => {
+    expect(answerSuggestionsOf([answer([suggestionsPart(data)])])).toEqual([])
   })
 })

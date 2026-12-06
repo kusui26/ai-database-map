@@ -46,14 +46,27 @@ import {
 import { CHAT_FAILURE_JA } from '@/shared/chat-errors'
 import { createCollector, type ToolEffect } from '@/ai/types'
 import { type ChatUIMessage, createTools } from '@/ai/tools'
-import { buildSystemPrompt, mapContextPrompt, mapViewPrompt } from '@/ai/system-prompt'
+import {
+  addressQuestionPrompt,
+  buildSystemPrompt,
+  mapContextPrompt,
+  mapViewPrompt,
+} from '@/ai/system-prompt'
 import { areaDeps } from '@/ai/area/catalog'
 import { describeMapView, type MapView } from '@/ai/area/map-view'
 import { hidesMapViewOption } from '@/ai/area/ward-question'
+import { addressLikeStationNames, asksAboutAddress } from '@/ai/address-question'
 import { isTooWideForArea } from '@/domain/map/view-scale'
 import { type AreaIndex } from '@/ai/area/place-index'
-import { assemble, promotionsFor, textOrFallback, type ChatOutcome } from '@/ai/assemble'
+import {
+  assemble,
+  promotionsFor,
+  suggestionsFor,
+  textOrFallback,
+  type ChatOutcome,
+} from '@/ai/assemble'
 import { panelPromotionsSchema } from '@/shared/promotion'
+import { answerSuggestionsSchema } from '@/shared/suggestions'
 import { rateLimit } from '@/ai/rate-limit'
 
 export const runtime = 'nodejs'
@@ -103,10 +116,14 @@ const MAP_PART_ID = 'map'
 /** data-promotions（⤢ の条件・パネルと同じ並び）の固定 id。data-map と一緒に上書きする。 */
 const PROMOTIONS_PART_ID = 'promotions'
 
+/** data-suggestions（答えのあとの候補・2026-12）の固定 id。候補があるときだけ送る。 */
+const SUGGESTIONS_PART_ID = 'suggestions'
+
 /**
  * 図（data-map）と、その ⤢ の条件（data-promotions）を送る。条件は図を生んだ副産物から作る
  * （`assemble.ts` の `promotionsFor`）——画面がツール呼び出しとの照合で推し量らないように。
  * 条件を先に送り、図だけが条件の無いまま描かれる瞬間を作らない。
+ * 答えのあとの候補（アプリの案内のときの、できること 4 つの代表の質問）も、同じく副産物から作って送る（`suggestionsFor`）。
  */
 function writeMap(
   writer: UIMessageStreamWriter<ChatUIMessage>,
@@ -115,6 +132,10 @@ function writeMap(
 ): void {
   const promotions = panelPromotionsSchema.parse(promotionsFor(effects))
   writer.write({ type: 'data-promotions', id: PROMOTIONS_PART_ID, data: promotions })
+  const suggestions = answerSuggestionsSchema.parse(suggestionsFor(effects))
+  if (suggestions.length > 0) {
+    writer.write({ type: 'data-suggestions', id: SUGGESTIONS_PART_ID, data: suggestions })
+  }
   writer.write({
     type: 'data-map',
     id: MAP_PART_ID,
@@ -202,6 +223,18 @@ async function areaIndexOrNull(): Promise<AreaIndex | null> {
 }
 
 /**
+ * 住所らしい言い方（丁目・番地）のある問いか（2026-12・261128 §7.2 ②-1）。言い方が当たったときだけ全駅の索引を読み、
+ * 駅名の「丁目」（本郷三丁目）を外して見直す。索引が読めなければ、外さずに足す側に倒す（断り方は駅名なら書かないとも言う）。
+ */
+async function isAddressQuestion(question: string): Promise<boolean> {
+  if (!asksAboutAddress(question)) return false
+  const index = await areaIndexOrNull()
+  const names =
+    index === null ? [] : [...index.stationsByGrp.values()].map((station) => station.name)
+  return asksAboutAddress(question, addressLikeStationNames(names))
+}
+
+/**
  * 地図の表示範囲 → LLM に伝える様子（2026-10-09 B3）：広さと中心に近い駅だけ（範囲の数は見せない——
  * 「このあたり」で絞るのはツールの inMapView で、範囲はサーバが持っている）。
  * 日本全体に近い広さなら索引を読まない（中心の駅は挙げない）。範囲が無ければ null（地図の節を足さない）。
@@ -267,13 +300,18 @@ export async function POST(request: Request): Promise<Response> {
   // LLM の文脈（広さと中心に近い駅だけ・B3）へ。
   const viewport = viewportOf(parsed.data.bbox)
   // 地図で選択中の駅（P8e）と地図の表示範囲（B3）を LLM の文脈に。どちらも解決できなければ文脈なしで続行（安全側）。
-  const [mapContext, mapView] = await Promise.all([
+  // 住所らしい言い方（丁目・番地）のある問いかも、同時に見る（駅名の「丁目」を外すのに全駅の索引を読むことがある）。
+  const [mapContext, mapView, addressQuestion] = await Promise.all([
     resolveMapContext(parsed.data.selectedGrp, parsed.data.radiusM),
     resolveMapView(viewport),
+    isAddressQuestion(lastUser.text),
   ])
   const mapViewText = mapView === null ? '' : mapViewPrompt(mapView)
+  // 住所らしい問いの回だけ、断り方を足す——プロンプトの節と、値を返す道具の結果（2026-12・261128 §7.2 ②-1）。
+  // 駅名の「丁目」（本郷三丁目）は住所に数えない。ほかの問いは変えない。
+  const addressText = addressQuestion ? addressQuestionPrompt() : ''
   // 「この区」の問いの回は、地図の範囲で絞る選択肢を道具から外す（2026-11-12・261110 §3.4.1）。
-  const toolOptions = { hideMapView: hidesMapViewOption(lastUser.text, mapView) }
+  const toolOptions = { hideMapView: hidesMapViewOption(lastUser.text, mapView), addressQuestion }
   // 失敗を記録するとき、提供元の説明に紛れた発話を伏せるために使う（ログには決して出さない）。
   const utterances = conversation.map((message) => message.text)
 
@@ -297,7 +335,7 @@ export async function POST(request: Request): Promise<Response> {
       // この `onError` が呼ばれるのはストリームの失敗（error パート）だけで、ツールの失敗では呼ばれない。
       const result = streamText({
         model: chatModel(),
-        system: buildSystemPrompt() + mapContext + mapViewText,
+        system: buildSystemPrompt() + mapContext + mapViewText + addressText,
         tools: createTools(collector, new URL(request.url).origin, viewport, toolOptions),
         stopWhen: stepCountIs(MAX_TOOL_STEPS),
         temperature: CHAT_TEMPERATURE,

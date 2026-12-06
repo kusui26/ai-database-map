@@ -18,13 +18,16 @@
 import { tool, type InferUITools, type UIMessage } from 'ai'
 import { type PanelPromotions } from '@/shared/promotion'
 import { type MapResponse } from '@/shared/protocol'
+import { type AnswerSuggestions } from '@/shared/suggestions'
 import { type Viewport } from '@/shared/viewport'
+import { withAddressNote } from './address-question'
 import { type EffectCollector } from './types'
 import { TOOL_SPECS, type ToolRunContext, type ToolRunResult } from './tool-specs'
 import {
   CHAT_INPUT_SCHEMA as CHAT_AREA_SUMMARY_INPUT_SCHEMA,
   CHAT_WARD_INPUT_SCHEMA as CHAT_WARD_AREA_SUMMARY_INPUT_SCHEMA,
 } from './area-summary/tool'
+import { APP_GUIDE_TOOL } from './guide/tool'
 
 /** `executeFromSpec` が要る最小の形（スキーマには触れない＝推論を壊さない）。 */
 type RunnableSpec<In, Out> = {
@@ -66,6 +69,25 @@ export type ChatToolOptions = {
    * （`ai/area/ward-question.ts`・`docs/261110_fix_PLAN.md` §3.4.1）。外すのは見せる型だけで、解く型（Spec）は変えない。
    */
   readonly hideMapView?: boolean
+  /**
+   * 値を返す道具の結果に、住所の断り方（`addressNote`）を添える——質問に住所らしい言い方（丁目・番地）がある回
+   * （`ai/address-question.ts`・`docs/261128_fix_PLAN_app_description.md` §7.2 ②-1）。添えるのは結果だけで、道具の説明と型は変えない。
+   */
+  readonly addressQuestion?: boolean
+}
+
+/**
+ * Spec の実行部 → execute。住所らしい問いの回は、結果に断り方を添える（それ以外の回は `executeFromSpec` そのもの）。
+ */
+function executeForChat<In, Out>(
+  spec: RunnableSpec<In, Out>,
+  collector: EffectCollector,
+  ctx: ToolRunContext,
+  addressQuestion: boolean,
+): (input: In) => Promise<Out | { error: string }> {
+  const execute = executeFromSpec(spec, collector, ctx)
+  if (!addressQuestion) return execute
+  return async (input) => withAddressNote(await execute(input))
 }
 
 /**
@@ -83,28 +105,32 @@ export function createTools(
   const ctx: ToolRunContext = { origin, viewport }
   // 「この区」の回は、地図の範囲で絞る選択肢そのものを見せない（言葉で止めきれない取り違えは型から外す）。
   const hideMapView = options.hideMapView === true
+  // 住所らしい問いの回は、値を返す道具の結果に断り方を添える（カタログと案内は値を返さないので添えない）。
+  const addressQuestion = options.addressQuestion === true
+  const run = <In, Out>(spec: RunnableSpec<In, Out>) =>
+    executeForChat(spec, collector, ctx, addressQuestion)
   return {
     searchStations: tool({
       description: s.searchStations.description,
       inputSchema: s.searchStations.inputSchema,
-      execute: executeFromSpec(s.searchStations, collector, ctx),
+      execute: run(s.searchStations),
     }),
     listStations: tool({
       description: s.listStations.description,
       inputSchema: hideMapView
         ? s.listStations.inputSchema.omit({ inMapView: true })
         : s.listStations.inputSchema,
-      execute: executeFromSpec(s.listStations, collector, ctx),
+      execute: run(s.listStations),
     }),
     getStationDetail: tool({
       description: s.getStationDetail.description,
       inputSchema: s.getStationDetail.inputSchema,
-      execute: executeFromSpec(s.getStationDetail, collector, ctx),
+      execute: run(s.getStationDetail),
     }),
     getStationProfile: tool({
       description: s.getStationProfile.description,
       inputSchema: s.getStationProfile.inputSchema,
-      execute: executeFromSpec(s.getStationProfile, collector, ctx),
+      execute: run(s.getStationProfile),
     }),
     getAreaSummary: tool({
       description: s.getAreaSummary.description,
@@ -112,55 +138,65 @@ export function createTools(
       inputSchema: hideMapView
         ? CHAT_WARD_AREA_SUMMARY_INPUT_SCHEMA
         : CHAT_AREA_SUMMARY_INPUT_SCHEMA,
-      execute: executeFromSpec(s.getAreaSummary, collector, ctx),
+      execute: run(s.getAreaSummary),
     }),
     rankStations: tool({
       description: s.rankStations.description,
       inputSchema: hideMapView
         ? s.rankStations.inputSchema.omit({ inMapView: true })
         : s.rankStations.inputSchema,
-      execute: executeFromSpec(s.rankStations, collector, ctx),
+      execute: run(s.rankStations),
     }),
     compareGrowth: tool({
       description: s.compareGrowth.description,
       inputSchema: hideMapView
         ? s.compareGrowth.inputSchema.omit({ inMapView: true })
         : s.compareGrowth.inputSchema,
-      execute: executeFromSpec(s.compareGrowth, collector, ctx),
+      execute: run(s.compareGrowth),
     }),
     getHazardAtPoint: tool({
       description: s.getHazardAtPoint.description,
       inputSchema: s.getHazardAtPoint.inputSchema,
-      execute: executeFromSpec(s.getHazardAtPoint, collector, ctx),
+      execute: run(s.getHazardAtPoint),
     }),
     getHazardAlerts: tool({
       description: s.getHazardAlerts.description,
       inputSchema: s.getHazardAlerts.inputSchema,
-      execute: executeFromSpec(s.getHazardAlerts, collector, ctx),
+      execute: run(s.getHazardAlerts),
     }),
     findEvacuationSites: tool({
       description: s.findEvacuationSites.description,
       inputSchema: s.findEvacuationSites.inputSchema,
-      execute: executeFromSpec(s.findEvacuationSites, collector, ctx),
+      execute: run(s.findEvacuationSites),
     }),
     findEscapeDirection: tool({
       description: s.findEscapeDirection.description,
       inputSchema: s.findEscapeDirection.inputSchema,
-      execute: executeFromSpec(s.findEscapeDirection, collector, ctx),
+      execute: run(s.findEscapeDirection),
     }),
     getMetricsCatalog: tool({
       description: s.getMetricsCatalog.description,
       inputSchema: s.getMetricsCatalog.inputSchema,
       execute: executeFromSpec(s.getMetricsCatalog, collector, ctx),
     }),
+    // アプリの案内（アプリのチャットだけ・MCP には instructions で同じ中身を渡す・`guide/tool.ts`）。
+    getAppGuide: tool({
+      description: APP_GUIDE_TOOL.description,
+      inputSchema: APP_GUIDE_TOOL.inputSchema,
+      execute: executeFromSpec(APP_GUIDE_TOOL, collector, ctx),
+    }),
   }
 }
 
 /**
  * チャットのカスタムデータパート。data-map＝MapResponse、data-promotions＝その ⤢ の条件
- * （パネルと同じ並び・`shared/promotion.ts`）。
+ * （パネルと同じ並び・`shared/promotion.ts`）、data-suggestions＝答えのあとの候補（`shared/suggestions.ts`）。
  */
-export type ChatDataParts = { map: MapResponse; promotions: PanelPromotions }
+export type ChatDataParts = {
+  map: MapResponse
+  promotions: PanelPromotions
+  suggestions: AnswerSuggestions
+}
 
 /** ツール群の型（UI メッセージのツールパート推論に使う）。 */
 export type ChatTools = ReturnType<typeof createTools>

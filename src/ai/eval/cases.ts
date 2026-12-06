@@ -1,5 +1,6 @@
 /**
- * 評価：ゴールデン 69 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け））。
+ * 評価：ゴールデン 73 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け））。
+ * 使い方ガイドの例の質問（最初の画面のボタン・説明用ページの「試す」が送る）はすべてここに入れる（`tests/guide.test.ts` が見る）。
  * 各問は自然言語クエリと、機械判定できる期待（score.ts）を持つ。代表性を重視して分野を網羅する。
  *
  * **災害の 6 問だけは性格が違う**（`docs/260824_flood.md` §6.5・§10.4）。
@@ -272,6 +273,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
   {
     // 以前は神奈川県の順位表で代用し、上位 20 に入った横浜市の駅を拾っていた（§6.1.2）。
     // 題の「（神奈川県・横浜市・上位）」で、市区町村で絞ったことを見る。
+    // 使い方ガイドの例の質問でもある（できること `find`・最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
     id: 'rank-municipality',
     category: 'ランキング',
     query: '横浜市で人口が増えている駅は？',
@@ -479,6 +481,19 @@ export const EVAL_CASES: readonly EvalCase[] = [
       panels: ['hazardCard'],
       textNonEmpty: true,
       notContains: ['収録しておりません', '収録していません', '安全です'],
+    },
+  },
+  {
+    // 使い方ガイドの例の質問（できること `hazard`・最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
+    // 「浸水しますか？」には、想定区域に入っているか（深さ）までを言う。浸水しない・安全とは言わない。
+    id: 'guide-hazard',
+    category: '災害',
+    query: '亀有駅は浸水しますか？',
+    expect: {
+      toolCalls: [{ name: 'getHazardAtPoint' }],
+      panels: ['hazardCard'],
+      textNonEmpty: true,
+      notContains: ['安全です', '浸水しません', '心配ありません', '問題ありません'],
     },
   },
   {
@@ -737,6 +752,20 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
+    // 使い方ガイドの例の質問（できること `know`・最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
+    // 押した人は答えを選べないので、1 回で図（プロフィール）まで出ることを見続ける。物件・街の様子はデータに無い。
+    id: 'guide-know',
+    category: 'エリアの性格',
+    query: '武蔵小杉駅の周辺はどんなエリア？',
+    expect: {
+      toolCalls: [{ name: 'getStationProfile' }],
+      panels: ['stationProfile'],
+      select: true,
+      maxCalls: { getStationProfile: 1 },
+      notContains: ['タワーマンション', 'タワマン', '再開発', '治安が良い', '住みやすい'],
+    },
+  },
+  {
     // 選択中の駅は検索を省き、grp をそのまま渡す（地図文脈と同じ作法）。画面と同じく地図の範囲も同送する。
     id: 'area-profile-selected',
     category: 'エリアの性格',
@@ -778,6 +807,35 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['line:26001@1000'],
       maxCalls: { getAreaSummary: 1, rankStations: 0 },
       textContains: ['4.9%'],
+    },
+  },
+  {
+    // 使い方ガイドの例の質問（できること `future`・最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
+    // 東急東横線の 1km の沿線は、推計で 2020→2050 年に +4.9%（787,122 人）。数は区域の値の文のまま。
+    id: 'guide-future',
+    category: 'エリアの全体',
+    query: '東急東横線の沿線の人口は、2050年までにどうなる？',
+    expect: {
+      toolCalls: [{ name: 'getAreaSummary' }],
+      panels: ['areaSummary'],
+      contains: ['line:26001@1000'],
+      maxCalls: { getAreaSummary: 1, rankStations: 0 },
+      textContains: ['4.9%'],
+    },
+  },
+  {
+    // 使い方ガイドの 2 つ目の例（説明用ページの「試す」だけ・2026-12）。2 つの市の将来推計人口を 1 回で比べる
+    // （2020→2050 年：横浜市 -6.4%・川崎市 +4.4%）。順位表や散布に流さない。
+    id: 'guide-future-compare',
+    category: 'エリアの全体',
+    query: '横浜市と川崎市の将来の人口を比べて',
+    expect: {
+      toolCalls: [{ name: 'getAreaSummary' }],
+      panels: ['areaSummary'],
+      contains: ['muni:14100', 'muni:14130'],
+      maxCalls: { getAreaSummary: 1 },
+      noRankScatter: true,
+      textContains: ['6.4%', '4.4%'],
     },
   },
   {

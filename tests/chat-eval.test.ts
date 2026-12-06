@@ -1,5 +1,5 @@
 /**
- * 評価 runner：ゴールデン 69 問を実 /api/chat（SSE）に投げ、score.ts で採点する。
+ * 評価 runner：ゴールデン 73 問を実 /api/chat（SSE）に投げ、score.ts で採点する。
  *
  * 通常の `pnpm test` では **スキップ**（LLM/DB/課金に依存）。実行は：
  *   1) 別端末で dev サーバ起動：`pnpm dev`（.env に GEMINI_API_KEY・SUPABASE_* が必要）
@@ -58,8 +58,10 @@ const BASE_URL = process.env.CHAT_BASE_URL ?? 'http://localhost:3000'
  * 2026-11-24：人口の年齢の 3 問を足して 66 問（計画書 261122 PR-2）。同じ理由で 64 へ上げる。
  * 2026-11-25：駅 1 つの年齢（生産年齢人口）の 1 問を足して 67 問（計画書 261122 PR-3）。同じ理由で 65 へ上げる。
  * 2026-11-25：エリアの全体の年齢（沿線の生産年齢人口・市の高齢化率）の 2 問を足して 69 問（PR-5b）。同じ理由で 67 へ上げる。
+ * 2026-12-06：使い方ガイドの例の質問（最初の画面のボタン・説明用ページの「試す」）の 4 問を足して 73 問（計画書 261128 PR-2）。
+ * 同じ理由で 71 へ上げる。
  */
-const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '67')
+const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '71')
 
 /**
  * **1 問でも落としてはいけない分野。**

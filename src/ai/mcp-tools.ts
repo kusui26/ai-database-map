@@ -346,6 +346,9 @@ function panelsForEffect(effect: ToolEffect): Panel[] {
       return panelsForEvacuation(effect)
     case 'escape':
       return panelsForEscape(effect)
+    case 'guide':
+      // アプリの案内は MCP に出さない道具（`ai/guide/tool.ts`）で、パネルも作らない。型の網羅のためだけの枝。
+      return []
   }
 }
 

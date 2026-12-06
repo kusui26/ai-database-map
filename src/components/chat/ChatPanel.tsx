@@ -32,6 +32,7 @@ import { ChatMessage } from './ChatMessage'
 import { JumpToLatest } from './JumpToLatest'
 import { viewportOf, type Viewport } from './presentation'
 import { SuggestionChips } from './SuggestionChips'
+import { answerSuggestionsOf } from './messageParts'
 import { GuideWelcome } from '@/components/guide/GuideWelcome'
 import { useApplyDetailFocus } from './useApplyDetailFocus'
 import { useApplyMapActions } from './useApplyMapActions'
@@ -238,7 +239,12 @@ function ChatBody() {
           </div>
         )}
         {/* 回答を待つ間も消さない（押せないだけ）。消すとスレッドの枠が伸び縮みし、回答の末尾が隠れる。 */}
-        <SuggestionChips hasMessages={hasMessages} onPick={send} disabled={busy} />
+        <SuggestionChips
+          hasMessages={hasMessages}
+          answerSuggestions={answerSuggestionsOf(messages)}
+          onPick={send}
+          disabled={busy}
+        />
         {hasMessages && (
           <div className="flex justify-end">
             <button

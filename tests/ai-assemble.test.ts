@@ -19,12 +19,13 @@ import {
   panelsForHazardPoint,
   panelsForRanking,
   panelsForStationDetail,
+  suggestionsFor,
   summarizePanels,
   textOrFallback,
 } from '@/ai/assemble'
 import { pointHazard } from '@/domain/hazard/point'
 import { hazardLayersWithPointAnswer } from '@/domain/hazard/catalog'
-import { type HazardPointEffect } from '@/ai/types'
+import { type GuideEffect, type HazardPointEffect } from '@/ai/types'
 import { panelFixture, stackedTrendFixture } from './fixtures/panels'
 import { KOSUGI_1KM, KOSUGI_STATION, KOSUGI_VALUES_1KM, ageRowsOf } from './fixtures/age-structure'
 import {
@@ -426,6 +427,46 @@ describe('promotionsFor（⤢ の条件・パネルと同じ並び）', () => {
 
   it('副産物が無ければ空（図も無い）', () => {
     expect(promotionsFor([])).toEqual([])
+  })
+})
+
+/**
+ * アプリの案内（getAppGuide・2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）。パネルも地図の操作も作らず、
+ * 答えのあとの候補（data-suggestions）だけを運ぶ。候補も ⤢ の条件と同じく、副産物からサーバが決める。
+ */
+describe('アプリの案内（guide）と答えのあとの候補（suggestionsFor）', () => {
+  const guide: GuideEffect = { kind: 'guide', suggestionsJa: ['問い A？', '問い B？'] }
+
+  it('パネル・地図の操作・⤢ の条件を作らない（利用者が見ている地図をそのままにする）', () => {
+    const response = assemble([guide], '案内です。')
+    expect(response.panels).toEqual([])
+    expect(response.mapActions).toEqual([])
+    expect(mapActionsForEffect(guide)).toEqual([])
+    expect(promotionsFor([guide])).toEqual([])
+    expect(mapResponseSchema.safeParse(response).success).toBe(true)
+  })
+
+  it('案内と図が同じ回にあっても、図はそのまま（案内は図を足しも消しもしない）', () => {
+    const withGuide = assemble([guide, rankingEffect], '')
+    const without = assemble([rankingEffect], '')
+    expect(withGuide.panels).toEqual(without.panels)
+    expect(withGuide.mapActions).toEqual(without.mapActions)
+    expect(promotionsFor([guide, rankingEffect])).toEqual(promotionsFor([rankingEffect]))
+  })
+
+  it('候補は案内の副産物から作り、案内が無ければ空（画面はいつもの候補）', () => {
+    expect(suggestionsFor([guide])).toEqual(['問い A？', '問い B？'])
+    expect(suggestionsFor([])).toEqual([])
+    expect(suggestionsFor([rankingEffect, growthEffect])).toEqual([])
+  })
+
+  it('ほかの副産物と混ざっても案内の候補だけを順に返し、重なりは 1 つにまとめる', () => {
+    const again: GuideEffect = { kind: 'guide', suggestionsJa: ['問い B？', '問い C？'] }
+    expect(suggestionsFor([rankingEffect, guide, growthEffect, again])).toEqual([
+      '問い A？',
+      '問い B？',
+      '問い C？',
+    ])
   })
 })
 

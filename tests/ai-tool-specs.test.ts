@@ -6,8 +6,9 @@ import {
   type ToolRunContext,
   type ToolRunResult,
 } from '@/ai/tool-specs'
-import { createTools, executeFromSpec } from '@/ai/tools'
+import { activeToolNames, createTools, executeFromSpec } from '@/ai/tools'
 import { CHAT_INPUT_SCHEMA as AREA_SUMMARY_CHAT_INPUT_SCHEMA } from '@/ai/area-summary/tool'
+import { APP_GUIDE_TOOL } from '@/ai/guide/tool'
 import { createCollector, type ToolEffect } from '@/ai/types'
 
 /**
@@ -63,6 +64,8 @@ describe('Gemini のツール表面 ＝ Spec（同一の参照・ずれない）
   const tools = createTools(createCollector(), 'http://localhost:3000')
   /** アプリ内チャットには出さないツール（理由は下のテストに書いてある）。 */
   const GEMINI_EXCLUDED = ['buildDataset', 'getHazardSummary', 'renderMap'] as const
+  /** アプリ内チャットだけのツール（Spec の名簿の外・理由は下のテストに書いてある）。 */
+  const CHAT_ONLY = ['getAppGuide'] as const
   const isExcluded = (
     key: (typeof TOOL_SPEC_NAMES)[number],
   ): key is (typeof GEMINI_EXCLUDED)[number] => GEMINI_EXCLUDED.some((each) => each === key)
@@ -93,7 +96,26 @@ describe('Gemini のツール表面 ＝ Spec（同一の参照・ずれない）
     // 前 2 本は Layer 2（§5.6・アプリ内にコード実行環境が無い）。renderMap は PR-13——
     // アプリは自前の地図を持っているので、HTML の地図ページを渡す相手がいない。
     for (const key of GEMINI_EXCLUDED) expect(key in tools, key).toBe(false)
-    expect(Object.keys(tools)).toHaveLength(TOOL_SPEC_NAMES.length - GEMINI_EXCLUDED.length)
+    expect(Object.keys(tools)).toHaveLength(
+      TOOL_SPEC_NAMES.length - GEMINI_EXCLUDED.length + CHAT_ONLY.length,
+    )
+  })
+
+  it('アプリのチャットだけの道具は getAppGuide だけで、Spec の名簿（MCP と共通）には入らない（2026-12・261128 §6.4）', () => {
+    // 外の AI には同じ中身を MCP の instructions で渡す（`ai/mcp-instructions.ts`）。
+    const specKeys: readonly string[] = TOOL_SPEC_NAMES
+    const chatOnly = Object.keys(tools).filter((key) => !specKeys.includes(key))
+    expect(chatOnly).toEqual([...CHAT_ONLY])
+    expect(tools.getAppGuide.description).toBe(APP_GUIDE_TOOL.description)
+    expect(tools.getAppGuide.inputSchema).toBe(APP_GUIDE_TOOL.inputSchema)
+  })
+
+  it('モデルに見せるのは、アプリそのものについての問いの回だけ全部・ほかの回は getAppGuide を除いた同じ並び（2026-12-06）', () => {
+    // 見せるだけで、関係の無い問い（2 駅の比較）の道具の選び方が変わった。外すのは見せる道具（activeTools）だけ
+    const all = Object.keys(tools)
+    expect(activeToolNames(tools, true)).toEqual(all)
+    expect(activeToolNames(tools, false)).toEqual(all.filter((key) => key !== 'getAppGuide'))
+    expect(all.at(-1)).toBe('getAppGuide')
   })
 })
 

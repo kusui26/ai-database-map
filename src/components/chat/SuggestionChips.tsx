@@ -33,18 +33,30 @@ const AFTER_GENERAL: readonly string[] = [
   'いま警報は出ていますか？',
 ]
 
-/** 出すチップ。駅選択中は会話の有無に依らず掘り下げ（選んですぐ「ポチポチ」探索できる・P8e）、会話後は文脈の候補。 */
-export function chipsFor(stationSelected: boolean, hasMessages: boolean): readonly string[] {
+/**
+ * 出すチップ。**直前の答えに候補があればそれ**（アプリの案内のあとの、できること 4 つの代表の質問・サーバが決める・
+ * 2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）。無ければ、駅選択中は会話の有無に依らず掘り下げ
+ * （選んですぐ「ポチポチ」探索できる・P8e）、会話後は文脈の候補。
+ */
+export function chipsFor(
+  stationSelected: boolean,
+  hasMessages: boolean,
+  answerSuggestions: readonly string[] = [],
+): readonly string[] {
+  if (answerSuggestions.length > 0) return answerSuggestions
   if (stationSelected) return AFTER_STATION
   return hasMessages ? AFTER_GENERAL : []
 }
 
 export function SuggestionChips({
   hasMessages,
+  answerSuggestions,
   onPick,
   disabled,
 }: {
   hasMessages: boolean
+  /** 直前の答えに付いてきた候補（`data-suggestions`・無ければ空）。 */
+  answerSuggestions: readonly string[]
   onPick: (text: string) => void
   /**
    * 回答を待っている間は押せなくする。**消さない**——消すとスレッドの枠が伸び縮みして、
@@ -53,7 +65,7 @@ export function SuggestionChips({
   disabled: boolean
 }) {
   const { grp } = useMapUrlState()
-  const chips = chipsFor(grp !== null, hasMessages)
+  const chips = chipsFor(grp !== null, hasMessages, answerSuggestions)
   if (chips.length === 0) return null
 
   return (

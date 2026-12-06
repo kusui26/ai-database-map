@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { chipsFor } from '@/components/chat/SuggestionChips'
+import { guideSuggestionsJa } from '@/ai/guide/tool'
 import { appGuide } from '@/shared/guide'
 
 /** 画面に出る側だけ（コメントと import を落とす・`screen-text-density.test.ts` と同じ）。 */
@@ -46,6 +47,24 @@ describe('チップ（会話のあと・駅を選んだときだけ）', () => {
 
   it('最初の画面の災害の入口は、できることの「災害リスクを確かめる」が担う', () => {
     expect(appGuide.jobs.some((job) => job.id === 'hazard')).toBe(true)
+  })
+
+  it('直前の答えに候補があれば、それを出す（アプリの案内のあと・駅の選択や会話の有無より優先・PR-3）', () => {
+    const answer = guideSuggestionsJa()
+    expect(chipsFor(false, true, answer)).toEqual(answer)
+    expect(chipsFor(true, true, answer)).toEqual(answer)
+    expect(chipsFor(true, false, answer)).toEqual(answer)
+  })
+
+  it('直前の答えに候補が無ければ（空）、いつもの決まりのまま', () => {
+    expect(chipsFor(false, false, [])).toEqual(chipsFor(false, false))
+    expect(chipsFor(true, true, [])).toEqual(chipsFor(true, true))
+    expect(chipsFor(false, true, [])).toEqual(chipsFor(false, true))
+  })
+
+  it('チャットは、会話の最後の答えの候補をチップに渡す（見え方と動きは tests/ui.guide-answer.smoke.py）', () => {
+    expect(CHAT).toContain('answerSuggestions={answerSuggestionsOf(messages)}')
+    expect(CHIPS).toContain('chipsFor(grp !== null, hasMessages, answerSuggestions)')
   })
 })
 

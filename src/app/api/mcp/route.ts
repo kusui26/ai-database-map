@@ -15,6 +15,7 @@
 import { createMcpHandler } from 'mcp-handler'
 import { checkRateLimit } from '@/ai/rate-limit'
 import { mcpIpStore, registerMcpTools } from '@/ai/mcp-tools'
+import { mcpInstructions } from '@/ai/mcp-instructions'
 import { clientIp } from '@/lib/http'
 
 /** ハザード系ツールは上流とメッシュ読みで時間がかかる（既定 300s の枠内で余裕を持たせる）。 */
@@ -39,7 +40,11 @@ function handlerFor(origin: string): (request: Request) => Promise<Response> {
       (server) => {
         registerMcpTools(server, origin)
       },
-      { serverInfo: { name: 'ai-database-map', version: '1.0.0' } },
+      // instructions：このサーバの使い方（使い方ガイドから作る・先頭 512 字で完結・`ai/mcp-instructions.ts`）。
+      {
+        serverInfo: { name: 'ai-database-map', version: '1.0.0' },
+        instructions: mcpInstructions(),
+      },
     )
   }
   return handler

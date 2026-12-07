@@ -5,7 +5,8 @@
  *
  * 携帯ではチャットが閉じた状態で始まり、何をするアプリかの手がかりが画面に無かった（名前も出ない・道具は記号だけ・計画 §2.1）。
  * そこで**最初の 1 回だけ**、地図の下に小さな案内（ひとことの短い形＋できること 4 つのボタン）を出す。ほかのものが開いている
- * とき（チャット・駅の詳細・図・駅の色分け・現在地・災害の警戒中）は出さない——案内がそれを隠すか、それより大事なものがある。
+ * とき（チャット・駅の詳細・地図で選んだ地点・図・駅の色分け・現在地・災害の警戒中）は出さない——案内がそれを隠すか、
+ * それより大事なものがある。
  *
  * ## いつ覚えるか
  *
@@ -30,6 +31,8 @@ export type GuideHintState = {
   readonly done: boolean
   readonly chatOpen: boolean
   readonly stationSelected: boolean
+  /** 地図で地点を選んでいる（地点のカードが下を覆う・2026-12・②-2）か。 */
+  readonly pointSelected: boolean
   readonly figureOpen: boolean
   /** 駅の色分けを見ている（共有リンク・AI の答え。凡例が下に出る）か。 */
   readonly coloring: boolean
@@ -44,6 +47,7 @@ export function guideHintVisible(state: GuideHintState): boolean {
   const busy = [
     state.chatOpen,
     state.stationSelected,
+    state.pointSelected,
     state.figureOpen,
     state.coloring,
     state.locating,

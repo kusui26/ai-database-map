@@ -15,6 +15,7 @@ import {
 import { areaKindSchema, type AreaKind } from '@/shared/area-catalog'
 import { areaMissingSchema, type AreaMissing } from '@/shared/area-summary'
 import { stationHazardSummarySchema, type StationHazardSummary } from '@/shared/hazard-summary'
+import { nearestFirst } from '@/shared/nearby-stations'
 import { type Viewport } from '@/shared/viewport'
 import { db, DbError } from './client'
 
@@ -296,9 +297,13 @@ export async function stationsInBbox(
   return rows.map(toSummary)
 }
 
+/**
+ * 地点から近い駅 k 件（近い順）。RPC は経度・緯度の平面の近さで候補を取り（KNN）、距離は geography で測る。
+ * 平面の近さと本当の距離の順は、近い 2 駅で入れ替わることがあるので、測った距離で並べ直す（`nearestFirst`・2026-12）。
+ */
 export async function nearestStations(lon: number, lat: number, k = 10): Promise<StationSummary[]> {
   const rows = await rpcRows('nearest_stations', { in_lon: lon, in_lat: lat, k }, summaryRowSchema)
-  return rows.map(toSummary)
+  return nearestFirst(rows.map(toSummary))
 }
 
 // --- ランキング ---------------------------------------------------------

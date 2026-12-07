@@ -50,12 +50,14 @@ function CloseIcon() {
 
 export function GuideHint({
   stationSelected,
+  pointSelected,
   figureOpen,
   coloring,
   locating,
   warning,
 }: {
   stationSelected: boolean
+  pointSelected: boolean
   figureOpen: boolean
   coloring: boolean
   locating: boolean
@@ -71,7 +73,17 @@ export function GuideHint({
     if (phone && chatOpen && !done) finish()
   }, [phone, chatOpen, done, finish])
 
-  const state = { phone, done, chatOpen, stationSelected, figureOpen, coloring, locating, warning }
+  const state = {
+    phone,
+    done,
+    chatOpen,
+    stationSelected,
+    pointSelected,
+    figureOpen,
+    coloring,
+    locating,
+    warning,
+  }
   if (!guideHintVisible(state)) return null
   return (
     <aside

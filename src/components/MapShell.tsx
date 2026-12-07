@@ -40,6 +40,11 @@ const CurrentPositionPanel = dynamic(
   { ssr: false },
 )
 
+// 地図で選んだ地点のカード（災害のパネルと近くの駅の取得を含む）は、地点を選ぶまで読み込まない。
+const PointCard = dynamic(() => import('./point/PointCard').then((mod) => mod.PointCard), {
+  ssr: false,
+})
+
 // チャット（Step2・@ai-sdk/react を含む）は初回オープンまで読み込まない。
 const ChatPanel = dynamic(() => import('./chat/ChatPanel').then((mod) => mod.ChatPanel), {
   ssr: false,
@@ -62,10 +67,11 @@ const ColoringHost = dynamic(
 export function MapShell() {
   const chatOpen = useChatStore((state) => state.open)
   const setChatOpen = useChatStore((state) => state.setOpen)
-  const { grp } = useMapUrlState()
+  const { grp, point } = useMapUrlState()
   const { coloring } = useColoringUrlState()
   const { figure } = useFigureUrl()
   const [chatSeen, setChatSeen] = useState(false)
+  const [pointSeen, setPointSeen] = useState(false)
   // 駅詳細と図の表示先（キャンバス／モーダル）は「何も出さない状態」でも重い依存
   // （Chart.js・メトリクスカタログ）を連れてくる。初回に必要になるまでマウントしない
   // ＝初期表示で読み込まない（260803・§4-③）。
@@ -106,6 +112,10 @@ export function MapShell() {
     if (grp !== null) setDetailSeen(true)
   }, [grp])
 
+  useEffect(() => {
+    if (point !== null) setPointSeen(true)
+  }, [point])
+
   // 図（URL の `?fig`）が開いたら入れ物を読み込む。FAB・チャット・共有リンクのどれから開いても同じ。
   useEffect(() => {
     if (figure !== null) setFigureSeen(true)
@@ -131,6 +141,7 @@ export function MapShell() {
       {/* 携帯の初回の案内（ほかに何か開いているときは出さない・`guide/hint.ts`） */}
       <GuideHint
         stationSelected={grp !== null}
+        pointSelected={point !== null}
         figureOpen={figure !== null}
         coloring={coloring !== null}
         locating={geoActive}
@@ -139,6 +150,7 @@ export function MapShell() {
       {coloring !== null && <ColoringHost />}
       {geoSeen && <CurrentPositionPanel />}
       {detailSeen && <StationDetailPanel />}
+      {pointSeen && <PointCard />}
       {chatSeen && <ChatPanel />}
       {figureSeen && <PromotionHost />}
       {figureSeen && <ChatCanvas />}

@@ -7,6 +7,7 @@
 
 import { resolveMetricKey } from '@/ai/metric-resolver'
 import { getEntry } from '@/shared/catalog'
+import { distanceM } from '@/shared/geo'
 
 /** 観測されたツール呼び出し（名前＋入力）。 */
 export type ToolCallObserved = { readonly name: string; readonly input: Record<string, unknown> }
@@ -74,6 +75,16 @@ export type EvalExpectation = {
    * 「色分けして」に、色分けしないまま「色分けしました」と答えるのを機械で落とす（§6.12.1）。
    */
   readonly mapActions?: readonly string[]
+  /**
+   * これらのツールが、地図で選んだ地点（経度・緯度）で呼ばれる（2026-12・`docs/261128_fix_PLAN_app_description.md` §7.2 ②-2）。
+   * ツールごとに、地点から `POINT_MATCH_M` 以内の lon・lat を渡した呼び出しが 1 つはあること。近くの駅の grp で引くと
+   * 駅の地点の値になる——それを落とすのは `forbidInputs`（grp）。
+   */
+  readonly atPoint?: {
+    readonly lon: number
+    readonly lat: number
+    readonly tools: readonly string[]
+  }
   /** これらを**すべて**含む（本文＋パネル）。 */
   readonly contains?: readonly string[]
   /**
@@ -186,6 +197,31 @@ function mapActionChecks(expectation: EvalExpectation, observed: EvalObserved): 
   }))
 }
 
+/**
+ * 地点で呼んだと見なす距離（m）。AI はプロンプトの経度・緯度（小数 5 桁）を写すので、桁を 4 つに丸めても（約 11m）通る幅。
+ * 近くの駅（数百 m 先）で呼んだ回は通らない。
+ */
+export const POINT_MATCH_M = 30
+
+/** 呼び出しの lon・lat が、地点から `POINT_MATCH_M` 以内か。 */
+function calledNear(call: ToolCallObserved, lon: number, lat: number): boolean {
+  const { lon: callLon, lat: callLat } = call.input
+  if (typeof callLon !== 'number' || typeof callLat !== 'number') return false
+  return distanceM(callLon, callLat, lon, lat) <= POINT_MATCH_M
+}
+
+/** 地図で選んだ地点で呼んだか（`atPoint`）。 */
+function atPointChecks(expectation: EvalExpectation, observed: EvalObserved): CheckResult[] {
+  const target = expectation.atPoint
+  if (target === undefined) return []
+  return target.tools.map((name) => ({
+    name: `${name} が選んだ地点（${POINT_MATCH_M}m 以内）で呼ばれる`,
+    ok: observed.toolCalls.some(
+      (call) => call.name === name && calledNear(call, target.lon, target.lat),
+    ),
+  }))
+}
+
 /** 本文だけを見る（`textContains`・`textContainsAny`・`textNotContains`）。 */
 function textChecks(expectation: EvalExpectation, observed: EvalObserved): CheckResult[] {
   const all = (expectation.textContains ?? []).map((needle) => ({
@@ -253,6 +289,7 @@ export function scoreCase(expectation: EvalExpectation, observed: EvalObserved):
   }
   checks.push(...metricFamilyChecks(expectation, observed))
   checks.push(...mapActionChecks(expectation, observed))
+  checks.push(...atPointChecks(expectation, observed))
   for (const needle of expectation.contains ?? []) {
     checks.push({ name: `「${needle}」を含む`, ok: observed.haystack.includes(needle) })
   }

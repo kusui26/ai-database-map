@@ -11,7 +11,7 @@
  * `docs/261001_fix_user_feedback_ui.md` §3）。上へスクロールして読んでいる間は追わない。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DefaultChatTransport } from 'ai'
 import { useChat } from '@ai-sdk/react'
 import { Drawer } from 'vaul'
@@ -19,6 +19,7 @@ import { mapResponseSchema } from '@/shared/protocol'
 import { chatErrorMessageJa } from '@/shared/chat-errors'
 import { cn } from '@/lib/utils'
 import { PANEL_WIDTH_CSS, radiusLabel } from '@/shared/constants'
+import { MAP_POINT_LABEL_JA } from '@/shared/map-point'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useIsWide } from '@/hooks/useIsWide'
 import { useMapUrlState } from '@/components/map/useMapUrlState'
@@ -58,6 +59,18 @@ function SparkleIcon() {
   )
 }
 
+/** 現在の対象の 1 行（ピンの絵＋「現在の対象：」＋中身）。 */
+function CurrentSubject({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs text-indigo-700">
+      <svg viewBox="0 0 24 24" className="size-3.5 shrink-0" fill="currentColor" aria-hidden>
+        <path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z" />
+      </svg>
+      <span className="min-w-0 truncate">現在の対象：{children}</span>
+    </div>
+  )
+}
+
 function Thread({
   messages,
   busy,
@@ -85,7 +98,7 @@ function Thread({
 
 /** チャットの中身（デスクトップ／モバイル共通）。 */
 function ChatBody() {
-  const { grp, setGrp, radiusM } = useMapUrlState()
+  const { grp, setGrp, point, setPoint, radiusM } = useMapUrlState()
   const setHighlightedGrps = useMapStore((state) => state.setHighlightedGrps)
   const closeChat = useChatStore((state) => state.setOpen)
   const applyMapActions = useApplyMapActions()
@@ -130,11 +143,12 @@ function ChatBody() {
     if (trimmed.length === 0 || trimmed.length > MAX_INPUT_CHARS || busy) return
     detailFocus.reset() // 新しい回答の焦点は、前の回答と同じでも当て直す
     answerHistory.reset() // 新しい回答は、最初に URL を書くときに履歴を 1 つ積む
-    // 地図で駅を選択中なら、その選択を文脈として同送する（「この駅」等の解決に使う・P8e）。
+    // 地図で駅を選択中なら、その選択を文脈として同送する（「この駅」等の解決に使う・P8e）。地図で地点を選んでいれば、
+    // その地点を送る（「ここ」「この場所」・2026-12・②-2）。
     // 地図の表示範囲も同送する（同じ名前の路線を決める・2026-10-08 L3、「このあたり」・B3）。送る瞬間の値を読む
     // （地図を動かすたびにチャットを描き直さない）。
     const viewport = useMapStore.getState().viewport
-    void sendMessage({ text: trimmed }, chatBody(grp, radiusM, viewport))
+    void sendMessage({ text: trimmed }, chatBody(grp, radiusM, viewport, point))
     scroll.scrollToLatest() // 上を読んでいても、送った質問と「考え中」は必ず見せる
     setInput('')
   }
@@ -151,6 +165,7 @@ function ChatBody() {
 
   const resetMap = (): void => {
     void setGrp(null)
+    setPoint(null)
     setHighlightedGrps([])
   }
 
@@ -223,20 +238,20 @@ function ChatBody() {
 
       {/* サジェスト＋入力 */}
       <div className="space-y-2 border-t border-slate-100 px-3 py-3">
-        {/* 現在の対象（地図で選択中の駅）。以降の「この駅…」がこの駅を指すことを可視化（P8e）。 */}
-        {grp !== null && (
-          <div className="flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs text-indigo-700">
-            <svg viewBox="0 0 24 24" className="size-3.5 shrink-0" fill="currentColor" aria-hidden>
-              <path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z" />
-            </svg>
-            <span className="min-w-0 truncate">
-              現在の対象：
-              <span className="font-semibold">
-                {selectedDetail?.station.stationName ?? '選択中の駅'}
-              </span>
-              駅（{radiusLabel(radiusM)}圏）
+        {/* 現在の対象（地図で選択中の駅・選んだ地点）。以降の「この駅…」「ここ…」がそれを指すことを可視化（P8e・②-2）。 */}
+        {grp !== null ? (
+          <CurrentSubject>
+            <span className="font-semibold">
+              {selectedDetail?.station.stationName ?? '選択中の駅'}
             </span>
-          </div>
+            駅（{radiusLabel(radiusM)}圏）
+          </CurrentSubject>
+        ) : (
+          point !== null && (
+            <CurrentSubject>
+              <span className="font-semibold">{MAP_POINT_LABEL_JA}</span>
+            </CurrentSubject>
+          )
         )}
         {/* 回答を待つ間も消さない（押せないだけ）。消すとスレッドの枠が伸び縮みし、回答の末尾が隠れる。 */}
         <SuggestionChips

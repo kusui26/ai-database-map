@@ -16,6 +16,8 @@
  */
 
 import { distanceLabel, RADII_M, radiusLabel } from '@/shared/constants'
+import { MAP_POINT_LABEL_JA, type MapPoint } from '@/shared/map-point'
+import { type NearbyStation } from '@/shared/nearby-stations'
 import { type MapView, wardOfView } from './area/map-view'
 import { systemCatalogSummary } from './catalog-digest'
 
@@ -146,6 +148,38 @@ export function mapContextPrompt(
     '- ただし、ユーザーが**別の駅名を明示**したらその駅を、**一般質問**（都道府県ランキング・散布・カタログ照会など）では選択に縛られず答えてください。',
     `- この駅は searchStations を省き、getStationDetail に grp="${station.grp}"（必要なら radiusM=${radiusM}）を直接渡して取得できます。`,
     `- 「この駅の周辺はどんなエリア？」「ここに住むならどう？」は getStationProfile に grp="${station.grp}"・radiusM=${radiusM} を直接渡します。`,
+  ].join('\n')
+}
+
+/** 地点の近くの駅の書き方（「日吉（神奈川県・450m・grp="日吉#0"）」を近い順に。無ければ何も書かない）。 */
+function nearbyStationsText(stations: readonly NearbyStation[]): string {
+  if (stations.length === 0) return ''
+  const listed = stations.map(
+    (station) =>
+      `${station.stationName}（${station.prefecture}・${station.distanceJa}・grp="${station.grp}"）`,
+  )
+  return `近い駅は、近い順に ${listed.join('、')}（直線距離）。`
+}
+
+/**
+ * 地図で地点を選んでいるとき `buildSystemPrompt()` に連結する文脈（2026-12・`docs/261128_fix_PLAN_app_description.md` §7.2 ②-2）。
+ * 「ここ」「この場所」を、駅ではないこの地点に解かせる（選択駅の文脈 `mapContextPrompt` と同じ考え方・同じ見出し）。
+ * 災害は地点そのものの値（経度緯度で引く）。近い駅は地点のカードと同じ駅・同じ言い方（`shared/nearby-stations.ts`）。
+ *
+ * **人口・地価の答え方は書かない**（駅ごとの値で答えたら断る、は道具の結果の `pointNote` が担う・`selected-point.ts`）。
+ * 「人口・地価は駅ごとの値しか無い。この地点のまわりを聞かれたら◯◯駅のまわりの値で答え、括弧で断る」の 1 行を置いた版では、
+ * 地点を選んだまま「東京駅の人口推移を教えて」と別の駅を聞くと、駅の詳細（推移の図）ではなく駅周辺のプロフィールで答えた
+ * （本物の Gemini で 4 回中 4 回・2026-12-07）。外すと 2 回中 2 回駅の詳細に戻り、「この場所の周りの人口は？」も近い駅の
+ * プロフィールで答えて、結果の断り方どおり「（選んだ地点の値ではなく、日吉駅から 1km の範囲の値です）」と断った（2 回中 2 回）。
+ */
+export function pointContextPrompt(point: MapPoint, stations: readonly NearbyStation[]): string {
+  const { lon, lat } = point
+  return [
+    '',
+    '# 現在の地図の状態（重要）',
+    `ユーザーは地図で、駅ではない地点（経度 ${lon}・緯度 ${lat}・呼び名「${MAP_POINT_LABEL_JA}」）を選んでいます。${nearbyStationsText(stations)}`,
+    '- 「ここ」「この場所」「この地点」や、場所を省いた質問は、**この地点**を指します。ユーザーが別の駅名・地名を言ったらそちらを、一般の質問（都道府県の順位・散布・カタログなど）は地点に縛られずに答えてください。',
+    `- 災害（浸水・土砂災害・避難場所・逃げる方向）は、getHazardAtPoint・findEvacuationSites・findEscapeDirection に lon=${lon}・lat=${lat}・placeJa="${MAP_POINT_LABEL_JA}" を直接渡す（駅の grp を渡すと、駅の地点の値になる）。`,
   ].join('\n')
 }
 

@@ -22,9 +22,11 @@ import {
 import { z } from 'zod'
 import { mapResponseSchema } from '@/shared/protocol'
 import { RADII_M } from '@/shared/constants'
+import { mapPointFromTuple } from '@/shared/map-point'
+import { nearbyStationsOf, type NearbyStation } from '@/shared/nearby-stations'
 import { viewportFromTuple, type Viewport } from '@/shared/viewport'
 import { apiError, clientIp } from '@/lib/http'
-import { stationByGrp } from '@/db/queries'
+import { nearestStations, stationByGrp } from '@/db/queries'
 import {
   CHAT_TEMPERATURE,
   CHAT_TIMEOUT_MS,
@@ -51,7 +53,9 @@ import {
   buildSystemPrompt,
   mapContextPrompt,
   mapViewPrompt,
+  pointContextPrompt,
 } from '@/ai/system-prompt'
+import { caveatStationGrps } from '@/ai/selected-point'
 import { areaDeps } from '@/ai/area/catalog'
 import { describeMapView, type MapView } from '@/ai/area/map-view'
 import { hidesMapViewOption } from '@/ai/area/ward-question'
@@ -90,6 +94,9 @@ const inboundSchema = z.object({
   // 「このあたり」（ツールの inMapView・2026-10-09 B3）に使う。
   // 形が崩れていても会話は止めない（範囲なしとして続ける・選択駅の文脈と同じ安全側）。
   bbox: z.array(z.number()).optional().catch(undefined),
+  // 地図で選んだ地点 [経度, 緯度]（右クリック・長押し・2026-12・261128 §7.2 ②-2）。「ここ」「この場所」をこの地点に解く。
+  // 形が崩れていても会話は止めない（地点なしとして続ける）。
+  selectedPoint: z.array(z.number()).optional().catch(undefined),
 })
 
 type InboundMessage = z.infer<typeof inboundMessageSchema>
@@ -214,6 +221,27 @@ async function resolveMapContext(selectedGrp?: string, radiusM?: number): Promis
   }
 }
 
+/** 地図で選んだ地点の文脈：プロンプトの節と、地点の近くの駅（近い順）。 */
+type PointContext = { readonly prompt: string; readonly stations: readonly NearbyStation[] }
+
+/**
+ * 地図で選んだ地点（2026-12・261128 §7.2 ②-2）を LLM 文脈へ解決する。駅を選んでいれば駅の文脈だけ（駅と地点は同時に選ばない
+ * ——画面は片方しか送らないが、両方来ても「ここ」を決められるように）。地点が無い・経度緯度として使えなければ null（文脈なし）。
+ * 近くの駅は地点のカードと同じ API・同じ決め方（`nearbyStationsOf`）。DB が読めなければ駅を挙げずに地点だけ渡す。
+ */
+async function resolvePointContext(
+  selectedPoint: readonly number[] | undefined,
+  selectedGrp: string | undefined,
+): Promise<PointContext | null> {
+  if (selectedGrp !== undefined && selectedGrp.length > 0) return null
+  const point = selectedPoint === undefined ? null : mapPointFromTuple(selectedPoint)
+  if (point === null) return null
+  const stations = await nearestStations(point.lon, point.lat)
+    .then((found) => nearbyStationsOf(found))
+    .catch((): NearbyStation[] => [])
+  return { prompt: pointContextPrompt(point, stations), stations }
+}
+
 /** 全駅の索引（読めなければ null＝中心の駅を挙げないだけで続ける）。 */
 async function areaIndexOrNull(): Promise<AreaIndex | null> {
   try {
@@ -300,10 +328,11 @@ export async function POST(request: Request): Promise<Response> {
   // 地図の表示範囲は、ツールの文脈（同じ名前の路線を決める・「このあたり」の inMapView）と、
   // LLM の文脈（広さと中心に近い駅だけ・B3）へ。
   const viewport = viewportOf(parsed.data.bbox)
-  // 地図で選択中の駅（P8e）と地図の表示範囲（B3）を LLM の文脈に。どちらも解決できなければ文脈なしで続行（安全側）。
+  // 地図で選択中の駅（P8e）・選んだ地点（②-2）と地図の表示範囲（B3）を LLM の文脈に。解決できなければ文脈なしで続行（安全側）。
   // 住所らしい言い方（丁目・番地）のある問いかも、同時に見る（駅名の「丁目」を外すのに全駅の索引を読むことがある）。
-  const [mapContext, mapView, addressQuestion] = await Promise.all([
+  const [mapContext, pointContext, mapView, addressQuestion] = await Promise.all([
     resolveMapContext(parsed.data.selectedGrp, parsed.data.radiusM),
+    resolvePointContext(parsed.data.selectedPoint, parsed.data.selectedGrp),
     resolveMapView(viewport),
     isAddressQuestion(lastUser.text),
   ])
@@ -311,8 +340,19 @@ export async function POST(request: Request): Promise<Response> {
   // 住所らしい問いの回だけ、断り方を足す——プロンプトの節と、値を返す道具の結果（2026-12・261128 §7.2 ②-1）。
   // 駅名の「丁目」（本郷三丁目）は住所に数えない。ほかの問いは変えない。
   const addressText = addressQuestion ? addressQuestionPrompt() : ''
+  // 地図で地点を選んでいる回だけ、地点の節を足し、駅の値を返す道具が地点の近くの駅を引いた結果に断り方を添える（②-2）。
+  // 住所の問いの回は住所の断り方だけにする（2 つの括弧を並べない）。ほかの問いは変えない。
+  const pointText = pointContext === null ? '' : pointContext.prompt
+  const pointCaveatGrps =
+    pointContext === null || addressQuestion
+      ? new Set<string>()
+      : caveatStationGrps(pointContext.stations, lastUser.text)
   // 「この区」の問いの回は、地図の範囲で絞る選択肢を道具から外す（2026-11-12・261110 §3.4.1）。
-  const toolOptions = { hideMapView: hidesMapViewOption(lastUser.text, mapView), addressQuestion }
+  const toolOptions = {
+    hideMapView: hidesMapViewOption(lastUser.text, mapView),
+    addressQuestion,
+    pointCaveatGrps,
+  }
   // 案内の道具は、アプリそのものについての問いの回だけモデルに見せる（2026-12・261128 §6.4）。ほかの問いに
   // 見える道具は main と同じ（見せるだけで、関係の無い問いの道具の選び方が変わった）。
   const appQuestion = asksAboutApp(lastUser.text)
@@ -340,7 +380,7 @@ export async function POST(request: Request): Promise<Response> {
       // この `onError` が呼ばれるのはストリームの失敗（error パート）だけで、ツールの失敗では呼ばれない。
       const result = streamText({
         model: chatModel(),
-        system: buildSystemPrompt() + mapContext + mapViewText + addressText,
+        system: buildSystemPrompt() + mapContext + pointText + mapViewText + addressText,
         tools,
         activeTools: activeToolNames(tools, appQuestion),
         stopWhen: stepCountIs(MAX_TOOL_STEPS),

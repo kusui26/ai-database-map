@@ -1,0 +1,192 @@
+/**
+ * 地図で選んだ地点を AI に渡す回（`src/ai/selected-point.ts`・`system-prompt.ts` の `pointContextPrompt`・
+ * `docs/261128_fix_PLAN_app_description.md` §7.2 ②-2・PR-4）。
+ *
+ * 見ること：
+ * - 断り方は住所の断り（②-1）と同じ形——**条件を付けず**「いつもどおりに値を答え、値を言う最初の文に括弧で必ず添える」。
+ *   夕方の Gemini は、条件つきの断り方（「◯◯なら」）を逃げ道にして断りを落とした（2026-12-06・`address-question.ts`）
+ * - 断る駅は**地点の近くの駅**で、質問がその駅の名前を言っていないものだけ（別の駅・名前で聞いた駅には括弧を付けない）
+ * - プロンプトの節：地点の経度緯度・呼び名・近い駅（カードと同じ駅・同じ言い方）・「ここ」の解き方・災害は経度緯度で・人口は断る
+ * - いつものプロンプト（`buildSystemPrompt`）は変えない（地点を選んでいない回は 1 文字も変わらない）
+ */
+
+import { describe, expect, it } from 'vitest'
+import {
+  caveatStationGrps,
+  POINT_CAVEAT_JA,
+  POINT_GUIDE_LEAD_JA,
+  POINT_NOTE_JA,
+  targetsCaveatStation,
+  withPointNote,
+} from '@/ai/selected-point'
+import { ADDRESS_GUIDE_LEAD_JA, ADDRESS_NOTE_JA, withAddressNote } from '@/ai/address-question'
+import { withResultNote } from '@/ai/result-note'
+import { buildSystemPrompt, pointContextPrompt } from '@/ai/system-prompt'
+import { MAP_POINT_LABEL_JA } from '@/shared/map-point'
+import { type NearbyStation } from '@/shared/nearby-stations'
+
+const STATIONS: readonly NearbyStation[] = [
+  { grp: '日吉#1', stationName: '日吉', prefecture: '神奈川県', distM: 612, distanceJa: '612m' },
+  {
+    grp: '日吉本町#0',
+    stationName: '日吉本町',
+    prefecture: '神奈川県',
+    distM: 835,
+    distanceJa: '835m',
+  },
+  { grp: '綱島#0', stationName: '綱島', prefecture: '神奈川県', distM: 1820, distanceJa: '1.8km' },
+]
+const POINT = { lon: 139.642, lat: 35.55 }
+
+describe('断り方（pointNote・答え方の先頭）', () => {
+  it('条件を付けない：いつもどおりに値を答え、値を言う最初の文に括弧で必ず添える', () => {
+    expect(POINT_NOTE_JA).toContain('いつもどおりに値を答え')
+    expect(POINT_NOTE_JA).toContain('値を言う最初の文に')
+    expect(POINT_NOTE_JA).toContain('括弧で必ず添える')
+    expect(POINT_GUIDE_LEAD_JA).toContain('括弧で必ず添える')
+    for (const text of [POINT_NOTE_JA, POINT_GUIDE_LEAD_JA]) {
+      expect(text).not.toContain('なら')
+      expect(text).not.toContain('書かない')
+    }
+  })
+
+  it('括弧は住所の断りと同じ形（地点の呼び名・駅から N km の範囲の値）', () => {
+    expect(POINT_CAVEAT_JA).toBe(
+      `「（${MAP_POINT_LABEL_JA}の値ではなく、◯◯駅から N km の範囲の値です）」`,
+    )
+    expect(POINT_NOTE_JA).toContain(POINT_CAVEAT_JA)
+    expect(POINT_GUIDE_LEAD_JA).toContain(POINT_CAVEAT_JA)
+    expect(ADDRESS_NOTE_JA).toContain(
+      '「（住所の地点の値ではなく、◯◯駅から N km の範囲の値です）」',
+    )
+  })
+
+  it('結果に pointNote を足し、答え方（answerGuide）があればその先頭に置く', () => {
+    expect(withPointNote({ grp: '日吉#1', answerGuide: '答え方：性格→位置' })).toEqual({
+      grp: '日吉#1',
+      answerGuide: `${POINT_GUIDE_LEAD_JA}答え方：性格→位置`,
+      pointNote: POINT_NOTE_JA,
+    })
+  })
+
+  it('答え方の無い結果に答え方を足さない・文字でない答え方は触らない', () => {
+    expect(withPointNote({ grp: '日吉#1' })).toEqual({ grp: '日吉#1', pointNote: POINT_NOTE_JA })
+    expect(withPointNote({ answerGuide: 3 })).toEqual({ answerGuide: 3, pointNote: POINT_NOTE_JA })
+  })
+
+  it('失敗の結果・オブジェクトでない結果はそのまま', () => {
+    const failed = { error: '駅が見つかりません' }
+    expect(withPointNote(failed)).toBe(failed)
+    expect(withPointNote('文字')).toBe('文字')
+    expect(withPointNote(null)).toBeNull()
+    const list = [1, 2]
+    expect(withPointNote(list)).toBe(list)
+  })
+
+  it('住所の断りも同じ包み方のまま（PR-3 と同じ結果）', () => {
+    expect(withAddressNote({ answerGuide: 'A' })).toEqual({
+      answerGuide: `${ADDRESS_GUIDE_LEAD_JA}A`,
+      addressNote: ADDRESS_NOTE_JA,
+    })
+    expect(withResultNote({ x: 1 }, { key: 'k', noteJa: 'n', guideLeadJa: 'l' })).toEqual({
+      x: 1,
+      k: 'n',
+    })
+  })
+})
+
+describe('断る駅（地点の近くの駅のうち、質問が名前を言っていない駅）', () => {
+  it('場所を省いた問いは、近くの駅すべて', () => {
+    expect([...caveatStationGrps(STATIONS, 'この場所の周りの人口は？')]).toEqual([
+      '日吉#1',
+      '日吉本町#0',
+      '綱島#0',
+    ])
+  })
+
+  it('駅の名前で聞いた駅は断らない（駅そのものの問い）', () => {
+    expect([...caveatStationGrps(STATIONS, '綱島駅の人口は？')]).toEqual(['日吉#1', '日吉本町#0'])
+    // 「日吉本町」は「日吉」も含む——どちらも名前で言ったと見る（断らない側に倒しても、値は駅の名前つきで答える）
+    expect([...caveatStationGrps(STATIONS, '日吉本町駅の地価は？')]).toEqual(['綱島#0'])
+  })
+
+  it('全角・半角は同じに見る（駅名の数字は半角・質問は全角で打たれうる）', () => {
+    const haneda: readonly NearbyStation[] = [
+      {
+        grp: '羽田空港第3ターミナル#0',
+        stationName: '羽田空港第3ターミナル',
+        prefecture: '東京都',
+        distM: 1800,
+        distanceJa: '1.8km',
+      },
+    ]
+    expect(caveatStationGrps(haneda, '羽田空港第３ターミナル駅の人口は？').size).toBe(0)
+    expect(caveatStationGrps(haneda, 'この場所の人口は？').size).toBe(1)
+  })
+
+  it('近くの駅が無ければ空（断る駅が無い＝道具の結果は変えない）', () => {
+    expect(caveatStationGrps([], 'この場所の人口は？').size).toBe(0)
+  })
+
+  it('道具の入力が断る駅を指しているか（grp で見る）', () => {
+    const grps = new Set(['日吉#1'])
+    expect(targetsCaveatStation({ grp: '日吉#1', radiusM: 1000 }, grps)).toBe(true)
+    expect(targetsCaveatStation({ grp: '東京#0' }, grps)).toBe(false)
+    expect(targetsCaveatStation({ lon: 139.642, lat: 35.55 }, grps)).toBe(false)
+    expect(targetsCaveatStation({ grp: 1 }, grps)).toBe(false)
+    expect(targetsCaveatStation(null, grps)).toBe(false)
+    expect(targetsCaveatStation(['日吉#1'], grps)).toBe(false)
+  })
+})
+
+describe('プロンプトの節（pointContextPrompt）', () => {
+  const prompt = pointContextPrompt(POINT, STATIONS)
+
+  it('地点の経度緯度と呼び名、近い駅（近い順・距離・grp）を書く', () => {
+    expect(prompt).toContain('# 現在の地図の状態（重要）')
+    expect(prompt).toContain('経度 139.642・緯度 35.55')
+    expect(prompt).toContain(`呼び名「${MAP_POINT_LABEL_JA}」`)
+    expect(prompt).toContain(
+      '近い駅は、近い順に 日吉（神奈川県・612m・grp="日吉#1"）、日吉本町（神奈川県・835m・grp="日吉本町#0"）、綱島（神奈川県・1.8km・grp="綱島#0"）（直線距離）。',
+    )
+  })
+
+  it('「ここ」「この場所」はこの地点。別の駅名・一般の質問には縛られない', () => {
+    expect(prompt).toContain('「ここ」「この場所」「この地点」')
+    expect(prompt).toContain('**この地点**を指します')
+    expect(prompt).toContain('別の駅名・地名を言ったらそちらを')
+  })
+
+  it('災害は地点の経度緯度で引く（駅の grp を渡すと駅の地点の値になる）', () => {
+    expect(prompt).toContain(
+      `getHazardAtPoint・findEvacuationSites・findEscapeDirection に lon=139.642・lat=35.55・placeJa="${MAP_POINT_LABEL_JA}" を直接渡す`,
+    )
+    expect(prompt).toContain('駅の grp を渡すと、駅の地点の値になる')
+  })
+
+  it('人口・地価の答え方は書かない（断り方は道具の結果の pointNote が担う）', () => {
+    // 節に書いた版は、地点を選んだまま「東京駅の人口推移」を聞くと駅周辺のプロフィールへ流れた（4 回中 4 回・2026-12-07）。
+    expect(prompt).not.toContain('人口')
+    expect(prompt).not.toContain('地価')
+    expect(prompt).not.toContain(POINT_CAVEAT_JA)
+    expect(prompt).not.toContain('getStationProfile')
+    expect(prompt).not.toContain('getStationDetail')
+  })
+
+  it('近くの駅が分からない（DB が読めない）ときは駅を挙げず、地点と災害の引き方は残す', () => {
+    const bare = pointContextPrompt(POINT, [])
+    expect(bare).not.toContain('近い駅は、近い順に')
+    expect(bare).toContain('経度 139.642・緯度 35.55')
+    expect(bare).toContain('lon=139.642・lat=35.55')
+  })
+
+  it('住所を聞き返させない・住所という言葉を出さない（地点は住所ではない）', () => {
+    expect(prompt).not.toContain('住所')
+  })
+
+  it('いつものプロンプトには地点の節が無い（地点を選んでいない回は変わらない）', () => {
+    const base = buildSystemPrompt()
+    expect(base).not.toContain(MAP_POINT_LABEL_JA)
+    expect(base).not.toContain('# 現在の地図の状態')
+  })
+})

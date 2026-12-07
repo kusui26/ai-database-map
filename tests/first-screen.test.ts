@@ -10,8 +10,9 @@
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { chipsFor } from '@/components/chat/SuggestionChips'
+import { AFTER_POINT, chipsFor } from '@/components/chat/SuggestionChips'
 import { guideSuggestionsJa } from '@/ai/guide/tool'
+import { EVAL_CASES } from '@/ai/eval/cases'
 import { appGuide } from '@/shared/guide'
 
 /** 画面に出る側だけ（コメントと import を落とす・`screen-text-density.test.ts` と同じ）。 */
@@ -28,43 +29,68 @@ const CHIPS = rendered('src/components/chat/SuggestionChips.tsx')
 
 describe('チップ（会話のあと・駅を選んだときだけ）', () => {
   it('会話がまだ無く、駅も選んでいないときは出さない（最初の画面はできること 4 つのボタン）', () => {
-    expect(chipsFor(false, false)).toEqual([])
+    expect(chipsFor('none', false)).toEqual([])
   })
 
   it('駅を選んでいれば、会話の前でもその駅を掘り下げる候補（災害の問いを含む）', () => {
-    const chips = chipsFor(true, false)
+    const chips = chipsFor('station', false)
     expect(chips.length).toBeGreaterThan(0)
     expect(chips.every((chip) => chip.startsWith('この駅') || chip.includes('半径'))).toBe(true)
     expect(chips.some((chip) => chip.includes('水害'))).toBe(true)
-    expect(chipsFor(true, true)).toEqual(chips)
+    expect(chipsFor('station', true)).toEqual(chips)
   })
 
   it('会話のあとは文脈の候補（災害の問いを含む）', () => {
-    const chips = chipsFor(false, true)
+    const chips = chipsFor('none', true)
     expect(chips.length).toBeGreaterThan(0)
     expect(chips.some((chip) => chip.includes('警報'))).toBe(true)
+  })
+
+  it('地図で地点を選んでいれば、会話の前でも「この場所」の候補（2026-12・②-2）', () => {
+    const chips = chipsFor('point', false)
+    expect(chips).toEqual(AFTER_POINT)
+    expect(chipsFor('point', true)).toEqual(chips)
+    expect(chips.every((chip) => chip.startsWith('この場所'))).toBe(true)
+    expect(chips.some((chip) => chip.includes('水害'))).toBe(true)
+    expect(chips.some((chip) => chip.includes('避難場所'))).toBe(true)
+    expect(chips.some((chip) => chip.includes('駅'))).toBe(true)
+  })
+
+  it('地点の候補は、地点のまわりの値（人口・地価など＝駅ごとの値しか無い）を思わせない', () => {
+    const valueWords = ['人口', '地価', '所得', '売上', '事業所', '従業者', 'バス', '乗降']
+    expect(AFTER_POINT.filter((chip) => valueWords.some((word) => chip.includes(word)))).toEqual([])
+  })
+
+  it('地点の候補はどれも評価の問にある（地点を選んだ文脈で答えを確かめている）', () => {
+    const pointQueries = EVAL_CASES.filter((testCase) => testCase.selectedPoint !== undefined).map(
+      (testCase) => testCase.query,
+    )
+    expect(AFTER_POINT.filter((chip) => !pointQueries.includes(chip))).toEqual([])
   })
 
   it('最初の画面の災害の入口は、できることの「災害リスクを確かめる」が担う', () => {
     expect(appGuide.jobs.some((job) => job.id === 'hazard')).toBe(true)
   })
 
-  it('直前の答えに候補があれば、それを出す（アプリの案内のあと・駅の選択や会話の有無より優先・PR-3）', () => {
+  it('直前の答えに候補があれば、それを出す（アプリの案内のあと・駅や地点の選択や会話の有無より優先・PR-3）', () => {
     const answer = guideSuggestionsJa()
-    expect(chipsFor(false, true, answer)).toEqual(answer)
-    expect(chipsFor(true, true, answer)).toEqual(answer)
-    expect(chipsFor(true, false, answer)).toEqual(answer)
+    expect(chipsFor('none', true, answer)).toEqual(answer)
+    expect(chipsFor('station', true, answer)).toEqual(answer)
+    expect(chipsFor('station', false, answer)).toEqual(answer)
+    expect(chipsFor('point', false, answer)).toEqual(answer)
   })
 
   it('直前の答えに候補が無ければ（空）、いつもの決まりのまま', () => {
-    expect(chipsFor(false, false, [])).toEqual(chipsFor(false, false))
-    expect(chipsFor(true, true, [])).toEqual(chipsFor(true, true))
-    expect(chipsFor(false, true, [])).toEqual(chipsFor(false, true))
+    expect(chipsFor('none', false, [])).toEqual(chipsFor('none', false))
+    expect(chipsFor('station', true, [])).toEqual(chipsFor('station', true))
+    expect(chipsFor('none', true, [])).toEqual(chipsFor('none', true))
   })
 
   it('チャットは、会話の最後の答えの候補をチップに渡す（見え方と動きは tests/ui.guide-answer.smoke.py）', () => {
     expect(CHAT).toContain('answerSuggestions={answerSuggestionsOf(messages)}')
-    expect(CHIPS).toContain('chipsFor(grp !== null, hasMessages, answerSuggestions)')
+    expect(CHIPS).toContain(
+      'chipsFor(chipSubjectOf(grp, point !== null), hasMessages, answerSuggestions)',
+    )
   })
 })
 

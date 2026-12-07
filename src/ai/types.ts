@@ -103,6 +103,15 @@ export type AreaSummaryEffect = {
   readonly response: AreaSummaryResponse
 }
 
+/**
+ * アプリの案内（`getAppGuide`・アプリのチャットだけ・2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）の副産物。
+ * パネルも地図の操作も無く、答えのあとの候補（できること 4 つの代表の質問）だけを運ぶ（`assemble.ts` の `suggestionsFor`）。
+ */
+export type GuideEffect = {
+  readonly kind: 'guide'
+  readonly suggestionsJa: readonly string[]
+}
+
 /** ツールが記録しうる副産物（assemble がパネル/地図操作に変換）。 */
 export type ToolEffect =
   | StationDetailEffect
@@ -114,6 +123,7 @@ export type ToolEffect =
   | HazardAlertsEffect
   | EvacuationEffect
   | EscapeEffect
+  | GuideEffect
 
 /** ツール実行順に副産物を集める収集器（1 リクエストにつき 1 個・クロージャで共有）。 */
 export type EffectCollector = {

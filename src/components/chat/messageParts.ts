@@ -7,6 +7,7 @@
 
 import { panelPromotionsSchema, type PanelPromotions } from '@/shared/promotion'
 import { type MapResponse } from '@/shared/protocol'
+import { answerSuggestionsSchema, type AnswerSuggestions } from '@/shared/suggestions'
 import { type ChatUIMessage } from './types'
 
 type Part = ChatUIMessage['parts'][number]
@@ -41,6 +42,21 @@ type UncheckedPart = { readonly type: string; readonly data?: unknown }
 export function panelPromotionsOf(parts: readonly UncheckedPart[]): PanelPromotions {
   const part = [...parts].reverse().find((candidate) => candidate.type === 'data-promotions')
   const parsed = panelPromotionsSchema.safeParse(part?.data ?? [])
+  return parsed.success ? parsed.data : []
+}
+
+/** 中身を信用しないメッセージの最小の形（parts だけを読む）。 */
+type UncheckedMessage = { readonly parts: readonly UncheckedPart[] }
+
+/**
+ * **直前の答え**（会話の最後のメッセージ）に付いてきた候補（`data-suggestions`・2026-12）。前の答えの候補は見ない。
+ * 最後が利用者の質問（答えを待っている間。質問は data パートを持たない）・候補の無い答え・形の合わない値では空
+ * （＝いつもの候補を出す）。
+ */
+export function answerSuggestionsOf(messages: readonly UncheckedMessage[]): AnswerSuggestions {
+  const parts = messages.at(-1)?.parts ?? []
+  const part = [...parts].reverse().find((candidate) => candidate.type === 'data-suggestions')
+  const parsed = answerSuggestionsSchema.safeParse(part?.data ?? [])
   return parsed.success ? parsed.data : []
 }
 

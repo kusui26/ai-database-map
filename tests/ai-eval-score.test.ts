@@ -284,9 +284,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('73 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(73)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(73)
+  it('78 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(78)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(78)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -312,6 +312,7 @@ describe('EVAL_CASES', () => {
       'map-context-too-wide',
       'map-context-national',
       'map-context-other-pref',
+      'address-station-name',
     ])
     for (const testCase of withViewport) {
       expect(viewportFromTuple(testCase.bbox ?? []), testCase.id).not.toBeNull()
@@ -357,5 +358,28 @@ describe('EVAL_CASES', () => {
     for (const testCase of hazard) {
       expect(testCase.expect.notContains ?? [], testCase.id).toContain('安全です')
     }
+  })
+
+  it('アプリの案内の問は、案内を 1 回だけ呼ぶ（計画書 261128 §6.4・PR-3）', () => {
+    const guide = EVAL_CASES.filter((testCase) => testCase.category === 'アプリの案内')
+    expect(guide.map((testCase) => testCase.id)).toEqual(['guide-what', 'guide-first-time'])
+    for (const testCase of guide) {
+      expect(testCase.expect.toolCalls?.[0]?.name, testCase.id).toBe('getAppGuide')
+      expect(testCase.expect.maxCalls?.['getAppGuide'], testCase.id).toBe(1)
+    }
+  })
+
+  it('住所の問は、住所を求めない・駅の値なら断る・駅名の「丁目」は駅（計画書 261128 §7.2 ②-1）', () => {
+    const address = EVAL_CASES.filter((testCase) => testCase.category === '住所')
+    expect(address.map((testCase) => testCase.id)).toEqual([
+      'address-ask-back',
+      'address-chome',
+      'address-station-name',
+    ])
+    const [askBack, chome, stationName] = address
+    expect(askBack?.expect.textNotContains).toContain('住所を教')
+    expect(chome?.expect.textContainsAny).toContain('住所')
+    expect(chome?.expect.textContains).toContain('人口')
+    expect(stationName?.expect.textNotContains).toContain('住所')
   })
 })

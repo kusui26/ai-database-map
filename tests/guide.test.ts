@@ -41,6 +41,7 @@ import {
 } from '@/shared/constants'
 import { MAX_INPUT_CHARS } from '@/ai/client'
 import { FUTURE_LEAD_YEAR } from '@/domain/area-summary/totals'
+import { BANNED_WORDS, ONLY_IN_LIMITS_WORDS } from './fixtures/wording'
 
 /** ガイドの中の文をすべて（場所つきで）。 */
 function textsOf(value: unknown, path: string): readonly { path: string; text: string }[] {
@@ -89,24 +90,11 @@ describe('決めた言葉（D-1・D-2・2026-12-06）', () => {
 })
 
 describe('言葉の決まり：データに無いものを思わせない（計画 §4.0）', () => {
-  // 11/28 の案で外した言葉と、読み手のテストで期待されてしまったもの（付録 B）。どこにも出さない。
-  const BANNED = [
-    '住まい選び',
-    'お店探し',
-    'お店の場所',
-    '街を選ぶ',
-    '災害に備える',
-    '住みやすさ',
-    'おすすめ',
-  ]
-  // データに無いもの。入っていないもの（limits）の行で「無い」と言うときだけ出す。
-  const ONLY_IN_LIMITS = ['物件', '家賃', '治安', '学校', '口コミ', '評判']
-
-  it.each(BANNED)('「%s」はガイドのどこにも無い', (word) => {
+  it.each(BANNED_WORDS)('「%s」はガイドのどこにも無い', (word) => {
     expect(ALL_TEXTS.filter((entry) => entry.text.includes(word))).toEqual([])
   })
 
-  it.each(ONLY_IN_LIMITS)('「%s」は入っていないものの行の外に無い', (word) => {
+  it.each(ONLY_IN_LIMITS_WORDS)('「%s」は入っていないものの行の外に無い', (word) => {
     expect(OUTSIDE_LIMITS.filter((entry) => entry.text.includes(word))).toEqual([])
   })
 

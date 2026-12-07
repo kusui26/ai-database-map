@@ -1,8 +1,8 @@
 {
   "name": "ai-database-map",
   "displayName": "AI Database Map",
-  "version": "0.8.20",
-  "description": "駅×半径のオープンデータ分析アシスタント。全国 9,273 駅の乗降客数・人口・地価・バス・事業所・従業者と水害リスクを、共通API（リモート MCP）で照会します。EN: Station-area open-data analysis for Japan via a remote MCP server.",
+  "version": "0.8.21",
+  "description": "住む街の下調べや、出店の検討に。全国の駅のまわりの人口・地価・災害リスクなどを、公的なデータで調べて比べられます。9,273 駅の、駅から半径 500m〜20km の値をリモート MCP で照会します。EN: Public statistics around every station in Japan via a remote MCP server.",
   "author": {
     "name": "kusui26",
     "url": "https://github.com/kusui26"

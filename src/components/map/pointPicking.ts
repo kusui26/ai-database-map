@@ -7,22 +7,24 @@
  *   （Mac・Linux はボタンを押した瞬間にブラウザが出すのを、MapLibre が離すまで待つ・`MapEventHandler`）。
  *   地図が `contextmenu` を聞いていれば、ブラウザの右クリックのメニューも MapLibre が止める
  * - **携帯は長押し**（`longPress.ts`）。携帯のブラウザは長押しでも `contextmenu` を出すことがある（Android の Chrome）ので、
- *   指で触った直後の `contextmenu` は数えない——同じ長押しで 2 回選ぶと、履歴を 2 つ積む
- * - 長押しで選んだ直後の `click`（指を離したときにブラウザが出すことがある）では、駅を選ばない（`justPicked`）——
- *   駅の上を長押ししたら、駅ではなく地点を選んだことになる
+ *   指が触れている間と、離してすぐの `contextmenu` は数えない——同じ長押しで 2 回選ぶと、履歴を 2 つ積む
+ * - 長押しで地点を選んだ指を**離したあと**にブラウザが出す `click` では、駅を選ばない（`justPicked`）——駅の上を長押ししたら、
+ *   駅ではなく地点を選んだことになる。以前は「地点を選んでから 600ms」の間の click を捨てていたが、click は指を離したときに
+ *   来るので、長く押すほど窓を過ぎた（1.2 秒押すと地点を選んでから約 700ms）。選んだ直後は画面が忙しく（カードの読み込みと
+ *   描画）、処理が遅れても過ぎた。離した時刻から数える
  */
 
 import type maplibregl from 'maplibre-gl'
 import { type MapPoint } from '@/shared/map-point'
 import { LONG_PRESS_MS, pressMove, pressStart, type Press } from './longPress'
 
-/** 指で触ってから、この間に来た `contextmenu` は長押しが出したもの（数えない）。 */
-const TOUCH_CONTEXTMENU_WINDOW_MS = 1000
-/** 長押しで選んだあと、駅のクリックを無視する間（指を離してからブラウザが click を出すまでより長く）。 */
-const CLICK_SUPPRESS_MS = 600
+/** 指を離してから、この間に来た `contextmenu` は長押しが出したもの（数えない）。触れている間は、いつも数えない。 */
+const CONTEXTMENU_AFTER_TOUCH_MS = 1000
+/** 長押しで選んだ指を離してから、この間の click は、その長押しが出したもの（駅を選ばない）。 */
+const CLICK_AFTER_RELEASE_MS = 800
 
 export type PointPicking = {
-  /** 長押しで地点を選んだ直後か（その間の click で駅を選ばない）。 */
+  /** 長押しで地点を選んだ指を離した直後か（その間の click で駅を選ばない）。 */
   readonly justPicked: () => boolean
 }
 
@@ -40,8 +42,10 @@ export function addPointPicking(
   let press: Press | null = null
   let pressPoint: MapPoint | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
-  let lastTouchAt = Number.NEGATIVE_INFINITY
-  let pickedAt = Number.NEGATIVE_INFINITY
+  let touching = false
+  let releasedAt = Number.NEGATIVE_INFINITY
+  let pickedByPress = false
+  let pickReleasedAt = Number.NEGATIVE_INFINITY
 
   const cancel = (): void => {
     press = null
@@ -50,17 +54,24 @@ export function addPointPicking(
   const pickPressed = (): void => {
     if (press === null || pressPoint === null) return
     press = null
-    pickedAt = Date.now()
+    pickedByPress = true
     onPick(pressPoint)
+  }
+  const release = (event: maplibregl.MapTouchEvent): void => {
+    cancel()
+    touching = event.originalEvent.touches.length > 0
+    releasedAt = Date.now()
+    if (pickedByPress) pickReleasedAt = releasedAt
   }
 
   map.on('contextmenu', (event) => {
-    if (Date.now() - lastTouchAt < TOUCH_CONTEXTMENU_WINDOW_MS) return
+    if (touching || Date.now() - releasedAt < CONTEXTMENU_AFTER_TOUCH_MS) return
     onPick(pointOf(event))
   })
   map.on('touchstart', (event) => {
-    lastTouchAt = Date.now()
     cancel()
+    touching = true
+    pickedByPress = false
     press = pressStart(event.originalEvent.touches.length, event.point.x, event.point.y)
     if (press === null) return
     pressPoint = pointOf(event)
@@ -70,10 +81,10 @@ export function addPointPicking(
     press = pressMove(press, event.originalEvent.touches.length, event.point.x, event.point.y)
     if (press === null) clearTimeout(timer)
   })
-  map.on('touchend', cancel)
-  map.on('touchcancel', cancel)
+  map.on('touchend', release)
+  map.on('touchcancel', release)
   // 地図を外したら、待っている長押しも捨てる（外れた画面の状態を書かない）。
   map.on('remove', cancel)
 
-  return { justPicked: () => Date.now() - pickedAt < CLICK_SUPPRESS_MS }
+  return { justPicked: () => Date.now() - pickReleasedAt < CLICK_AFTER_RELEASE_MS }
 }

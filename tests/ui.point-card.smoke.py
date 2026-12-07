@@ -22,8 +22,9 @@
    駅を選んでいるときに右クリックすると、駅は外れて地点になる（駅と地点は同時に選ばない）
 6. ×：地点を外す（URL・ピン・カード）
 7. 再読み込み（共有リンク）：カードが出て、ピンが見える所にある
-8. 選ばないこと：PC の左クリック・右ドラッグ（回す）、携帯の短いタップ・ドラッグ・2 本指。駅の上の長押しは駅ではなく地点。
-   長押しの直後に携帯のブラウザが出す contextmenu（Android の Chrome）では選び直さない
+8. 選ばないこと：PC の左クリック・右ドラッグ（回す）、携帯の短いタップ・ドラッグ・2 本指。駅の上の長押しは、長く押しても
+   （1.5 秒）駅ではなく地点。長押しで携帯のブラウザが出す contextmenu（Android の Chrome）では、触れている間も離した直後も
+   選び直さない
 9. 画面のエラーなし
 """
 
@@ -49,6 +50,7 @@ CARD = "aside[aria-label='選んだ地点']"
 MARKER = ".selected-point-marker"
 WAIT_MS = 30_000
 LONG_PRESS_S = 0.8
+LONG_HOLD_S = 1.5
 SHEET_RATIO = 0.45
 STREAM_HEADERS = {"content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1", "cache-control": "no-cache"}
 POINT_PATTERN = re.compile(r"^-?\d+(\.\d{1,5})?,-?\d+(\.\d{1,5})?$")
@@ -111,6 +113,19 @@ def card_box(page: Page) -> dict | None:
 def marker_box(page: Page) -> dict | None:
     marker = page.locator(MARKER)
     return marker.bounding_box() if marker.count() > 0 else None
+
+
+def wait_pin_settled(page: Page, timeout_s: float = 10.0) -> None:
+    """ピンが止まるまで待つ（地図が地点へ飛んでいる間は、ピンの画面の位置が動く）。"""
+    deadline = time.time() + timeout_s
+    last = None
+    still = 0
+    while time.time() < deadline and still < 3:
+        box = marker_box(page)
+        now = None if box is None else (round(box["x"]), round(box["y"]))
+        still = still + 1 if now is not None and now == last else 0
+        last = now
+        page.wait_for_timeout(250)
 
 
 def station_rows(page: Page) -> list[dict]:
@@ -282,12 +297,19 @@ def check_reload(page: Page, name: str, phone: bool) -> None:
     wait_map(page)
     page.locator(CARD).wait_for(state="visible", timeout=WAIT_MS)
     check(f"[{name}] 再読み込みで地点のカードが出る", point_param(page) == point)
-    time.sleep(2.0)  # 地点へ飛ぶのを待つ
+    wait_pin_settled(page)  # 地点へ飛び終わるまで
     box, pin = card_box(page), marker_box(page)
     viewport = page.viewport_size or {"width": 0, "height": 0}
     visible = pin is not None and box is not None and 0 <= pin["x"] <= viewport["width"] and pin["y"] >= 0
     hidden_by_card = pin is not None and box is not None and (pin["y"] + pin["height"] > box["y"] + 1 if phone else pin["x"] + pin["width"] > box["x"])
     check(f"[{name}] 再読み込みのあと、ピンは見える所にある（カードに隠れない）", visible and not hidden_by_card, f"pin={pin} card={box}")
+    # URL から開いた地点へは寄せる：ピンの先（地点）が、パネルを避けた部分の真ん中に来る（`map/padding.ts` の余白）。
+    # PC はチャットとカードが同じ幅なので横は画面の真ん中・縦も真ん中。携帯は下のカード（45%）を避けた上の部分の真ん中。
+    width, height = viewport["width"], viewport["height"]
+    expected = (width / 2, height * (1 - SHEET_RATIO) / 2) if phone else (width / 2, height / 2)
+    tip = None if pin is None else (pin["x"] + pin["width"] / 2, pin["y"] + pin["height"])
+    centered = tip is not None and abs(tip[0] - expected[0]) <= 24 and abs(tip[1] - expected[1]) <= 24
+    check(f"[{name}] 再読み込みで開いた地点へ寄せる（見えている部分の真ん中）", centered, f"ピンの先 {tip}・真ん中 {expected}")
 
 
 # --- 画面幅ごと ----------------------------------------------------------------------------------------------
@@ -400,10 +422,23 @@ def run_touch_contextmenu(browser: Browser) -> None:
         }""",
         [x + 40, y + 40],
     )
+    page.wait_for_timeout(300)
+    during = point_param(page)
     cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    # 離した直後（Android の Chrome は、離したときに出すこともある）。
+    page.wait_for_timeout(200)
+    page.evaluate(
+        """([x, y]) => {
+          const canvas = document.querySelector('canvas.maplibregl-canvas')
+          const rect = canvas.getBoundingClientRect()
+          canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: rect.left + x, clientY: rect.top + y }))
+        }""",
+        [x - 40, y - 40],
+    )
     page.wait_for_timeout(800)
     check(f"[{name}] 長押しで地点を選ぶ", picked is not None)
-    check(f"[{name}] 長押しの直後の contextmenu では、地点を選び直さない", point_param(page) == picked, f"{picked} → {point_param(page)}")
+    check(f"[{name}] 指が触れている間の contextmenu では、地点を選び直さない", during == picked, f"{picked} → {during}")
+    check(f"[{name}] 指を離した直後の contextmenu でも、地点を選び直さない", point_param(page) == picked, f"{picked} → {point_param(page)}")
     check(f"[{name}] 画面のエラーなし", not errors, "; ".join(errors[:3]))
     context.close()
 
@@ -418,16 +453,24 @@ def run_station_long_press(browser: Browser) -> None:
     page = context.new_page()
     errors: list[str] = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    # 駅を選んで地図をその駅に寄せ（真ん中に来る）、シートを閉じる。
+    # 駅を選んで地図をその駅に寄せ（真ん中に来る）、シートを閉じる。シートが開ききってから、名前の完全一致で押す
+    # （部分一致だと「選んだ地点を閉じる」「チャットを閉じる」にも当たる）。閉じたこと（?grp が消え、覆いが消えた）を確かめてから長押しする。
     page.goto(f"{BASE}/?grp=%E6%97%A5%E5%90%89%231", wait_until="networkidle")
     wait_map(page)
-    page.get_by_role("button", name="閉じる").first.click()
-    wait_until(page, lambda: "grp" not in params(page), 5)
-    time.sleep(1.0)
+    close = page.get_by_role("button", name="閉じる", exact=True)
+    close.wait_for(state="visible", timeout=WAIT_MS)
+    page.wait_for_timeout(800)  # シートが上がりきるまで
+    close.click()
+    closed = wait_until(page, lambda: "grp" not in params(page), 10)
+    check(f"[{name}] 準備：駅の詳細のシートを閉じた（?grp が消える）", closed, href(page))
+    wait_until(page, lambda: page.locator("[data-vaul-overlay]").count() == 0, 5)
+    page.wait_for_timeout(800)  # シートが下がりきるまで
     cdp = context.new_cdp_session(page)
-    long_press(page, cdp, size["width"] / 2, size["height"] / 2)
+    # 長く押す（1.5 秒）。click は指を離したときに来るので、長く押すほど、地点を選んでから click までが開く
+    # （以前の「選んでから 600ms」の窓では、1.2 秒押すと駅を選んだ）。
+    long_press(page, cdp, size["width"] / 2, size["height"] / 2, hold_s=LONG_HOLD_S)
     selected = wait_until(page, lambda: "pt" in params(page), 5)
-    time.sleep(1.2)  # 指を離したあとの click を待つ
+    page.wait_for_timeout(1500)  # 指を離したあとの click を待つ
     check(f"[{name}] 駅の上の長押しは地点を選ぶ", selected, href(page))
     check(f"[{name}] 駅は選ばない（?grp が無い）", "grp" not in params(page), href(page))
     check(f"[{name}] 画面のエラーなし", not errors, "; ".join(errors[:3]))

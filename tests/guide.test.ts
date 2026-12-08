@@ -110,6 +110,14 @@ describe('言葉の決まり：データに無いものを思わせない（計�
     expect(appGuide.tagline.useJa).toContain('下調べ')
     expect(appGuide.tagline.useJa).toContain('検討')
   })
+
+  it('地点のまわりの人口は無いと言い、地点そのものに言えること（災害・近くの駅）は、地図で選ぶと見られると言う（2026-12・②-2）', () => {
+    const point = appGuide.limits.find((limit) => limit.titleJa.includes('地点'))
+    expect(point?.titleJa).toContain('周りの人口')
+    expect(point?.detailJa).toContain('まだ出せません')
+    expect(point?.detailJa).toContain('長押し・右クリック')
+    expect(point?.detailJa).toContain('災害リスクと近くの駅')
+  })
 })
 
 describe('分かることは、データにあるものだけ（計画 §5.1）', () => {

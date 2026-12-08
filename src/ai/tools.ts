@@ -21,6 +21,7 @@ import { type MapResponse } from '@/shared/protocol'
 import { type AnswerSuggestions } from '@/shared/suggestions'
 import { type Viewport } from '@/shared/viewport'
 import { withAddressNote } from './address-question'
+import { targetsCaveatStation, withPointNote } from './selected-point'
 import { type EffectCollector } from './types'
 import { TOOL_SPECS, type ToolRunContext, type ToolRunResult } from './tool-specs'
 import {
@@ -74,7 +75,16 @@ export type ChatToolOptions = {
    * （`ai/address-question.ts`・`docs/261128_fix_PLAN_app_description.md` §7.2 ②-1）。添えるのは結果だけで、道具の説明と型は変えない。
    */
   readonly addressQuestion?: boolean
+  /**
+   * 地図で地点を選んでいる回、駅の値を返す道具（駅の詳細・駅周辺のプロフィール）がこの駅（grp）を引いた結果に、地点の断り方
+   * （`pointNote`）を添える——地点の近くの駅のうち、質問が名前を言っていない駅（`ai/selected-point.ts`・§7.2 ②-2）。
+   * 空・無しなら添えない。添えるのは結果だけで、道具の説明と型は変えない。
+   */
+  readonly pointCaveatGrps?: ReadonlySet<string>
 }
+
+/** 道具の実行（入力 → 結果。失敗は `{ error }`）。 */
+type Execute<In, Out> = (input: In) => Promise<Out | { error: string }>
 
 /**
  * Spec の実行部 → execute。住所らしい問いの回は、結果に断り方を添える（それ以外の回は `executeFromSpec` そのもの）。
@@ -84,10 +94,25 @@ function executeForChat<In, Out>(
   collector: EffectCollector,
   ctx: ToolRunContext,
   addressQuestion: boolean,
-): (input: In) => Promise<Out | { error: string }> {
+): Execute<In, Out> {
   const execute = executeFromSpec(spec, collector, ctx)
   if (!addressQuestion) return execute
   return async (input) => withAddressNote(await execute(input))
+}
+
+/**
+ * 駅の値を返す道具の execute に、地点の断り方を足す。地点を選んでいる回に、地点の近くの駅（`grps`）を引いたときだけ
+ * （`ai/selected-point.ts`）。ほかの回・ほかの駅は、元の execute そのもの。
+ */
+function withPointCaveat<In, Out>(
+  execute: Execute<In, Out>,
+  grps: ReadonlySet<string>,
+): Execute<In, Out> {
+  if (grps.size === 0) return execute
+  return async (input) => {
+    const result = await execute(input)
+    return targetsCaveatStation(input, grps) ? withPointNote(result) : result
+  }
 }
 
 /**
@@ -109,6 +134,10 @@ export function createTools(
   const addressQuestion = options.addressQuestion === true
   const run = <In, Out>(spec: RunnableSpec<In, Out>) =>
     executeForChat(spec, collector, ctx, addressQuestion)
+  // 地図で地点を選んでいる回は、駅の値を返す道具が地点の近くの駅を引いた結果に、地点の断り方を添える。
+  const pointCaveatGrps = options.pointCaveatGrps ?? new Set<string>()
+  const runStationValues = <In, Out>(spec: RunnableSpec<In, Out>) =>
+    withPointCaveat(run(spec), pointCaveatGrps)
   return {
     searchStations: tool({
       description: s.searchStations.description,
@@ -125,12 +154,12 @@ export function createTools(
     getStationDetail: tool({
       description: s.getStationDetail.description,
       inputSchema: s.getStationDetail.inputSchema,
-      execute: run(s.getStationDetail),
+      execute: runStationValues(s.getStationDetail),
     }),
     getStationProfile: tool({
       description: s.getStationProfile.description,
       inputSchema: s.getStationProfile.inputSchema,
-      execute: run(s.getStationProfile),
+      execute: runStationValues(s.getStationProfile),
     }),
     getAreaSummary: tool({
       description: s.getAreaSummary.description,

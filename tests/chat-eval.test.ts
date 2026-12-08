@@ -62,8 +62,10 @@ const BASE_URL = process.env.CHAT_BASE_URL ?? 'http://localhost:3000'
  * 同じ理由で 71 へ上げる。
  * 2026-12-06：アプリの案内（何ができる？・はじめて）の 2 問と、住所の問い（聞き返し・丁目・駅名の丁目）の 3 問を足して 78 問
  * （計画書 261128 PR-3）。同じ理由で 76 へ上げる。
+ * 2026-12-07：地図で選んだ地点の 5 問（水害・避難場所・近くの駅・まわりの人口・別の駅）を足して 83 問（計画書 261128 PR-4）。
+ * 同じ理由で 81 へ上げる。
  */
-const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '76')
+const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '81')
 
 /**
  * **1 問でも落としてはいけない分野。**
@@ -166,10 +168,10 @@ async function errorBodyOf(response: Response): Promise<unknown> {
 
 /**
  * 1 クエリを /api/chat に投げ、ツール列・パネル・本文を SSE から収集する。地図の文脈（選択駅・P8e と
- * 表示範囲・L3）は、問が持つときだけ同送する（画面の送信と同じ形・`components/chat/sendContext.ts`）。
+ * 選んだ地点・②-2 と表示範囲・L3）は、問が持つときだけ同送する（画面の送信と同じ形・`components/chat/sendContext.ts`）。
  */
 async function askOnce(testCase: EvalCase): Promise<AskResult> {
-  const { query, selectedGrp, radiusM, bbox } = testCase
+  const { query, selectedGrp, radiusM, selectedPoint, bbox } = testCase
   const toolCalls: { name: string; input: Record<string, unknown> }[] = []
   let panelTypes: string[] = []
   let actionTypes: string[] = []
@@ -186,6 +188,7 @@ async function askOnce(testCase: EvalCase): Promise<AskResult> {
     body: JSON.stringify({
       messages: [{ role: 'user', parts: [{ type: 'text', text: query }] }],
       ...(selectedGrp !== undefined ? { selectedGrp, radiusM } : {}),
+      ...(selectedPoint !== undefined ? { selectedPoint } : {}),
       ...(bbox !== undefined ? { bbox } : {}),
     }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

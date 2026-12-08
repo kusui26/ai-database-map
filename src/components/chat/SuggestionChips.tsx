@@ -2,7 +2,7 @@
 
 /**
  * サジェストチップ（plan_fable §2.4）。会話開始後は文脈追従の候補、駅選択中は「その駅」を掘り下げる候補
- * （駅名は不要な汎用表現でクリック→送信）。
+ * （駅名は不要な汎用表現でクリック→送信）。地図で地点を選んでいる間は「この場所」の候補（2026-12・②-2）。
  *
  * **会話がまだ無く、駅も選んでいないときは出さない**（2026-12・`docs/261128_fix_PLAN_app_description.md` §6.3）。
  * そのときの最初の画面は、ひとこと＋できること 4 つのボタン（`guide/GuideWelcome.tsx`）が担う——以前ここにあった
@@ -27,25 +27,46 @@ const AFTER_STATION: readonly string[] = [
   '半径5kmで詳しく',
 ]
 
+/**
+ * 地図で選んだ地点の掘り下げ（「この場所」はサーバの地図文脈が選んだ地点に解決・2026-12・
+ * `docs/261128_fix_PLAN_app_description.md` §7.2 ②-2）。**地点そのものに答えられること**（災害・避難場所・近くの駅）だけを出す——
+ * 地点のまわりの人口・地価は無い（駅ごとの値）ので、それを思わせる候補は出さない。
+ */
+export const AFTER_POINT: readonly string[] = [
+  'この場所の水害リスクは？',
+  'この場所の近くの避難場所は？',
+  'この場所に近い駅は？',
+]
+
 const AFTER_GENERAL: readonly string[] = [
   '全国で人口が増えた駅ランキング',
   '千葉県で地価が上がった駅は？',
   'いま警報は出ていますか？',
 ]
 
+/** 地図でいま選んでいるもの（駅と地点は同時に選ばない・`useMapUrlState.ts`）。 */
+export type ChipSubject = 'station' | 'point' | 'none'
+
 /**
  * 出すチップ。**直前の答えに候補があればそれ**（アプリの案内のあとの、できること 4 つの代表の質問・サーバが決める・
- * 2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）。無ければ、駅選択中は会話の有無に依らず掘り下げ
+ * 2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）。無ければ、駅・地点を選んでいる間は会話の有無に依らず掘り下げ
  * （選んですぐ「ポチポチ」探索できる・P8e）、会話後は文脈の候補。
  */
 export function chipsFor(
-  stationSelected: boolean,
+  subject: ChipSubject,
   hasMessages: boolean,
   answerSuggestions: readonly string[] = [],
 ): readonly string[] {
   if (answerSuggestions.length > 0) return answerSuggestions
-  if (stationSelected) return AFTER_STATION
+  if (subject === 'station') return AFTER_STATION
+  if (subject === 'point') return AFTER_POINT
   return hasMessages ? AFTER_GENERAL : []
+}
+
+/** 地図の選択 → チップの対象。 */
+function chipSubjectOf(grp: string | null, pointSelected: boolean): ChipSubject {
+  if (grp !== null) return 'station'
+  return pointSelected ? 'point' : 'none'
 }
 
 export function SuggestionChips({
@@ -64,8 +85,8 @@ export function SuggestionChips({
    */
   disabled: boolean
 }) {
-  const { grp } = useMapUrlState()
-  const chips = chipsFor(grp !== null, hasMessages, answerSuggestions)
+  const { grp, point } = useMapUrlState()
+  const chips = chipsFor(chipSubjectOf(grp, point !== null), hasMessages, answerSuggestions)
   if (chips.length === 0) return null
 
   return (

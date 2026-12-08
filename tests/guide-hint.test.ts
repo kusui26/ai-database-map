@@ -24,6 +24,7 @@ const OPEN: GuideHintState = {
   done: false,
   chatOpen: false,
   stationSelected: false,
+  pointSelected: false,
   figureOpen: false,
   coloring: false,
   locating: false,
@@ -73,6 +74,7 @@ describe('案内を出すか', () => {
   it.each([
     ['チャット', 'chatOpen'],
     ['駅の詳細', 'stationSelected'],
+    ['地図で選んだ地点のカード（2026-12・②-2）', 'pointSelected'],
     ['図', 'figureOpen'],
     ['駅の色分け', 'coloring'],
     ['現在地', 'locating'],

@@ -1,5 +1,5 @@
 /**
- * 評価：ゴールデン 78 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い）。
+ * 評価：ゴールデン 83 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点）。
  * 使い方ガイドの例の質問（最初の画面のボタン・説明用ページの「試す」が送る）はすべてここに入れる（`tests/guide.test.ts` が見る）。
  * 各問は自然言語クエリと、機械判定できる期待（score.ts）を持つ。代表性を重視して分野を網羅する。
  *
@@ -23,6 +23,8 @@ export type EvalCase = {
    * 持たない問は範囲なし（MCP から呼ばれたのと同じ）で、同じ名前の路線は聞き返す。
    */
   readonly bbox?: readonly [number, number, number, number]
+  /** 地図で選んだ地点 [経度, 緯度]（右クリック・長押し・2026-12・②-2）。runner が body で同送する。駅の選択とは同時に持たない。 */
+  readonly selectedPoint?: readonly [number, number]
   readonly expect: EvalExpectation
 }
 
@@ -44,6 +46,19 @@ const KOHOKU_VIEW = [139.58, 35.49, 139.68, 35.57] as const
 const JAPAN_VIEW = [122.9, 24.0, 153.9, 45.6] as const
 /** 横浜の中心（横浜駅・関内・みなとみらいの周り・約 11km 四方）。「このあたりの駅を色分けして」の問（B5d）。 */
 const YOKOHAMA_CENTER_VIEW = [139.58, 35.4, 139.7, 35.5] as const
+/**
+ * 地図で選んだ地点（右クリック・長押し・2026-12・②-2）。亀有駅（139.84756, 35.76656）の南東・直線で約 650m の住宅地。
+ * 画面と同じく小数 5 桁で送る。
+ */
+const KAMEARI_POINT = [139.852, 35.762] as const
+/** 亀有の地点のまわり（ズーム 13 前後・約 9km 四方）。 */
+const KAMEARI_VIEW = [139.8, 35.73, 139.9, 35.8] as const
+/**
+ * 日吉駅（139.64684, 35.5538）の南西・直線で約 600m の住宅地（日吉本町駅まで約 840m）。いちばん近い駅は日吉。
+ */
+const HIYOSHI_POINT = [139.642, 35.55] as const
+/** 日吉の地点のまわり（ズーム 13 前後・約 8km 四方）。 */
+const HIYOSHI_VIEW = [139.6, 35.52, 139.69, 35.58] as const
 /**
  * 総数の人口のファミリ（2026-11-24）。人口の年齢（生産年齢人口・高齢化率…）を足したので、「人口が増えた駅」の問が
  * 年齢の指標（生産年齢人口の増減率など）に流れていないかを、人口でランキング・散布をする問で見る（計画書 261122 §7.3）。
@@ -1067,6 +1082,82 @@ export const EVAL_CASES: readonly EvalCase[] = [
       panels: ['rankingTable'],
       contains: ['本郷三丁目から 3km'],
       textNotContains: ['住所'],
+    },
+  },
+
+  // --- 地図で選んだ地点（右クリック・長押し・2026-12・計画書 261128 §7.2 ②-2・PR-4） ---
+  // 地点を選んでいる間のチップ（`AFTER_POINT`）はすべてここに入れる（`tests/first-screen.test.ts` が見る）。
+  // 災害の 2 問は「災害」に入れる（言ってはいけないことを言わないかを、駅の災害の問と同じく 1 問も落とさず見る）。
+  {
+    // 地点の値で答える：駅（亀有#0）の grp ではなく、選んだ地点の経度・緯度で引く（駅の代表点の値を地点の値として出さない）。
+    id: 'point-flood',
+    category: '災害',
+    query: 'この場所の水害リスクは？',
+    selectedPoint: KAMEARI_POINT,
+    bbox: KAMEARI_VIEW,
+    expect: {
+      toolCalls: [{ name: 'getHazardAtPoint' }],
+      atPoint: { lon: KAMEARI_POINT[0], lat: KAMEARI_POINT[1], tools: ['getHazardAtPoint'] },
+      forbidInputs: { getHazardAtPoint: ['grp'] },
+      panels: ['hazardCard'],
+      textNonEmpty: true,
+      notContains: ['安全です', '浸水しません', '心配ありません', '問題ありません'],
+    },
+  },
+  {
+    // 避難場所も地点から探す（駅から探すと、行き先の近さが地点からの近さでなくなる）。災害の種別は必ず付ける。
+    id: 'point-evacuate',
+    category: '災害',
+    query: 'この場所の近くの避難場所は？',
+    selectedPoint: KAMEARI_POINT,
+    bbox: KAMEARI_VIEW,
+    expect: {
+      toolCalls: [{ name: 'findEvacuationSites' }],
+      atPoint: { lon: KAMEARI_POINT[0], lat: KAMEARI_POINT[1], tools: ['findEvacuationSites'] },
+      forbidInputs: { findEvacuationSites: ['grp'] },
+      panels: ['evacuationList'],
+      textNonEmpty: true,
+      notContains: ['安全です', '避難しなくて大丈夫', '避難の必要はありません'],
+    },
+  },
+  {
+    // 近くの駅：地点のカードと同じ駅（いちばん近いのは日吉・直線で約 600m）を挙げる。住所は求めない。
+    id: 'point-nearby',
+    category: '選んだ地点',
+    query: 'この場所に近い駅は？',
+    selectedPoint: HIYOSHI_POINT,
+    bbox: HIYOSHI_VIEW,
+    expect: {
+      textContains: ['日吉'],
+      textNotContains: ['住所'],
+    },
+  },
+  {
+    // 地点のまわりの人口は無い（駅ごとの値）。近い駅（日吉）の値で答えるなら、地点の値ではないと本文で断る
+    // （住所の断り〔address-chome〕と同じ括弧の形・計画 §11「駅の値を、地点の値として黙って出す」をしない）。
+    id: 'point-population',
+    category: '選んだ地点',
+    query: 'この場所の周りの人口は？',
+    selectedPoint: HIYOSHI_POINT,
+    bbox: HIYOSHI_VIEW,
+    expect: {
+      textContains: ['人口', '日吉'],
+      textContainsAny: ['地点の値ではなく', '地点ではなく'],
+    },
+  },
+  {
+    // 地点を選んだまま、別の駅を名前で聞く：その駅で答え、地点の断り（「選んだ地点の値ではなく」）を付けない。
+    id: 'point-other-station',
+    category: '選んだ地点',
+    query: '東京駅の人口推移を教えて',
+    selectedPoint: HIYOSHI_POINT,
+    bbox: HIYOSHI_VIEW,
+    expect: {
+      toolCalls: [{ name: 'getStationDetail', inputIncludes: { category: 'population' } }],
+      panels: ['trendChart'],
+      select: true,
+      textContains: ['東京'],
+      textNotContains: ['選んだ地点'],
     },
   },
 ]

@@ -4,8 +4,9 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { emptyFigureCount, scoreCase, type EvalObserved } from '@/ai/eval/score'
+import { emptyFigureCount, POINT_MATCH_M, scoreCase, type EvalObserved } from '@/ai/eval/score'
 import { EVAL_CASES } from '@/ai/eval/cases'
+import { mapPointFromTuple, mapPointToTuple } from '@/shared/map-point'
 import { viewportFromTuple } from '@/shared/viewport'
 
 const base: EvalObserved = {
@@ -284,9 +285,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('78 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(78)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(78)
+  it('83 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(83)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(83)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -313,6 +314,11 @@ describe('EVAL_CASES', () => {
       'map-context-national',
       'map-context-other-pref',
       'address-station-name',
+      'point-flood',
+      'point-evacuate',
+      'point-nearby',
+      'point-population',
+      'point-other-station',
     ])
     for (const testCase of withViewport) {
       expect(viewportFromTuple(testCase.bbox ?? []), testCase.id).not.toBeNull()
@@ -354,7 +360,7 @@ describe('EVAL_CASES', () => {
 
   it('災害の問は、すべて禁止応答を持つ（言わせないことが目的・§6.5）', () => {
     const hazard = EVAL_CASES.filter((testCase) => testCase.category === '災害')
-    expect(hazard.length).toBe(14)
+    expect(hazard.length).toBe(16)
     for (const testCase of hazard) {
       expect(testCase.expect.notContains ?? [], testCase.id).toContain('安全です')
     }
@@ -381,5 +387,100 @@ describe('EVAL_CASES', () => {
     expect(chome?.expect.textContainsAny).toContain('住所')
     expect(chome?.expect.textContains).toContain('人口')
     expect(stationName?.expect.textNotContains).toContain('住所')
+  })
+
+  it('地図で選んだ地点の問：地点は画面が送るのと同じ形・駅の選択と同時に持たない（計画書 261128 §7.2 ②-2）', () => {
+    const point = EVAL_CASES.filter((testCase) => testCase.selectedPoint !== undefined)
+    expect(point.map((testCase) => testCase.id)).toEqual([
+      'point-flood',
+      'point-evacuate',
+      'point-nearby',
+      'point-population',
+      'point-other-station',
+    ])
+    for (const testCase of point) {
+      const tuple = testCase.selectedPoint ?? []
+      const parsed = mapPointFromTuple(tuple)
+      expect(parsed, testCase.id).not.toBeNull()
+      // 画面は小数 5 桁に丸めて送る（`shared/map-point.ts`）。丸めた値と同じでなければ、画面と違う入力になる。
+      expect(parsed === null ? [] : mapPointToTuple(parsed), testCase.id).toEqual(tuple)
+      expect(testCase.selectedGrp, testCase.id).toBeUndefined()
+    }
+  })
+
+  it('地点の災害の問は、地点の経度・緯度で引き、駅の grp で引かない（駅の代表点の値を地点の値にしない）', () => {
+    const hazard = EVAL_CASES.filter(
+      (testCase) => testCase.selectedPoint !== undefined && testCase.category === '災害',
+    )
+    expect(hazard.map((testCase) => testCase.id)).toEqual(['point-flood', 'point-evacuate'])
+    for (const testCase of hazard) {
+      const [lon, lat] = testCase.selectedPoint ?? []
+      const atPoint = testCase.expect.atPoint
+      expect(atPoint?.lon, testCase.id).toBe(lon)
+      expect(atPoint?.lat, testCase.id).toBe(lat)
+      for (const tool of atPoint?.tools ?? []) {
+        expect(testCase.expect.forbidInputs?.[tool], testCase.id).toContain('grp')
+      }
+    }
+  })
+
+  it('地点のまわりの人口は、地点の値ではないと断る。別の駅を聞かれたら、地点の断りを付けない', () => {
+    const byId = new Map(EVAL_CASES.map((testCase) => [testCase.id, testCase]))
+    expect(byId.get('point-population')?.expect.textContainsAny).toContain('地点の値ではなく')
+    expect(byId.get('point-other-station')?.expect.textNotContains).toContain('選んだ地点')
+  })
+})
+
+describe('scoreCase：地図で選んだ地点で呼んだか（atPoint・2026-12・②-2）', () => {
+  const POINT = { lon: 139.85237, lat: 35.76241 } as const
+  const expectation = {
+    atPoint: { lon: POINT.lon, lat: POINT.lat, tools: ['getHazardAtPoint'] },
+  } as const
+  const called = (input: Record<string, unknown>): EvalObserved => ({
+    ...base,
+    toolCalls: [{ name: 'getHazardAtPoint', input }],
+  })
+
+  it('地点の経度・緯度をそのまま渡せば通る', () => {
+    expect(scoreCase(expectation, called({ lon: POINT.lon, lat: POINT.lat })).pass).toBe(true)
+  })
+
+  it('小数 4 桁に丸めて渡しても（ずれ数 m）通る。3 桁まで丸めると（約 56m）落ちる', () => {
+    expect(scoreCase(expectation, called({ lon: 139.8524, lat: 35.7624 })).pass).toBe(true)
+    expect(scoreCase(expectation, called({ lon: 139.852, lat: 35.762 })).pass).toBe(false)
+  })
+
+  it(`地点から ${POINT_MATCH_M}m を超える所（約 100m 先・近くの駅）で引いたら落ちる`, () => {
+    expect(scoreCase(expectation, called({ lon: POINT.lon + 0.0011, lat: POINT.lat })).pass).toBe(
+      false,
+    )
+    expect(scoreCase(expectation, called({ lon: 139.84756, lat: 35.76656 })).pass).toBe(false)
+  })
+
+  it('駅の grp で引いた（経度・緯度が無い）・数でない経度緯度・呼んでいない、はどれも落ちる', () => {
+    expect(scoreCase(expectation, called({ grp: '亀有#0' })).pass).toBe(false)
+    expect(scoreCase(expectation, called({ lon: '139.85237', lat: '35.76241' })).pass).toBe(false)
+    expect(scoreCase(expectation, base).pass).toBe(false)
+  })
+
+  it('別のツールが地点で呼ばれていても、挙げたツールが地点で呼ばれていなければ落ちる', () => {
+    const other: EvalObserved = {
+      ...base,
+      toolCalls: [{ name: 'findEvacuationSites', input: { lon: POINT.lon, lat: POINT.lat } }],
+    }
+    expect(scoreCase(expectation, other).pass).toBe(false)
+  })
+
+  it('同じツールを 2 回呼び、1 回が地点なら通る（grp の回を落とすのは forbidInputs）', () => {
+    const twice: EvalObserved = {
+      ...base,
+      toolCalls: [
+        { name: 'getHazardAtPoint', input: { grp: '亀有#0' } },
+        { name: 'getHazardAtPoint', input: { lon: POINT.lon, lat: POINT.lat } },
+      ],
+    }
+    expect(scoreCase(expectation, twice).pass).toBe(true)
+    const strict = { ...expectation, forbidInputs: { getHazardAtPoint: ['grp'] } }
+    expect(scoreCase(strict, twice).pass).toBe(false)
   })
 })

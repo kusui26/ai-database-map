@@ -2,8 +2,8 @@
 
 /**
  * GUI Chat Protocol の mapActions を地図へ適用する（P8b・ProtocolRenderer の地図側）。
- * selectStation は URL（?grp&r）へ＝ドロワーも開く。highlight/flyTo は地図ストア経由。
- * clearOverlays は選択とハイライトを消す。クリックUIと同じ状態経路を通す。
+ * selectStation は URL（?grp&r）へ＝ドロワーも開く（地図で選んだ地点 `?pt` は外れる・駅と地点は同時に選ばない）。
+ * highlight/flyTo は地図ストア経由。clearOverlays は選択（駅・地点）とハイライトを消す。クリックUIと同じ状態経路を通す。
  *
  * ハザードの 2 つ（`docs/260824_flood.md` §6.4）もここで受ける。
  * - `setHazardLayers` … **`?hz` に書く**＝レイヤ制御のトグルと同じ経路。共有リンクにも残る
@@ -50,7 +50,7 @@ export function writesUrl(response: MapResponse): boolean {
 export type MapActionsApplier = (response: MapResponse, answerHistory: AnswerHistory) => void
 
 export function useApplyMapActions(): MapActionsApplier {
-  const { setGrp, setRadiusM, keepSheetClosed } = useMapUrlState()
+  const { setGrp, setPoint, setRadiusM, keepSheetClosed } = useMapUrlState()
   const isDesktop = useIsDesktop()
   const chatOpen = useChatStore((state) => state.open)
   // 携帯でチャットのシートが開いている＝駅詳細のシートを開くと回答を覆う。
@@ -106,6 +106,8 @@ export function useApplyMapActions(): MapActionsApplier {
           case 'clearOverlays':
             if (history !== null) {
               void setGrp(null, { history })
+              // 地図で選んだ地点も「選択」なので一緒に外す（駅と同じ・2026-12・②-2）。
+              setPoint(null, { history })
               setColoring(null, history)
             }
             setHighlightedGrps([])
@@ -117,6 +119,7 @@ export function useApplyMapActions(): MapActionsApplier {
     },
     [
       setGrp,
+      setPoint,
       setRadiusM,
       keepSheetClosed,
       sheetWouldCoverChat,

@@ -6,6 +6,7 @@
  * クラスタ（z<10）→ circle（乗降客数の平方根スケール）→ ラベル（z≥12）で描画。
  * クリックで選択（flyTo＋ハイライト＋半径サークル）、状態は URL（?grp&r）に同期。
  * 駅の色分け（`?color&colorIn`・B5c）は凡例の入れ物が引いた結果をストアから受けて描く（`coloringSource.ts`）。
+ * 右クリック（PC）・長押し（携帯）で地点を選ぶ（`?pt`・ピン・2026-12・`docs/261128_fix_PLAN_app_description.md` §7.2 ②-2）。
  */
 
 import { useEffect, useRef } from 'react'
@@ -14,6 +15,7 @@ import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { ACCENT_COLOR } from '@/shared/constants'
 import { circlePolygon } from '@/shared/geo'
+import { formatMapPoint, roundMapPoint, samePlace, type MapPoint } from '@/shared/map-point'
 import { type Viewport } from '@/shared/viewport'
 import { type HoverInfo, useMapStore } from '@/stores/mapStore'
 import { useChatStore } from '@/stores/chatStore'
@@ -37,7 +39,10 @@ import { useHazardUrlState } from './useHazardUrlState'
 import { useHazardTileTimes } from '@/hooks/useHazardTileTimes'
 import { boundsOf, mapInsets, type MapInsets, visibleCorners } from './visibleBounds'
 import { coloringFitNeeded, fitBoundsInView, type ColoringFit } from './camera'
-import { flyPadding, type OpenPanels } from './padding'
+import { flyPadding, pointInView, type OpenPanels } from './padding'
+import { addPointPicking, type PointPicking } from './pointPicking'
+import { samePointValue } from './selection'
+import { syncSelectedPointMarker } from './selectedPointMarker'
 import { useAreaColumn } from '@/components/figure/useAreaColumn'
 import { useMapUrlState } from './useMapUrlState'
 
@@ -49,6 +54,11 @@ const NONE = '__none__'
 const HIGHLIGHT_FIT_MAX_ZOOM = 12
 /** 色分けしたエリアへ寄せるときの最大ズーム（駅が数駅でも寄りすぎない）。 */
 const COLORING_FIT_MAX_ZOOM = 13
+/**
+ * URL から開いた地点（再読み込み・戻る・共有リンク）へ寄せるときの最小ズーム。250m メッシュ 1 枚が画面に収まるくらい
+ * （現在地・AI が指した地点と同じ）。地図で選んだときは寄せない（見えていれば動かさない）。
+ */
+const POINT_FOCUS_ZOOM = 15
 
 /**
  * パネルに隠れていない部分の範囲（2026-10-09 B3）。チャットの「このあたり」が、チャット欄・駅詳細の裏の駅を
@@ -60,13 +70,38 @@ function visibleViewport(map: maplibregl.Map, insets: MapInsets): Viewport {
   return boundsOf(corners.map(([x, y]) => map.unproject([x, y])))
 }
 
-/** いま開いているパネルを避ける余白（地図の幅は寄せるときに測る・`padding.ts`）。 */
+/** いま開いているパネルを避ける余白（地図の幅と高さは寄せるときに測る・`padding.ts`）。 */
 function paddingFor(map: maplibregl.Map, open: OpenPanels): maplibregl.PaddingOptions {
-  return flyPadding(open, map.getContainer().clientWidth)
+  const { clientWidth, clientHeight } = map.getContainer()
+  return flyPadding(open, clientWidth, clientHeight)
+}
+
+/**
+ * 地図で選んだ地点を見せる。利用者が選んだ地点（`picked`）なら、見えている限り動かさない（拡大もしない）——カードの裏・
+ * 画面の端に入ったときだけ、見える所へ寄せる。URL から開いた地点（再読み込み・戻る・共有リンク）は、その地点へ飛んで寄せる。
+ */
+function revealPoint(
+  map: maplibregl.Map,
+  point: MapPoint,
+  picked: MapPoint | null,
+  open: OpenPanels,
+): void {
+  const padding = paddingFor(map, open)
+  const center: [number, number] = [point.lon, point.lat]
+  if (!samePointValue(picked, point)) {
+    map.flyTo({ center, zoom: Math.max(map.getZoom(), POINT_FOCUS_ZOOM), padding })
+    return
+  }
+  const { x, y } = map.project(center)
+  const { clientWidth, clientHeight } = map.getContainer()
+  if (!pointInView(x, y, clientWidth, clientHeight, flyPadding(open, clientWidth, clientHeight))) {
+    map.easeTo({ center, padding })
+  }
 }
 
 type Coord = { readonly lon: number; readonly lat: number; readonly name: string }
 type SetGrp = (grp: string | null) => void
+type PickPoint = (point: MapPoint) => void
 
 function collectCoords(fc: FeatureCollection, into: Map<string, Coord>): void {
   for (const feature of fc.features) {
@@ -235,9 +270,13 @@ function addHandlers(
   map: maplibregl.Map,
   setGrpRef: { current: SetGrp },
   setHoveredRef: { current: (info: HoverInfo | null) => void },
+  pickPointRef: { current: PickPoint },
 ): void {
+  // 右クリック（PC）・長押し（携帯）で地点を選ぶ（`pointPicking.ts`）。長押しの直後の click では駅を選ばない。
+  const picking: PointPicking = addPointPicking(map, (point) => pickPointRef.current(point))
   // 層を 1 つの組として受ける（重なった層ごとに同じ駅を何度も選ばない・層の境目でホバーが消えない）。
   map.on('click', POINTER_LAYERS, (e) => {
+    if (picking.justPicked()) return
     const grp = e.features?.[0]?.properties?.grp
     if (typeof grp === 'string') void setGrpRef.current(grp)
   })
@@ -259,6 +298,7 @@ function addHandlers(
   })
 
   map.on('click', 'clusters', (e) => {
+    if (picking.justPicked()) return
     const feature = e.features?.[0]
     const clusterId = feature?.properties?.cluster_id
     const source = map.getSource<maplibregl.GeoJSONSource>('stations')
@@ -288,7 +328,7 @@ export function MapView() {
   const ready = useMapStore((state) => state.ready)
   const setReady = useMapStore((state) => state.setReady)
 
-  const { grp, setGrp, radiusM } = useMapUrlState()
+  const { grp, setGrp, point, setPoint, radiusM } = useMapUrlState()
   const { layerKeys: hazardLayerKeys, opacity: hazardOpacity } = useHazardUrlState()
   // キキクルは 10 分ごとに面が変わる。時刻を差し込んだ URL が来るまでは載せない（§7.4）。
   const { urls: hazardTileUrls } = useHazardTileTimes(hazardLayerKeys)
@@ -311,16 +351,36 @@ export function MapView() {
   setGrpRef.current = setGrp
   const setHoveredRef = useRef(setHovered)
   setHoveredRef.current = setHovered
+  // 地図で選んだ地点（右クリック・長押し）。選んだ値を覚えておき、カメラは「利用者が選んだ地点」と「URL から開いた地点」で
+  // 動かし方を変える（`revealPoint`）。
+  const pickedRef = useRef<MapPoint | null>(null)
+  const pointRef = useRef<MapPoint | null>(point)
+  pointRef.current = point
+  const pointKey = point === null ? null : formatMapPoint(point)
+  const pickPointRef = useRef<PickPoint>(() => {})
+  pickPointRef.current = (picked) => {
+    pickedRef.current = roundMapPoint(picked)
+    setPoint(picked)
+  }
+  const pointMarkerRef = useRef<maplibregl.Marker | null>(null)
 
   // flyTo padding は開いているパネル（チャット/ドロワー/エリアの図の列）に依存するが、
   // その変化だけで再 flyTo はしたくないので ref 経由で参照する（地図の幅は寄せるときに測る）。
+  // 地点のカードは、広い画面では駅詳細と同じ右の枠に、携帯では地図の下に出る（チャットを開いている間は隠す）。
   const areaColumn = useAreaColumn()
   const areaColumnOpen = areaColumn.open
-  const openPanels: OpenPanels = { isDesktop, chatOpen, drawerOpen: grp !== null, areaColumnOpen }
+  const pointOpen = point !== null
+  const drawerOpen = grp !== null || pointOpen
+  const openPanels: OpenPanels = {
+    isDesktop,
+    chatOpen,
+    drawerOpen,
+    areaColumnOpen,
+    bottomSheetOpen: pointOpen && !chatOpen,
+  }
   const openPanelsRef = useRef<OpenPanels>(openPanels)
   openPanelsRef.current = openPanels
   // 表示範囲の報告（moveend）も、開いているパネルを ref で読む（パネルの開閉だけで地図を作り直さない）。
-  const drawerOpen = grp !== null
   const insetsRef = useRef<MapInsets>(mapInsets(isDesktop, chatOpen, drawerOpen))
   insetsRef.current = mapInsets(isDesktop, chatOpen, drawerOpen)
   // ハイライト効果内で「選択駅の有無」を参照するための ref（grp 変化で効果を再走させない）。
@@ -389,7 +449,7 @@ export function MapView() {
           map.addSource('radius', { type: 'geojson', data: EMPTY_FC })
           map.addSource('highlight', { type: 'geojson', data: EMPTY_FC }) // 非クラスタ（ハイライト専用）
           addLayers(map)
-          addHandlers(map, setGrpRef, setHoveredRef)
+          addHandlers(map, setGrpRef, setHoveredRef, pickPointRef)
           setReady(true)
           // 初期位置は動かないので `moveend` が来ない。1 回だけ自分で報告する。
           reportCenter()
@@ -404,6 +464,7 @@ export function MapView() {
       disposed = true
       map.remove()
       mapRef.current = null
+      pointMarkerRef.current = null
       setReady(false)
     }
   }, [])
@@ -508,12 +569,23 @@ export function MapView() {
     syncHazardLayers(map, hazardLayerKeys, hazardOpacity, hazardTileUrls)
   }, [ready, hazardLayerKeys, hazardOpacity, hazardTileUrls])
 
-  // チャットが指した地点（showPoint）。駅の選択とは別の操作系（§7.1）。
+  // 地図で選んだ地点（`?pt`）：ピンを置き、見える所に出す。地点の値（URL の形）が替わったときだけ——ほかの URL の値
+  // （半径など）が替わっただけで、URL から開いた地点へ飛び直さない。
   useEffect(() => {
     const map = mapRef.current
     if (!ready || map === null) return
-    syncPointMarker(map, markedPoint)
-  }, [ready, markedPoint])
+    const current = pointRef.current
+    pointMarkerRef.current = syncSelectedPointMarker(map, pointMarkerRef.current, current)
+    if (current !== null) revealPoint(map, current, pickedRef.current, openPanelsRef.current)
+  }, [ready, pointKey])
+
+  // チャットが指した地点（showPoint）。駅の選択とは別の操作系（§7.1）。
+  // 地図で選んだ地点と同じ場所なら描かない——ピンがもう指している（印を 2 つ重ねない）。
+  useEffect(() => {
+    const map = mapRef.current
+    if (!ready || map === null) return
+    syncPointMarker(map, samePlace(markedPoint, pointRef.current) ? null : markedPoint)
+  }, [ready, markedPoint, pointKey])
 
   // 避難先：行き先の印（番号つき）。起点の印とは別レイヤ（§8.5）。
   useEffect(() => {
@@ -550,11 +622,12 @@ export function MapView() {
 
   return (
     <div className="absolute inset-0">
+      {/* 長押しで地点を選ぶので、iOS の長押しのメニュー（呼び出し）を出さない。 */}
       <div
         ref={containerRef}
-        className="size-full"
+        className="size-full select-none [-webkit-touch-callout:none]"
         role="application"
-        aria-label="駅データの地図（ドラッグで移動・ホイールで拡大縮小）"
+        aria-label="駅データの地図（ドラッグで移動・ホイールで拡大縮小・右クリックか長押しで地点を選ぶ）"
       />
       <HoverTooltip />
     </div>

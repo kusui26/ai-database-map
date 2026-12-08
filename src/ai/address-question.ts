@@ -29,6 +29,8 @@
  * 駅名の一覧を読めないときは足す側に倒す（駅名だけの問いに要らない括弧が付くことはあるが、住所を黙って読み替えるよりよい）。
  */
 
+import { withResultNote, type ResultNote } from './result-note'
+
 /** 丁目の数（算用数字・漢数字。全角の数字は先に半角へ寄せる）。 */
 const CHOME_NUMBER = '[0-9一二三四五六七八九十]+'
 
@@ -83,21 +85,14 @@ export const ADDRESS_NOTE_JA =
 /** 答え方（answerGuide）を持つ結果で、その先頭に置く 1 文。 */
 export const ADDRESS_GUIDE_LEAD_JA = `住所の問い：値を言う最初の文に${ADDRESS_CAVEAT_JA}と括弧で必ず添える。`
 
-/** 中身を確かめていない、キーで読めるオブジェクト。 */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/** 答え方の欄を持つ結果なら、その先頭に括弧の 1 文を置く（持たない結果に答え方を足さない）。 */
-function guideWithLead(result: Record<string, unknown>): { readonly answerGuide?: string } {
-  const { answerGuide } = result
-  return typeof answerGuide === 'string'
-    ? { answerGuide: `${ADDRESS_GUIDE_LEAD_JA}${answerGuide}` }
-    : {}
+/** 住所の問いの回に、値を返す道具の結果へ添えるもの（欄 `addressNote`・答え方の先頭・`result-note.ts`）。 */
+const ADDRESS_RESULT_NOTE: ResultNote = {
+  key: 'addressNote',
+  noteJa: ADDRESS_NOTE_JA,
+  guideLeadJa: ADDRESS_GUIDE_LEAD_JA,
 }
 
 /** 道具の結果に断り方を添える。オブジェクトでない結果と、失敗（`error`）の結果はそのまま返す。 */
 export function withAddressNote<T>(result: T): T {
-  if (!isRecord(result) || 'error' in result) return result
-  return { ...result, ...guideWithLead(result), addressNote: ADDRESS_NOTE_JA }
+  return withResultNote(result, ADDRESS_RESULT_NOTE)
 }

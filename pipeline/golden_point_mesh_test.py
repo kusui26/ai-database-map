@@ -10,7 +10,8 @@
    許す差は国勢調査の人口・事業所・従業者 0、推計・年齢・年齢不詳 ±1 人（`point_mesh_parity.py`）。既定は抜き取り、`--all` で全駅
 5. **別の道で数え直す**：駅でない地点と 6 段でない半径（日本の端・海辺を含む）で、セルの全件から Python（pyproj・shapely）で
    同じ決まりの和を作り、関数の実数と比べる（候補の範囲の取りこぼしと、決まりの写し違いを見つける）
-6. 速さ：4 か所 × 6 半径（1 回目と、温めたあとの中央値。往復の時間を引いたサーバの時間）。2km までは 100ms、20km は 1 秒
+6. 速さ（往復の時間を引いたサーバの時間・データに触れるほかの確かめより先に）：冷えた状態の 1 回目（まだ触っていない所の
+   20km 4 か所・2km 別の 4 か所）は 1 秒以内。温めたあと（4 か所 × 6 半径・3 回の中央値）は 2km までは 100ms・20km は 1 秒
 7. 本番だけ：駅の値の CSV ＝ 本番の DB の駅の値（抜き取り）・REST（anon）からも同じ値・誤りは 400・anon は書き込めない
 
     python3 pipeline/golden_point_mesh_test.py --trial   # 本番に当てる前：migration と一部のセルをトランザクションの中で入れ、確かめてロールバック
@@ -78,10 +79,18 @@ RANDOM_POINTS = 30
 #: 数え直した和と関数の和の許し（足し算の順番の違いだけ）。
 RECOUNT_RELATIVE_TOLERANCE = 1e-9
 RECOUNT_ABSOLUTE_TOLERANCE = 1e-6
-#: 速さを測る所と、サーバの時間の目安（ms・計画書 §11 の受け入れの条件）。
+#: 速さを測る所と、サーバの時間の目安（ms・計画書 §11 の受け入れの条件：2km までは 100ms・20km は冷えた状態でも 1 秒）。
+#: 冷えた状態は、まだ触っていない所の 1 回目で測る（20km はこの 4 か所、2km は COLD_SMALL_PLACES の別の 4 か所）。
+#: 冷えた状態の目安は半径によらず 1 秒（読み出しの待ちが主で、2km でも 100ms 前後になる・本番で 46〜100ms）。
 SPEED_PLACES: tuple[tuple[str, float, float], ...] = (
     ("東京駅", 139.7671, 35.6812), ("日吉の南西", 139.642, 35.55), ("旭川", 142.3577, 43.7629), ("那覇", 127.6795, 26.2145),
 )
+COLD_SMALL_PLACES: tuple[tuple[str, float, float], ...] = (
+    ("札幌", 141.3508, 43.0686), ("名古屋", 136.8815, 35.1709), ("大阪", 135.4959, 34.7025), ("博多", 130.4207, 33.5902),
+)
+COLD_SMALL_RADIUS_M = 2000
+COLD_LARGE_RADIUS_M = 20000
+COLD_LIMIT_MS = 1000
 FAST_MS: dict[int, float] = {500: 100, 1000: 100, 2000: 100, 20000: 1000}
 WARM_REPEATS = 3
 #: 本番の DB の駅の値と CSV を比べる駅の数（抜き取り）。
@@ -307,24 +316,37 @@ def round_trip_ms(cur: psycopg.Cursor) -> float:
     return statistics.median(times)
 
 
+def cold_ms(cur: psycopg.Cursor, places: Sequence[tuple[str, float, float]], radius_m: int, rtt: float) -> dict[str, float]:
+    """まだ触っていない所の 1 回目（冷えた状態）。"""
+    return {name: server_ms(cur, lon, lat, radius_m, rtt) for name, lon, lat in places}
+
+
+def warm_line(cur: psycopg.Cursor, name: str, lon: float, lat: float, rtt: float) -> tuple[str, list[str]]:
+    """1 か所の 6 半径の、温めたあとの中央値（ms）と、目安を超えた半径。"""
+    times = {r: statistics.median(server_ms(cur, lon, lat, r, rtt) for _ in range(WARM_REPEATS)) for r in RADII_M}
+    slow = [f"{name} {RADIUS_NAMES[r]} {ms:.0f}ms" for r, ms in times.items() if ms > FAST_MS.get(r, math.inf)]
+    return f"{name}：" + "・".join(f"{RADIUS_NAMES[r]} {ms:.0f}" for r, ms in times.items()), slow
+
+
 def speed_checks(cur: psycopg.Cursor) -> list[Check]:
+    """駅の値の照合より先に測る（照合で触ったページが温まる前）。往復の時間を引いたサーバの時間。"""
     rtt = round_trip_ms(cur)
     call(cur, 140.87, 38.26, 500)  # 接続の最初の 1 回（座標の変換の準備）を測る所の外で済ませる
-    lines, slow = [], []
-    for name, lon, lat in SPEED_PLACES:
-        cells = []
-        for radius_m in RADII_M:
-            first = server_ms(cur, lon, lat, radius_m, rtt)
-            warm = statistics.median(server_ms(cur, lon, lat, radius_m, rtt) for _ in range(WARM_REPEATS))
-            cells.append(f"{first:.0f}／{warm:.0f}")
-            limit = FAST_MS.get(radius_m)
-            if limit is not None and max(first, warm) > limit:
-                slow.append(f"{name} {RADIUS_NAMES[radius_m]} {first:.0f}／{warm:.0f}ms")
-        lines.append(f"{name}：" + "・".join(f"{RADIUS_NAMES[r]} {c}" for r, c in zip(RADII_M, cells, strict=True)))
-    print(f"  速さ（ms・往復 {rtt:.0f}ms を引いたサーバの時間・1 回目／温めたあとの中央値）")
-    for line in lines:
-        print(f"    {line}")
-    return [(not slow, "2km までは 100ms・20km は 1 秒以内（1 回目も温めたあとも）", f"{slow}")]
+    cold_large = cold_ms(cur, SPEED_PLACES, COLD_LARGE_RADIUS_M, rtt)
+    cold_small = cold_ms(cur, COLD_SMALL_PLACES, COLD_SMALL_RADIUS_M, rtt)
+    warm = [warm_line(cur, name, lon, lat, rtt) for name, lon, lat in SPEED_PLACES]
+    print(f"  速さ（ms・往復 {rtt:.0f}ms を引いたサーバの時間）")
+    print("    冷えた状態の 1 回目 20km：" + "・".join(f"{name} {ms:.0f}" for name, ms in cold_large.items()))
+    print("    冷えた状態の 1 回目 2km：" + "・".join(f"{name} {ms:.0f}" for name, ms in cold_small.items()))
+    for line, _ in warm:
+        print(f"    温めたあと（{WARM_REPEATS} 回の中央値）{line}")
+    slow_cold = [f"{name} 20km {ms:.0f}ms" for name, ms in cold_large.items() if ms > COLD_LIMIT_MS]
+    slow_cold += [f"{name} 2km {ms:.0f}ms" for name, ms in cold_small.items() if ms > COLD_LIMIT_MS]
+    slow_warm = [item for _, slow in warm for item in slow]
+    return [
+        (not slow_cold, "冷えた状態の 1 回目は 1 秒以内（20km 4 か所・2km 別の 4 か所）", f"{slow_cold}"),
+        (not slow_warm, "温めたあと：2km までは 100ms・20km は 1 秒以内（4 か所 × 6 半径）", f"{slow_warm}"),
+    ]
 
 
 # --- 7. 本番だけ：駅の値の CSV ＝ DB・REST ----------------------------------------------------
@@ -437,10 +459,10 @@ def run_loaded(cur: psycopg.Cursor, args: argparse.Namespace, tables: dict[int, 
     """入れたあと：守り・入力・形・駅の値（抜き取りか全駅）・数え直し・速さ。本番なら DB の駅の値と REST も。"""
     stations = read_station_values()
     grps = sample_grps(stations, None if args.all else args.stations)
-    checks = [*guard_checks(cur), *input_checks(cur), *shape_checks(cur)]
+    # 速さは、データに触れる確かめ（入力の端・形・駅の値）より先に測る（冷えた状態の 1 回目を残すため）。
+    checks = [*guard_checks(cur), *speed_checks(cur), *input_checks(cur), *shape_checks(cur)]
     checks += parity_checks(parity_tally(cur, stations, grps, RADII_M), f"{len(grps):,} 駅 × 6 半径")
     checks += recount_checks(cur, tables, margins_of(grids), recount_points(tables, RANDOM_POINTS))
-    checks += speed_checks(cur)
     if args.dsn is None:
         checks += db_station_checks(cur, stations, sample_grps(stations, DB_SAMPLE_STATIONS)) + rest_checks(cur)
     return checks

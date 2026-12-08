@@ -23,8 +23,8 @@
 6. ×：地点を外す（URL・ピン・カード）
 7. 再読み込み（共有リンク）：カードが出て、ピンが見える所にある
 8. 選ばないこと：PC の左クリック・右ドラッグ（回す）、携帯の短いタップ・ドラッグ・2 本指。駅の上の長押しは、長く押しても
-   （1.5 秒）駅ではなく地点。長押しで携帯のブラウザが出す contextmenu（Android の Chrome）では、触れている間も離した直後も
-   選び直さない
+   （1.5 秒）駅ではなく地点。長押しのあとに地図が受け取る contextmenu では、触れている間も離した直後も選び直さない
+   （離して 1 秒を過ぎれば選び直す・`run_touch_contextmenu`）
 9. 画面のエラーなし
 """
 
@@ -51,6 +51,8 @@ MARKER = ".selected-point-marker"
 WAIT_MS = 30_000
 LONG_PRESS_S = 0.8
 LONG_HOLD_S = 1.5
+# `src/components/map/pointPicking.ts` の CONTEXTMENU_AFTER_TOUCH_MS（指を離してから、この間の contextmenu は数えない）。
+CONTEXTMENU_AFTER_TOUCH_S = 1.0
 SHEET_RATIO = 0.45
 STREAM_HEADERS = {"content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1", "cache-control": "no-cache"}
 POINT_PATTERN = re.compile(r"^-?\d+(\.\d{1,5})?,-?\d+(\.\d{1,5})?$")
@@ -397,8 +399,14 @@ def run_phone(browser: Browser, name: str, size: dict) -> None:
 
 
 def run_touch_contextmenu(browser: Browser) -> None:
-    """携帯のブラウザが長押しで出す contextmenu（Android の Chrome）を数えない——同じ長押しで 2 回選ぶと、履歴を 2 つ積む。
-    長押しで地点を選んだ直後に、少しずれた所へ contextmenu を送り、地点が替わらないことを見る。"""
+    """長押しのあとに地図が受け取る contextmenu で、地点を選び直さない（携帯のブラウザは長押しでも contextmenu を出す。
+    同じ長押しで 2 回選ぶと、履歴を 2 つ積む）。
+
+    ヘッドレスの Chromium は長押しで contextmenu を出さない。合成した contextmenu を送っても、指で触れたあとは地図に届かない
+    （MapLibre 5.24 は、指で触れたあとと左ボタンの押し下げのあとは、右ボタンの押し下げが来るまで contextmenu を地図の事象に
+    しない）。そこで**本物の右クリック**（右ボタンの押し下げ・contextmenu・離し）を送り、地図の contextmenu を確かに起こす。
+    最後に、離して 1 秒を過ぎた右クリックでは選び直すことを見る——右クリックが守りまで届いていなければ、その前の 2 つは何も
+    確かめていない。"""
     name = "phone-contextmenu"
     print(f"\n== {name}（長押しのあとの contextmenu）")
     size = PHONE["phone"]
@@ -409,36 +417,49 @@ def run_touch_contextmenu(browser: Browser) -> None:
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(f"{BASE}/", wait_until="networkidle")
     wait_map(page)
+    page.evaluate(
+        """() => {
+          for (const type of ['touchend', 'contextmenu']) {
+            window.addEventListener(type, () => { window[`__${type}At`] = Date.now() }, { capture: true })
+          }
+        }"""
+    )
     cdp = context.new_cdp_session(page)
     x, y = size["width"] / 2, size["height"] * 0.4
     cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
     time.sleep(LONG_PRESS_S)
     picked = point_param(page)
-    page.evaluate(
-        """([x, y]) => {
-          const canvas = document.querySelector('canvas.maplibregl-canvas')
-          const rect = canvas.getBoundingClientRect()
-          canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: rect.left + x, clientY: rect.top + y }))
-        }""",
-        [x + 40, y + 40],
-    )
+    # 触れている間（MapLibre も地図の事象にしない）。
+    right_click(page, x + 40, y + 40)
     page.wait_for_timeout(300)
     during = point_param(page)
+    # カードが読み終わってから離す（読み込みと描画の最中に離すと、離した事象の処理が遅れ、次の右クリックが 1 秒の窓を過ぎうる）。
+    wait_until(page, lambda: len(station_rows(page)) >= 1, 10)
+    page.wait_for_load_state("networkidle")
     cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-    # 離した直後（Android の Chrome は、離したときに出すこともある）。
-    page.wait_for_timeout(200)
-    page.evaluate(
-        """([x, y]) => {
-          const canvas = document.querySelector('canvas.maplibregl-canvas')
-          const rect = canvas.getBoundingClientRect()
-          canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: rect.left + x, clientY: rect.top + y }))
-        }""",
-        [x - 40, y - 40],
-    )
-    page.wait_for_timeout(800)
+    # 離した直後。離したときにブラウザが出す互換のマウスの事象（左ボタン・すぐ来る）を待ってから送る——右ボタンの押し下げの
+    # あとに左ボタンの押し下げが来ると、MapLibre がその右クリックを捨て、守りまで届かない。
+    page.wait_for_timeout(150)
+    right_click(page, x - 40, y + 40)
+    gap_s = page.evaluate("() => (window.__contextmenuAt - window.__touchendAt) / 1000")
+    page.wait_for_timeout(300)
+    after = point_param(page)
+    page.wait_for_timeout(int(CONTEXTMENU_AFTER_TOUCH_S * 1000))
+    right_click(page, x + 60, y + 60)
+    later = wait_until(page, lambda: point_param(page) not in (None, picked), 5)
     check(f"[{name}] 長押しで地点を選ぶ", picked is not None)
-    check(f"[{name}] 指が触れている間の contextmenu では、地点を選び直さない", during == picked, f"{picked} → {during}")
-    check(f"[{name}] 指を離した直後の contextmenu でも、地点を選び直さない", point_param(page) == picked, f"{picked} → {point_param(page)}")
+    check(f"[{name}] 指が触れている間の右クリック（contextmenu）では、地点を選び直さない", during == picked, f"{picked} → {during}")
+    check(
+        f"[{name}] 確かめの前提：指を離してから {CONTEXTMENU_AFTER_TOUCH_S:g} 秒以内に右クリックした",
+        0 < gap_s < CONTEXTMENU_AFTER_TOUCH_S,
+        f"{gap_s:.2f} 秒",
+    )
+    check(f"[{name}] 指を離した直後の右クリックでも、地点を選び直さない", after == picked, f"{picked} → {after}")
+    check(
+        f"[{name}] 離して {CONTEXTMENU_AFTER_TOUCH_S:g} 秒を過ぎた右クリックでは選び直す（右クリックが地図に届いている）",
+        later,
+        f"{picked} → {point_param(page)}",
+    )
     check(f"[{name}] 画面のエラーなし", not errors, "; ".join(errors[:3]))
     context.close()
 

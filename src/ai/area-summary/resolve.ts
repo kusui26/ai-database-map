@@ -2,10 +2,15 @@
  * `getAreaSummary` のエリアの言い方 → エリアの文字列（`muni:14100`・`line:26001@1000` など・2026-10-11 B5d・
  * `docs/261001_fix_user_feedback_ui.md` §6.12.9）。
  *
- * 1 つのエリアは、市区町村（municipality）・路線の沿線（line）・起点の駅から N m（near）・地図の範囲（inMapView）の
- * **どれか 1 つ**か、都道府県（prefecture）だけ。prefecture を市区町村・路線・起点に添えると、同じ名前を絞る範囲になる。
+ * 1 つのエリアは、市区町村（municipality）・路線の沿線（line）・起点の駅から N m（near）・地図の範囲（inMapView）・
+ * 地図で選んだ地点の周り（here・アプリのチャット）・地点から N m（point・MCP）の**どれか 1 つ**か、都道府県（prefecture）だけ。
+ * prefecture を市区町村・路線・起点に添えると、同じ名前を絞る範囲になる。
  * 名前は B2（市区町村・起点の駅）・L3（路線）・B3（地図の範囲）と同じ決め方で決め、決まらなければ候補を返す
  * （推測で選ばない）。市区町村は**全区域の索引**で引く（駅の無い町村も・`admin-index.ts`）。
+ *
+ * 地点（2026-12-09・`docs/261208_PLAN_point_area.md` §7）：アプリのチャットの「選んだ地点」（here）は、モデルに座標を書かせず、
+ * その回のチャットが同送した地点から円を描く（半径は言われなければ地図の半径）。MCP の呼び手は座標を持っているので、point に
+ * 経度・緯度を渡す。どちらも共通 API と同じ `point:経度,緯度@m` にし、日本の範囲・半径の幅は共通 API の読み手で確かめる。
  */
 
 import { resolveMunicipality } from '@/ai/area/municipality'
@@ -15,16 +20,29 @@ import { prefectureNamed, placeKey } from '@/ai/area/keys'
 import { type AreaIndex } from '@/ai/area/place-index'
 import { type AreaProblem } from '@/ai/area/problems'
 import { type NameProblem, type NameRequest, type NameResolution } from '@/ai/routes/resolve'
+import { type SelectedPoint } from '@/ai/selected-point'
 import { type LineRef } from '@/shared/api'
 import {
   DEFAULT_LINE_WIDTH_M,
   formatAreaRef,
   LINE_WIDTHS_M,
+  parseAreaRef,
+  POINT_AREA_BOUNDS,
   type LineWidthM,
 } from '@/shared/area-ref'
-import { distanceLabel, NEAR_MAX_RADIUS_M, NEAR_MIN_RADIUS_M } from '@/shared/constants'
+import {
+  distanceLabel,
+  NEAR_MAX_RADIUS_M,
+  NEAR_MIN_RADIUS_M,
+  POINT_MAX_RADIUS_M,
+  POINT_MIN_RADIUS_M,
+} from '@/shared/constants'
+import { type MapPoint } from '@/shared/map-point'
 import { type Viewport } from '@/shared/viewport'
 import { COUNTRY_KEY, COUNTRY_NAMES, type AdminIndex } from './admin-index'
+
+/** MCP の地点の円の既定の半径（アプリのヘッダの既定の半径と同じ 1km）。 */
+export const DEFAULT_POINT_WITHIN_M = 1000
 
 /** ツールのエリア 1 つ（言い方のまま）。 */
 export type SummaryAreaInput = {
@@ -34,7 +52,16 @@ export type SummaryAreaInput = {
   readonly widthM?: number
   readonly near?: { readonly station: string; readonly withinM: number }
   readonly inMapView?: boolean
+  /** 地図で選んだ地点の周り（アプリのチャットの、地点を選んでいる回だけ見せる）。 */
+  readonly here?: boolean
+  /** here の円の半径（m）。省略で地図の半径。 */
+  readonly withinM?: number
+  /** 地点（経度・緯度）から withinM m の円（MCP）。withinM の省略は 1km。 */
+  readonly point?: { readonly lon: number; readonly lat: number; readonly withinM?: number }
 }
+
+/** エリアが指すもの（1 つのエリアに 1 つだけ）。 */
+type Target = 'municipality' | 'line' | 'near' | 'inMapView' | 'here' | 'point'
 
 export type SummaryAreasDeps = {
   /** 全区域の索引（市区町村・都道府県）。 */
@@ -63,6 +90,8 @@ type Context = {
   readonly label: string
   readonly scope: readonly string[]
   readonly viewport: Viewport | null
+  /** その回のチャットが同送した地点と地図の半径（無い回・MCP は null）。 */
+  readonly here: SelectedPoint | null
   readonly deps: SummaryAreasDeps
 }
 
@@ -76,13 +105,16 @@ function fail(input: string, problem: string): Failure {
 }
 
 /** 1 つのエリアが指すもの（どれも無ければ都道府県だけ・2 つ以上は誤り）。 */
-function targetsOf(input: SummaryAreaInput): string[] {
-  return [
-    ...(input.municipality?.trim() ? ['municipality'] : []),
-    ...(input.line?.trim() ? ['line'] : []),
-    ...(input.near === undefined ? [] : ['near']),
-    ...(input.inMapView === true ? ['inMapView'] : []),
+function targetsOf(input: SummaryAreaInput): Target[] {
+  const written: readonly (readonly [Target, boolean])[] = [
+    ['municipality', Boolean(input.municipality?.trim())],
+    ['line', Boolean(input.line?.trim())],
+    ['near', input.near !== undefined],
+    ['inMapView', input.inMapView === true],
+    ['here', input.here === true],
+    ['point', input.point !== undefined],
   ]
+  return written.filter(([, isWritten]) => isWritten).map(([target]) => target)
 }
 
 function isCountry(text: string): boolean {
@@ -161,14 +193,28 @@ async function lineStep(name: string, input: SummaryAreaInput, context: Context)
   return { ok: true, ref, notes: [...resolution.notes, ...notes] }
 }
 
-/** 起点から何 m か（範囲に収める・違えば説明に書く）。 */
-function withinOf(withinM: number): { readonly within: number; readonly notes: string[] } {
-  const within = Math.min(Math.max(Math.round(withinM), NEAR_MIN_RADIUS_M), NEAR_MAX_RADIUS_M)
+/** 距離の幅（起点の駅から N m・地点から N m で違う）と、説明に書く起点の言い方。 */
+type DistanceRange = { readonly min: number; readonly max: number; readonly fromJa: string }
+
+const NEAR_RANGE: DistanceRange = { min: NEAR_MIN_RADIUS_M, max: NEAR_MAX_RADIUS_M, fromJa: '起点' }
+const POINT_RANGE: DistanceRange = {
+  min: POINT_MIN_RADIUS_M,
+  max: POINT_MAX_RADIUS_M,
+  fromJa: '地点',
+}
+
+/** 起点（地点）から何 m か（幅に収める・違えば説明に書く）。 */
+function withinOf(
+  withinM: number,
+  range: DistanceRange,
+): { readonly within: number; readonly notes: string[] } {
+  const { min, max, fromJa } = range
+  const within = Math.min(Math.max(Math.round(withinM), min), max)
   const notes =
     within === Math.round(withinM)
       ? []
       : [
-          `起点からの距離は ${distanceLabel(NEAR_MIN_RADIUS_M)}〜${distanceLabel(NEAR_MAX_RADIUS_M)} なので、${distanceLabel(within)} にしました。`,
+          `${fromJa}からの距離は ${distanceLabel(min)}〜${distanceLabel(max)} なので、${distanceLabel(within)} にしました。`,
         ]
   return { within, notes }
 }
@@ -180,9 +226,46 @@ async function nearStep(
   const index = await context.deps.stationIndex()
   const origin = resolveOrigin(near.station, context.scope, context.viewport, index, 'prefecture')
   if (!origin.ok) return { ok: false, problems: [origin.problem] }
-  const { within, notes } = withinOf(near.withinM)
+  const { within, notes } = withinOf(near.withinM, NEAR_RANGE)
   const ref = formatAreaRef({ type: 'near', grp: origin.station.grp, withinM: within })
   return { ok: true, ref, notes: [...origin.notes, ...notes] }
+}
+
+/** 日本の範囲の外の地点の理由（経度と緯度の取り違えにも気づけるよう、どちらが何かを書く）。 */
+function pointOutsideJa(point: MapPoint): string {
+  const { west, south, east, north } = POINT_AREA_BOUNDS
+  return (
+    `地点（lon ${point.lon}・lat ${point.lat}）は数えられる範囲の外です。lon は経度（日本は ${west}〜${east}）、` +
+    `lat は緯度（${south}〜${north}）です。`
+  )
+}
+
+/**
+ * 地点から N m の円（here と point で同じ）。半径は幅に収め、地点の範囲は共通 API の読み手（`parseAreaRef`）で確かめる——
+ * 小数 5 桁に丸めた地点で見るので、DB の関数に送る値と同じ決まりになる。
+ */
+function pointStep(point: MapPoint, withinM: number, label: string): Step {
+  const { within, notes } = withinOf(withinM, POINT_RANGE)
+  const ref = formatAreaRef({ type: 'point', point, withinM: within })
+  return parseAreaRef(ref).ok ? { ok: true, ref, notes } : fail(label, pointOutsideJa(point))
+}
+
+/** 地図で選んだ地点の周り（アプリのチャットの、地点を選んでいる回だけ）。半径は言われなければ地図の半径。 */
+function hereStep(input: SummaryAreaInput, context: Context): Step {
+  const { here } = context
+  if (here === null) {
+    return fail(
+      `${context.label}.here`,
+      '地図で選んだ地点が届いていません（地図で地点を選んでいる回のチャットだけで使えます）。市区町村・路線などでエリアを指定してください。',
+    )
+  }
+  return pointStep(here.point, input.withinM ?? here.radiusM, context.label)
+}
+
+/** 地点（経度・緯度）から N m（MCP）。 */
+function mcpPointStep(point: NonNullable<SummaryAreaInput['point']>, context: Context): Step {
+  const { lon, lat, withinM } = point
+  return pointStep({ lon, lat }, withinM ?? DEFAULT_POINT_WITHIN_M, context.label)
 }
 
 function mapViewStep(context: Context): Step {
@@ -211,7 +294,7 @@ function scopeOf(prefecture: string | undefined): readonly string[] | null {
 }
 
 async function targetStep(
-  target: string,
+  target: Target,
   input: SummaryAreaInput,
   context: Context,
 ): Promise<Step> {
@@ -224,8 +307,14 @@ async function targetStep(
       return input.near === undefined
         ? fail(context.label, 'near が空です。')
         : nearStep(input.near, context)
-    default:
+    case 'inMapView':
       return mapViewStep(context)
+    case 'here':
+      return hereStep(input, context)
+    case 'point':
+      return input.point === undefined
+        ? fail(context.label, 'point が空です。')
+        : mcpPointStep(input.point, context)
   }
 }
 
@@ -242,17 +331,23 @@ async function prefectureOnlyStep(prefecture: string, context: Context): Promise
   )
 }
 
+/** エリア 1 つの解決に使う、その回の地図（表示範囲・選んだ地点）と索引。 */
+type AreaWorld = {
+  readonly viewport: Viewport | null
+  readonly here: SelectedPoint | null
+  readonly deps: SummaryAreasDeps
+}
+
 /** エリア 1 つ → エリアの文字列。 */
 async function areaStep(
   input: SummaryAreaInput,
   position: number,
-  viewport: Viewport | null,
-  deps: SummaryAreasDeps,
+  world: AreaWorld,
 ): Promise<Step> {
   const label = `areas[${position}]`
   const targets = targetsOf(input)
   const prefecture = input.prefecture?.trim() ?? ''
-  const context: Context = { label, scope: [], viewport, deps }
+  const context: Context = { label, scope: [], ...world }
   if (targets.length > 1) {
     const listed = targets.join('・')
     return fail(
@@ -279,15 +374,18 @@ function unique(steps: readonly Extract<Step, { ok: true }>[]): {
   return { areas, notes: [...notes, ...merged] }
 }
 
-/** エリアの言い方（1〜4）→ エリアの文字列（決まらなければ、すべての理由を候補つきで）。 */
+/**
+ * エリアの言い方（1〜4）→ エリアの文字列（決まらなければ、すべての理由を候補つきで）。`here` は、その回のチャットが同送した
+ * 地図で選んだ地点と地図の半径（「選んだ地点」の円の起点と既定の半径・無い回と MCP は null）。
+ */
 export async function resolveSummaryAreas(
   inputs: readonly SummaryAreaInput[],
   viewport: Viewport | null,
   deps: SummaryAreasDeps,
+  here: SelectedPoint | null = null,
 ): Promise<SummaryAreasResolution> {
-  const steps = await Promise.all(
-    inputs.map((input, position) => areaStep(input, position, viewport, deps)),
-  )
+  const world: AreaWorld = { viewport, here, deps }
+  const steps = await Promise.all(inputs.map((input, position) => areaStep(input, position, world)))
   const problems = steps.flatMap((step) => (step.ok ? [] : step.problems))
   if (problems.length > 0) {
     return {

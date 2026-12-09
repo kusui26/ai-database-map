@@ -266,9 +266,12 @@ describe('寄せる余白と、ピンが見えているか', () => {
 describe('チャットの送信に地点を載せる（selectedPoint）', () => {
   const POINT = { lon: 139.6420349, lat: 35.5500412 }
 
-  it('地点だけを選んでいれば [経度, 緯度]（小数 5 桁）を送る', () => {
+  it('地点だけを選んでいれば [経度, 緯度]（小数 5 桁）と地図の半径を送る（半径は AI が地点の周りを数える円の既定・261208 §7.1）', () => {
     expect(chatBody(null, 1000, null, POINT)).toEqual({
-      body: { selectedPoint: [139.64203, 35.55004] },
+      body: { selectedPoint: [139.64203, 35.55004], radiusM: 1000 },
+    })
+    expect(chatBody(null, 2000, null, POINT)).toEqual({
+      body: { selectedPoint: [139.64203, 35.55004], radiusM: 2000 },
     })
   })
 

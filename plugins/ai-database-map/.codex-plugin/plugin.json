@@ -1,6 +1,6 @@
 {
   "name": "ai-database-map",
-  "version": "0.8.21",
+  "version": "0.8.22",
   "description": "駅のまわりを、公的なデータで調べて比べる（人口・地価・乗降客数・売上・災害リスクなど）。Public statistics around every station in Japan, from Codex.",
   "author": {
     "name": "kusui26",

@@ -5,6 +5,9 @@
  * - 駅を選んでいれば駅の文脈だけ（駅と地点は同時に選ばない）。壊れた地点・DB が読めないときも会話は止めない
  * - 駅の値を返す道具が地点の近くの駅を引いた結果に、断り方（`pointNote`）を添える。名前で聞いた駅・住所の問いの回は添えない
  * - 地点を選んでいない回は、プロンプトも道具の結果も変えない（`api-chat-guide.test.ts` と同じ基準）
+ * - 地点の周りの値（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）：地点を選んでいる回だけ、エリアの要約に「選んだ地点」
+ *   （`here`）を見せ、地点の節にその使い方の 1 行を足す。駅を名前で聞く問い・住所の問いの回は見せない（型も節も前のまま）。
+ *   here の円は、その回の地点と同送された地図の半径から描く
  *
  * モデルは `MockLanguageModelV3`、データベースは `@/db/queries` の関数だけ、道具の中身は名前と答え方を返すだけに差し替える
  * （見たいのはルートの配線で、道具の中身ではない）。
@@ -16,7 +19,7 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { resetRateLimitStore } from '@/ai/rate-limit'
 import { ADDRESS_NOTE_JA } from '@/ai/address-question'
 import { POINT_NOTE_JA } from '@/ai/selected-point'
-import { buildSystemPrompt, pointContextPrompt } from '@/ai/system-prompt'
+import { buildSystemPrompt, POINT_AREA_LINE_JA, pointContextPrompt } from '@/ai/system-prompt'
 import { clearAreaCache } from '@/ai/area/catalog'
 import { MAP_POINT_LABEL_JA } from '@/shared/map-point'
 import { nearbyStationsOf } from '@/shared/nearby-stations'
@@ -24,6 +27,9 @@ import { type StationSummary } from '@/shared/api'
 import { AREA_STATIONS } from './fixtures/area-catalog'
 
 const current: { model: MockLanguageModelV3 | null } = { model: null }
+
+/** 道具に渡った実行の文脈（地点・地図の半径が届いたか）。道具の中身は差し替えるので、文脈だけを残す。 */
+const contexts = vi.hoisted((): { last: unknown } => ({ last: null }))
 
 vi.mock('@/ai/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/ai/client')>()
@@ -35,7 +41,13 @@ vi.mock('@/ai/tool-specs', async (importOriginal) => {
   const stubbed = Object.fromEntries(
     Object.entries(actual.TOOL_SPECS).map(([name, spec]) => [
       name,
-      { ...spec, run: async () => ({ effects: [], forLlm: { tool: name, answerGuide: 'A' } }) },
+      {
+        ...spec,
+        run: async (_input: unknown, ctx: unknown) => {
+          contexts.last = ctx
+          return { effects: [], forLlm: { tool: name, answerGuide: 'A' } }
+        },
+      },
     ]),
   )
   return { ...actual, TOOL_SPECS: stubbed }
@@ -186,10 +198,10 @@ afterEach(() => {
 })
 
 describe('プロンプトの地点の節', () => {
-  it('地点を選んでいる回は、いつものプロンプトのあとに地点の節を足す（近い駅は近い順）', async () => {
+  it('地点を選んでいる回は、いつものプロンプトのあとに地点の節を足す（近い駅は近い順・地点の周りの値の 1 行も）', async () => {
     current.model = modelAnswering([textStep('答えました。')])
     await ask('この場所に近い駅は？', { selectedPoint: POINT })
-    const expected = pointContextPrompt({ lon: 139.642, lat: 35.55 }, nearbyStationsOf(NEAR))
+    const expected = pointContextPrompt({ lon: 139.642, lat: 35.55 }, nearbyStationsOf(NEAR), true)
     expect(systemPrompt()).toBe(buildSystemPrompt() + expected)
     expect(expected).toContain('近い駅は、近い順に 日吉（')
     expect(db.nearestStations).toHaveBeenCalledWith(139.642, 35.55)
@@ -227,8 +239,94 @@ describe('プロンプトの地点の節', () => {
     current.model = modelAnswering([textStep('答えました。')])
     await ask('この場所の水害リスクは？', { selectedPoint: POINT })
     expect(systemPrompt()).toBe(
-      buildSystemPrompt() + pointContextPrompt({ lon: 139.642, lat: 35.55 }, []),
+      buildSystemPrompt() + pointContextPrompt({ lon: 139.642, lat: 35.55 }, [], true),
     )
+  })
+})
+
+/** モデルに見せたエリアの要約の入力の型（1 回目の呼び出し）の、エリア 1 つの引数の名前。 */
+function areaSummaryAreaKeys(): string[] {
+  const tools = current.model?.doStreamCalls[0]?.tools ?? []
+  const tool = tools.find((each) => each.name === 'getAreaSummary')
+  const schema = JSON.parse(
+    JSON.stringify(tool !== undefined && 'inputSchema' in tool ? tool.inputSchema : {}),
+  )
+  return Object.keys(schema?.properties?.areas?.items?.properties ?? {})
+}
+
+describe('地点の周りの値（エリアの要約の「選んだ地点」・2026-12-09・261208 §7.1）', () => {
+  it('地点を選んでいる回は、エリアの要約に here と withinM を見せ、地点の節に使い方の 1 行を足す', async () => {
+    current.model = modelAnswering([textStep('答えました。')])
+    await ask('この場所の周りの人口は？', { selectedPoint: POINT, radiusM: 1000 })
+    expect(areaSummaryAreaKeys()).toEqual(
+      expect.arrayContaining(['municipality', 'line', 'inMapView', 'here', 'withinM']),
+    )
+    expect(areaSummaryAreaKeys()).not.toContain('point')
+    expect(systemPrompt()).toContain(POINT_AREA_LINE_JA)
+  })
+
+  it('地点を選んでいない回は、前の型と前のプロンプト（here も 1 行も無い）', async () => {
+    current.model = modelAnswering([textStep('答えました。')])
+    await ask('この場所の周りの人口は？')
+    expect(areaSummaryAreaKeys()).not.toContain('here')
+    expect(systemPrompt()).toBe(buildSystemPrompt())
+  })
+
+  it.each([
+    ['東京駅の人口推移を教えて', '駅を名前で聞く問い'],
+    ['日吉駅の周りの人口は？', '近くの駅を名前で聞く問い'],
+    ['横浜市港北区下田町3丁目の周り1kmの人口は？', '住所の問い'],
+  ])('「%s」（%s）の回は見せない：型は here の無い形、地点の節は前の形', async (question) => {
+    current.model = modelAnswering([textStep('答えました。')])
+    await ask(question, { selectedPoint: POINT, radiusM: 1000 })
+    expect(areaSummaryAreaKeys()).not.toContain('here')
+    expect(systemPrompt()).toContain(
+      pointContextPrompt({ lon: 139.642, lat: 35.55 }, nearbyStationsOf(NEAR)),
+    )
+    expect(systemPrompt()).not.toContain(POINT_AREA_LINE_JA)
+  })
+
+  it('「この場所と日吉駅…」のように地点も言っていれば見せる（地点と駅の比べ）', async () => {
+    current.model = modelAnswering([textStep('答えました。')])
+    await ask('この場所と日吉駅の周りの人口を比べて', { selectedPoint: POINT, radiusM: 1000 })
+    expect(areaSummaryAreaKeys()).toContain('here')
+  })
+
+  it.each([
+    [2000, 2000],
+    [undefined, 1000],
+    [3000, 1000],
+  ])(
+    '道具には、その回の地点と地図の半径（%s → %s m・6 段でなければ 1km）を渡す',
+    async (radiusM, expected) => {
+      current.model = modelAnswering([
+        toolCallStep('getAreaSummary', { areas: [{ here: true }] }),
+        textStep('答えました。'),
+      ])
+      await ask('この場所の周りの人口は？', { selectedPoint: POINT, radiusM })
+      expect(contexts.last).toMatchObject({
+        selectedPoint: { point: { lon: 139.642, lat: 35.55 }, radiusM: expected },
+      })
+    },
+  )
+
+  it('駅を選んでいる回・住所の問いの回の道具には、地点を渡さない', async () => {
+    current.model = modelAnswering([
+      toolCallStep('getAreaSummary', { areas: [{ municipality: '横浜市' }] }),
+      textStep('答えました。'),
+    ])
+    await ask('この駅の周りの人口は？', {
+      selectedGrp: '日吉#1',
+      radiusM: 1000,
+      selectedPoint: POINT,
+    })
+    expect(contexts.last).toMatchObject({ selectedPoint: null })
+    current.model = modelAnswering([
+      toolCallStep('getAreaSummary', { areas: [{ municipality: '横浜市' }] }),
+      textStep('答えました。'),
+    ])
+    await ask('横浜市港北区下田町3丁目の周り1kmの人口は？', { selectedPoint: POINT, radiusM: 1000 })
+    expect(contexts.last).toMatchObject({ selectedPoint: null })
   })
 })
 

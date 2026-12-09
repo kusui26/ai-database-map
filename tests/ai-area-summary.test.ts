@@ -16,8 +16,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { type StationFilter, type StationMetricValue } from '@/db/queries'
 import { buildAdminIndex } from '@/ai/area-summary/admin-index'
-import { AREA_SUMMARY_ANSWER_GUIDE_JA, areaSummaryForLlm } from '@/ai/area-summary/for-llm'
+import {
+  AREA_SUMMARY_ANSWER_GUIDE_JA,
+  areaSummaryForLlm,
+  pointAnswerLeadJa,
+} from '@/ai/area-summary/for-llm'
 import { type SummaryAreasDeps } from '@/ai/area-summary/resolve'
+import { type SelectedPoint } from '@/ai/selected-point'
 import { buildAreaIndex } from '@/ai/area/place-index'
 import { assemble, mapActionsForEffect, panelsForAreaSummary, promotionsFor } from '@/ai/assemble'
 import {
@@ -43,6 +48,7 @@ import {
   YOKOHAMA_ROWS,
   YOKOHAMA_STATION_STATS,
 } from './fixtures/area-summary'
+import { POINT_MESH_CASES } from './fixtures/point-mesh'
 
 const db = vi.hoisted(() => ({
   areaRows: vi.fn(),
@@ -51,6 +57,7 @@ const db = vi.hoisted(() => ({
   lineStationsInOrder: vi.fn(),
   datasetRows: vi.fn(),
   stationByGrp: vi.fn(),
+  pointMeshValues: vi.fn(),
 }))
 
 vi.mock('@/db/queries', async (importOriginal) => {
@@ -462,7 +469,7 @@ describe('MCP（15 本目・get_area_summary）', () => {
       unknownArgs: [
         {
           arg: 'areas[1].inMapView',
-          usable: ['prefecture', 'municipality', 'line', 'widthM', 'near'],
+          usable: ['prefecture', 'municipality', 'line', 'widthM', 'near', 'point'],
           note: expect.stringContaining('MCP の呼び出しには地図が無い'),
         },
       ],
@@ -477,4 +484,122 @@ describe('MCP（15 本目・get_area_summary）', () => {
     })
     expect(firstTextOf(result)).not.toContain('広告していない引数')
   })
+})
+
+describe('地点の周り（アプリのチャットの here・MCP の point・2026-12-09・261208 §7）', () => {
+  // 本番の関数の返り値（#225 の評価の地点・日吉駅の南西 610m・1km）。半径を替えても同じ値を返す（見たいのは円の作り方）。
+  const HIYOSHI = POINT_MESH_CASES[0]
+  const HERE: SelectedPoint = { point: { lon: 139.642, lat: 35.55 }, radiusM: 1000 }
+
+  beforeEach(() => {
+    if (HIYOSHI === undefined) throw new Error('固定データに日吉の地点が無い')
+    db.pointMeshValues.mockResolvedValue({
+      cells250: HIYOSHI.cells250,
+      cells500: HIYOSHI.cells500,
+      values: new Map(Object.entries(HIYOSHI.values)),
+    })
+  })
+
+  async function runHere(input: unknown, here: SelectedPoint | null = HERE) {
+    const spec = TOOL_SPECS.getAreaSummary
+    return spec.run(spec.inputSchema.parse(input), { ...CTX, selectedPoint: here })
+  }
+
+  it('here は、その回の地点と地図の半径から円を描く（座標はモデルに書かせない）。名前は「選んだ地点から 1km」', async () => {
+    const { effects, forLlm } = await runHere({ areas: [{ here: true }] })
+    expect(db.pointMeshValues).toHaveBeenCalledWith(139.642, 35.55, 1000)
+    const llm = llmOf(forLlm)
+    expect(llm.areas).toEqual([
+      expect.objectContaining({ area: 'point:139.642,35.55@1000', name: '選んだ地点から 1km' }),
+    ])
+    expect(JSON.stringify(llm.areas)).toContain('50,732 人（2020年）・2015→2020年で +8.0%')
+    expect(areaEffectOf(effects).response.areas[0]?.ref).toBe('point:139.642,35.55@1000')
+  })
+
+  it('答え方の先頭に、地点の円の値の言い方（名前と作り方の括弧）を置く。地点の無い要約は前のまま', async () => {
+    const point = llmOf((await runHere({ areas: [{ here: true }] })).forLlm)
+    expect(point.answerGuide).toBe(
+      `${pointAnswerLeadJa('選んだ地点から 1km')}${AREA_SUMMARY_ANSWER_GUIDE_JA}`,
+    )
+    expect(pointAnswerLeadJa('選んだ地点から 2km')).toContain(
+      '「選んだ地点から 2km（250m の区画で按分）」',
+    )
+    const city = llmOf((await runHere({ areas: [{ municipality: '横浜市' }] })).forLlm)
+    expect(city.answerGuide).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
+  })
+
+  it('半径：言われたら withinM（2km）、言われなければ地図の半径（地図が 2km なら 2km）', async () => {
+    await runHere({ areas: [{ here: true, withinM: 2000 }] })
+    expect(db.pointMeshValues).toHaveBeenLastCalledWith(139.642, 35.55, 2000)
+    await runHere({ areas: [{ here: true }] }, { ...HERE, radiusM: 2000 })
+    expect(db.pointMeshValues).toHaveBeenLastCalledWith(139.642, 35.55, 2000)
+  })
+
+  it.each([
+    [50, 100, '100m'],
+    [30000, 20000, '20km'],
+  ])('半径 %i m は %i m に収め、収めたと言う（100〜20,000m）', async (asked, used, label) => {
+    const { forLlm } = await runHere({ areas: [{ here: true, withinM: asked }] })
+    expect(db.pointMeshValues).toHaveBeenLastCalledWith(139.642, 35.55, used)
+    expect(llmOf(forLlm).nameNotes).toEqual([
+      `地点からの距離は 100m〜20km なので、${label} にしました。`,
+    ])
+  })
+
+  it('地点を選んでいない回（文脈に地点が無い）の here は、理由を返して集計しない', async () => {
+    const { effects, forLlm } = await runHere({ areas: [{ here: true }] }, null)
+    expect(effects).toEqual([])
+    expect(JSON.stringify(forLlm)).toContain('地図で選んだ地点が届いていません')
+    expect(db.pointMeshValues).not.toHaveBeenCalled()
+  })
+
+  it('1 つのエリアに here と市区町村は書けない（比べるならエリアを分ける）。分ければ地点と区を 1 回で比べる', async () => {
+    const mixed = await runHere({ areas: [{ here: true, municipality: '港北区' }] })
+    expect(JSON.stringify(mixed.forLlm)).toContain('1 つのエリアに municipality・here があります')
+    const { forLlm } = await runHere({ areas: [{ here: true }, { municipality: '港北区' }] })
+    const llm = llmOf(forLlm)
+    expect(llm.comparison).toEqual(
+      expect.objectContaining({ areas: ['選んだ地点から 1km', '神奈川県横浜市港北区'] }),
+    )
+  })
+
+  it('MCP の point：座標から円を描く（半径の省略は 1km）。チャットの here は広告せず、送られたら断る', async () => {
+    const tool = mcpTool('get_area_summary')
+    const result = await callLikeSdk(tool, {
+      areas: [{ point: { lon: 139.642, lat: 35.55 } }],
+      colorBy: 'none',
+    })
+    expect(result.isError).toBeUndefined()
+    expect(db.pointMeshValues).toHaveBeenCalledWith(139.642, 35.55, 1000)
+    expect(firstTextOf(result)).toContain('point:139.642,35.55@1000')
+    const here = await callLikeSdk(tool, { areas: [{ here: true }] })
+    expect(here.isError).toBe(true)
+    expect(firstTextOf(here)).toContain('areas[0].here')
+  })
+
+  it('MCP の point の書き違い（radius）は、黙って外して 1km で数えずに断る（point も知らない引数を通す型）', async () => {
+    const result = await callLikeSdk(mcpTool('get_area_summary'), {
+      areas: [{ point: { lon: 139.642, lat: 35.55, radius: 2000 } }],
+    })
+    expect(result.isError).toBe(true)
+    expect(JSON.parse(firstTextOf(result))).toMatchObject({
+      unknownArgs: [{ arg: 'areas[0].point.radius', usable: ['lon', 'lat', 'withinM'] }],
+    })
+    expect(db.pointMeshValues).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['経度と緯度の取り違え', { lon: 35.55, lat: 139.642 }],
+    // 範囲は DB の関数と同じ四角（経度 122〜154・緯度 20〜46）なので、ソウルは中に入る（区画が無い円として数える）
+    ['範囲の外（北京）', { lon: 116.397, lat: 39.909 }],
+  ])(
+    'MCP の point：数えられる範囲の外（%s）は、lon と lat が何かを添えた理由を返して集計しない',
+    async (_label, point) => {
+      const result = await callLikeSdk(mcpTool('get_area_summary'), { areas: [{ point }] })
+      const text = firstTextOf(result)
+      expect(text).toContain('数えられる範囲の外です')
+      expect(text).toContain('lon は経度（日本は 122〜154）')
+      expect(db.pointMeshValues).not.toHaveBeenCalled()
+    },
+  )
 })

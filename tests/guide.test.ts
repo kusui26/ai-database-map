@@ -111,12 +111,21 @@ describe('言葉の決まり：データに無いものを思わせない（計�
     expect(appGuide.tagline.useJa).toContain('検討')
   })
 
-  it('地点のまわりの人口は無いと言い、地点そのものに言えること（災害・近くの駅）は、地図で選ぶと見られると言う（2026-12・②-2）', () => {
-    const point = appGuide.limits.find((limit) => limit.titleJa.includes('地点'))
-    expect(point?.titleJa).toContain('周りの人口')
-    expect(point?.detailJa).toContain('まだ出せません')
-    expect(point?.detailJa).toContain('長押し・右クリック')
-    expect(point?.detailJa).toContain('災害リスクと近くの駅')
+  it('住所からは探せないと言い、地図で選んだ地点なら周りの人口・年齢・将来の人口と災害・近くの駅が見られると言う（2026-12-09・261208 §7.3）', () => {
+    const address = appGuide.limits.find((limit) => limit.titleJa.includes('住所'))
+    expect(address?.titleJa).toBe('住所から探すこと')
+    expect(address?.detailJa).toContain('まだできません')
+    expect(address?.detailJa).toContain('長押し・右クリック')
+    expect(address?.detailJa).toContain('周りの人口・年齢・将来の人口')
+    expect(address?.detailJa).toContain('災害リスク・近くの駅')
+    // 地点で数えるのはメッシュの値だけ。地価・バス停は駅のまわりの値（地点では PR-6）——地点の値と思わせない
+    expect(address?.detailJa).toContain('地価・バス停は駅のまわりの値')
+  })
+
+  it('地点のまわりの人口を「出せない」とは、もう言わない（2026-12-09・地点のまわりを数える PR-4）', () => {
+    const texts = ALL_TEXTS.map((entry) => entry.text)
+    expect(texts.filter((text) => text.includes('まだ出せません'))).toEqual([])
+    expect(texts.filter((text) => text.includes('地点の「周りの人口」'))).toEqual([])
   })
 })
 

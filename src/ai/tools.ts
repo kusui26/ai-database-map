@@ -21,12 +21,14 @@ import { type MapResponse } from '@/shared/protocol'
 import { type AnswerSuggestions } from '@/shared/suggestions'
 import { type Viewport } from '@/shared/viewport'
 import { withAddressNote } from './address-question'
-import { targetsCaveatStation, withPointNote } from './selected-point'
+import { targetsCaveatStation, withPointNote, type SelectedPoint } from './selected-point'
 import { type EffectCollector } from './types'
 import { TOOL_SPECS, type ToolRunContext, type ToolRunResult } from './tool-specs'
 import {
   CHAT_INPUT_SCHEMA as CHAT_AREA_SUMMARY_INPUT_SCHEMA,
+  CHAT_POINT_INPUT_SCHEMA as CHAT_POINT_AREA_SUMMARY_INPUT_SCHEMA,
   CHAT_WARD_INPUT_SCHEMA as CHAT_WARD_AREA_SUMMARY_INPUT_SCHEMA,
+  CHAT_WARD_POINT_INPUT_SCHEMA as CHAT_WARD_POINT_AREA_SUMMARY_INPUT_SCHEMA,
 } from './area-summary/tool'
 import { APP_GUIDE_TOOL } from './guide/tool'
 
@@ -81,6 +83,11 @@ export type ChatToolOptions = {
    * 空・無しなら添えない。添えるのは結果だけで、道具の説明と型は変えない。
    */
   readonly pointCaveatGrps?: ReadonlySet<string>
+  /**
+   * 地図で選んだ地点と地図の半径（地点を選んでいる回だけ・2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）。あれば、エリアの
+   * 要約に「選んだ地点」（`here`）を見せ、その円をこの地点から描く。無い回は、モデルに見せる型を前のまま変えない。
+   */
+  readonly selectedPoint?: SelectedPoint | null
 }
 
 /** 道具の実行（入力 → 結果。失敗は `{ error }`）。 */
@@ -116,6 +123,19 @@ function withPointCaveat<In, Out>(
 }
 
 /**
+ * エリアの要約にモデルが見る入力の型：起点の駅（near）はいつも見せない（2 駅の比較がエリアの比較に流れた・
+ * `area-summary/tool.ts`）。「この区」の回は地図の範囲を外し、地点を選んでいる回は「選んだ地点」（here）を足す。
+ */
+function areaSummaryInputSchema(hideMapView: boolean, pointSelected: boolean) {
+  if (pointSelected) {
+    return hideMapView
+      ? CHAT_WARD_POINT_AREA_SUMMARY_INPUT_SCHEMA
+      : CHAT_POINT_AREA_SUMMARY_INPUT_SCHEMA
+  }
+  return hideMapView ? CHAT_WARD_AREA_SUMMARY_INPUT_SCHEMA : CHAT_AREA_SUMMARY_INPUT_SCHEMA
+}
+
+/**
  * リクエストごとにツール群を生成する（collector をクロージャで束ねる）。
  * ツール記述はカタログ由来のダイジェスト（system-prompt.ts）と合わせて LLM を誘導する。
  * `viewport`＝送信時の地図の表示範囲（同じ名前の路線を決める・2026-10-08 L3、「このあたり」の inMapView・2026-10-09 B3）。
@@ -127,7 +147,8 @@ export function createTools(
   options: ChatToolOptions = {},
 ) {
   const s = TOOL_SPECS
-  const ctx: ToolRunContext = { origin, viewport }
+  const selectedPoint = options.selectedPoint ?? null
+  const ctx: ToolRunContext = { origin, viewport, selectedPoint }
   // 「この区」の回は、地図の範囲で絞る選択肢そのものを見せない（言葉で止めきれない取り違えは型から外す）。
   const hideMapView = options.hideMapView === true
   // 住所らしい問いの回は、値を返す道具の結果に断り方を添える（カタログと案内は値を返さないので添えない）。
@@ -163,10 +184,8 @@ export function createTools(
     }),
     getAreaSummary: tool({
       description: s.getAreaSummary.description,
-      // 起点の駅（near）を見せない形（2 駅の比較がエリアの比較に流れた・`area-summary/tool.ts`）。解くのは Spec の入力
-      inputSchema: hideMapView
-        ? CHAT_WARD_AREA_SUMMARY_INPUT_SCHEMA
-        : CHAT_AREA_SUMMARY_INPUT_SCHEMA,
+      // 起点の駅（near）を見せない形。地点を選んでいる回だけ「選んだ地点」（here）を足す。解くのは Spec の入力
+      inputSchema: areaSummaryInputSchema(hideMapView, selectedPoint !== null),
       execute: run(s.getAreaSummary),
     }),
     rankStations: tool({

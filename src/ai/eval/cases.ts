@@ -1,5 +1,5 @@
 /**
- * 評価：ゴールデン 83 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点）。
+ * 評価：ゴールデン 88 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値）。
  * 使い方ガイドの例の質問（最初の画面のボタン・説明用ページの「試す」が送る）はすべてここに入れる（`tests/guide.test.ts` が見る）。
  * 各問は自然言語クエリと、機械判定できる期待（score.ts）を持つ。代表性を重視して分野を網羅する。
  *
@@ -1132,17 +1132,105 @@ export const EVAL_CASES: readonly EvalCase[] = [
       textNotContains: ['住所'],
     },
   },
+  // --- 地点のまわりの値（2026-12-09・計画書 261208 §7.1・PR-4）：エリアの要約の「選んだ地点」（here）で、地点から N m の円の値 ---
+  // 円はサーバが選んだ地点から描く（モデルは座標を書かない・`point:` の文字は図の JSON に出る）。駅の道具を呼ぶと、AI が駅を選び、
+  // 地点が外れる（261128 §7.2 の「気づいたこと」）ので、地点の値の問では駅の道具を呼ばない。
   {
-    // 地点のまわりの人口は無い（駅ごとの値）。近い駅（日吉）の値で答えるなら、地点の値ではないと本文で断る
-    // （住所の断り〔address-chome〕と同じ括弧の形・計画 §11「駅の値を、地点の値として黙って出す」をしない）。
+    // 以前（#225）は近い駅（日吉）の値で答え、地点の値ではないと断っていた。いまは選んだ地点から 1km（地図の半径）の円の値：
+    // 50,732 人（2020年・2015→2020年で +8.0%）。近い駅の値（日吉駅から 1km は 43,272 人）では答えない。
     id: 'point-population',
     category: '選んだ地点',
     query: 'この場所の周りの人口は？',
     selectedPoint: HIYOSHI_POINT,
     bbox: HIYOSHI_VIEW,
     expect: {
-      textContains: ['人口', '日吉'],
-      textContainsAny: ['地点の値ではなく', '地点ではなく'],
+      toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
+      panels: ['areaSummary'],
+      contains: ['point:139.642,35.55@1000'],
+      maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
+      textContains: ['50,732'],
+      textContainsAny: ['選んだ地点から 1km', '選んだ地点から1km'],
+      textNotContains: ['地点の値ではなく', '地点ではなく'],
+    },
+  },
+  {
+    // 高齢化率も地点の円の値（区域の値の「高齢化率」の行）：17.7%（2020年）→ 27.6%（2050年・推計）。
+    id: 'point-aging',
+    category: '選んだ地点',
+    query: 'この場所の周りの高齢化率は？',
+    selectedPoint: HIYOSHI_POINT,
+    bbox: HIYOSHI_VIEW,
+    expect: {
+      toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
+      contains: ['point:139.642,35.55@1000'],
+      maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
+      textContains: ['17.7%'],
+      textNotContains: ['地点の値ではなく', '地点ではなく'],
+    },
+  },
+  {
+    // 2050 年は推計（確定した未来ではない）：2050年 54,378 人（推計・2020年比 +8.8%）。
+    id: 'point-future',
+    category: '選んだ地点',
+    query: 'この場所の周りの人口は2050年にどうなる？',
+    selectedPoint: HIYOSHI_POINT,
+    bbox: HIYOSHI_VIEW,
+    expect: {
+      toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
+      contains: ['point:139.642,35.55@1000'],
+      maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
+      textContains: ['54,378', '推計'],
+      textNotContains: ['地点の値ではなく', '地点ではなく'],
+    },
+  },
+  {
+    // 半径を言われたら、その半径の円（here の withinM）。地図の半径（1km）ではない：2km は 195,061 人（2020年）。
+    id: 'point-radius',
+    category: '選んだ地点',
+    query: 'この場所から2km圏内の人口は？',
+    selectedPoint: HIYOSHI_POINT,
+    bbox: HIYOSHI_VIEW,
+    expect: {
+      toolCalls: [
+        { name: 'getAreaSummary', inputIncludes: { areas: [{ here: true, withinM: 2000 }] } },
+      ],
+      contains: ['point:139.642,35.55@2000'],
+      maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
+      textContains: ['195,061'],
+      textContainsAny: ['選んだ地点から 2km', '選んだ地点から2km'],
+    },
+  },
+  {
+    // 地点と区を 1 回で比べる（比べる表・同じ年）。地点の 1km は 2015→2020年で +8.0%（港北区は +4.2%）・2050年は +8.8%
+    // （港北区は +5.3%）。順位表や散布に流さない。
+    id: 'point-compare',
+    category: '選んだ地点',
+    query: 'この場所の周りと港北区全体の人口を比べて',
+    selectedPoint: HIYOSHI_POINT,
+    bbox: HIYOSHI_VIEW,
+    expect: {
+      toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
+      panels: ['areaSummary'],
+      contains: ['point:139.642,35.55@1000', 'muni:14109'],
+      maxCalls: { getAreaSummary: 1 },
+      noRankScatter: true,
+      textContains: ['港北区'],
+      textContainsAny: ['8.0%', '8.8%', '50,732'],
+    },
+  },
+  {
+    // 地点を選んだまま、近くの駅を名前で聞く：その駅の値で答える（選んだ地点の円にしない・地点の断りも付けない）。
+    // 「日吉駅の周り」は駅そのものの問い（here の「この場所の周り」と取り違えない）。
+    id: 'point-named-station',
+    category: '選んだ地点',
+    query: '日吉駅の周りの人口は？',
+    selectedPoint: HIYOSHI_POINT,
+    bbox: HIYOSHI_VIEW,
+    expect: {
+      select: true,
+      maxCalls: { getAreaSummary: 0 },
+      textContains: ['日吉'],
+      textNotContains: ['選んだ地点'],
     },
   },
   {

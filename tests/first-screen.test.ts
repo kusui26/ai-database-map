@@ -56,9 +56,16 @@ describe('チップ（会話のあと・駅を選んだときだけ）', () => {
     expect(chips.some((chip) => chip.includes('駅'))).toBe(true)
   })
 
-  it('地点の候補は、地点のまわりの値（人口・地価など＝駅ごとの値しか無い）を思わせない', () => {
-    const valueWords = ['人口', '地価', '所得', '売上', '事業所', '従業者', 'バス', '乗降']
-    expect(AFTER_POINT.filter((chip) => valueWords.some((word) => chip.includes(word)))).toEqual([])
+  it('地点の候補に、地点の周りの人口を聞く問いがある（エリアの要約の「選んだ地点」・2026-12-09・261208 §7.3）', () => {
+    expect(AFTER_POINT).toContain('この場所の周りの人口は？')
+  })
+
+  it('地点の候補は、地点では数えない値（地価・バスなど＝駅ごとの値しか無い）を思わせない', () => {
+    // 地点で数えるのはメッシュの値（人口・年齢・将来の人口・事業所・従業者）。地価・バス停は地点では PR-6、所得・売上は数えない
+    const stationOnlyWords = ['地価', '所得', '売上', 'バス', '乗降']
+    expect(
+      AFTER_POINT.filter((chip) => stationOnlyWords.some((word) => chip.includes(word))),
+    ).toEqual([])
   })
 
   it('地点の候補はどれも評価の問にある（地点を選んだ文脈で答えを確かめている）', () => {

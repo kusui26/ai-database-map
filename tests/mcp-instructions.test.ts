@@ -61,11 +61,17 @@ describe(`先頭 ${MCP_INSTRUCTIONS_HEAD_CHARS} 字で完結する`, () => {
     expect(HEAD).toContain('住所')
   })
 
-  it('答え方：値は返り値だけ・住所を駅の値で答えるなら断る・災害は「安全」と言わない・将来は推計（データの行）', () => {
+  it('答え方：値は返り値だけ・地点は get_area_summary の point・住所を駅の値で答えるなら断る・災害は「安全」と言わない・将来は推計（データの行）', () => {
     expect(HEAD).toContain('値は道具の返り値だけを使う')
-    expect(HEAD).toContain('住所や地点を聞かれて駅のまわりの値で答えるときは、そう断る')
+    expect(HEAD).toContain(`地点は ${MCP_TOOL_CONFIGS.getAreaSummary.mcpName} の point で数える`)
+    expect(HEAD).toContain('住所を駅の値で答えるなら断る')
     expect(HEAD).toContain('災害は「安全」と言わない')
     expect(HEAD).toContain('将来の人口は推計')
+  })
+
+  it('地点の周りを「出せない」とは、もう言わない（2026-12-09・261208 §7.2）', () => {
+    expect(TEXT).not.toContain('住所や地点を聞かれて')
+    expect(TEXT).not.toContain('no values around arbitrary')
   })
 })
 
@@ -76,6 +82,8 @@ describe('後ろ（先頭のあと）', () => {
     })
     expect(TAIL).toContain('EN: ')
     expect(TAIL).toContain('No property listings')
+    expect(TAIL).toContain('no address lookup')
+    expect(TAIL).toContain(`as point to ${MCP_TOOL_CONFIGS.getAreaSummary.mcpName}`)
   })
 })
 

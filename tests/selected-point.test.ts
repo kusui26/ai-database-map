@@ -13,15 +13,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   caveatStationGrps,
+  namesStation,
   POINT_CAVEAT_JA,
   POINT_GUIDE_LEAD_JA,
   POINT_NOTE_JA,
+  showsPointArea,
   targetsCaveatStation,
   withPointNote,
 } from '@/ai/selected-point'
 import { ADDRESS_GUIDE_LEAD_JA, ADDRESS_NOTE_JA, withAddressNote } from '@/ai/address-question'
 import { withResultNote } from '@/ai/result-note'
-import { buildSystemPrompt, pointContextPrompt } from '@/ai/system-prompt'
+import { buildSystemPrompt, POINT_AREA_LINE_JA, pointContextPrompt } from '@/ai/system-prompt'
 import { MAP_POINT_LABEL_JA } from '@/shared/map-point'
 import { type NearbyStation } from '@/shared/nearby-stations'
 
@@ -164,7 +166,7 @@ describe('プロンプトの節（pointContextPrompt）', () => {
     expect(prompt).toContain('駅の grp を渡すと、駅の地点の値になる')
   })
 
-  it('人口・地価の答え方は書かない（断り方は道具の結果の pointNote が担う）', () => {
+  it('既定（地点の周りの値を見せない回）は、人口・地価の答え方を書かない（断り方は道具の結果の pointNote が担う）', () => {
     // 節に書いた版は、地点を選んだまま「東京駅の人口推移」を聞くと駅周辺のプロフィールへ流れた（4 回中 4 回・2026-12-07）。
     expect(prompt).not.toContain('人口')
     expect(prompt).not.toContain('地価')
@@ -188,5 +190,64 @@ describe('プロンプトの節（pointContextPrompt）', () => {
     const base = buildSystemPrompt()
     expect(base).not.toContain(MAP_POINT_LABEL_JA)
     expect(base).not.toContain('# 現在の地図の状態')
+  })
+})
+
+describe('地点の周りの値の 1 行（エリアの要約の「選んだ地点」を見せる回だけ・2026-12-09・261208 §7.1）', () => {
+  const shown = pointContextPrompt(POINT, STATIONS, true)
+
+  it('見せる回は、災害の行のあとに getAreaSummary の here の使い方を 1 行足す（前の節はそのまま）', () => {
+    expect(shown).toBe(`${pointContextPrompt(POINT, STATIONS)}\n${POINT_AREA_LINE_JA}`)
+    expect(POINT_AREA_LINE_JA).toContain('getAreaSummary に areas:[{here:true}] を渡す')
+    expect(POINT_AREA_LINE_JA).toContain('半径を言われたら withinM も')
+    // 型（here の説明）だけでは高齢化率が駅の詳細へ流れた（3 回中 3 回）。値の名前を書いて 3 回中 3 回
+    expect(POINT_AREA_LINE_JA).toContain('人口・年齢（高齢化率など）・将来の人口')
+  })
+
+  it('1 行にも、断り方・駅の道具の名前・地価は書かない（地点で数えない値を思わせない）', () => {
+    expect(POINT_AREA_LINE_JA).not.toContain(POINT_CAVEAT_JA)
+    expect(POINT_AREA_LINE_JA).not.toMatch(/getStation(Detail|Profile)/)
+    expect(POINT_AREA_LINE_JA).not.toContain('地価')
+    expect(POINT_AREA_LINE_JA).not.toContain('住所')
+  })
+})
+
+describe('「選んだ地点」を見せる問いか（showsPointArea・2026-12-09）', () => {
+  const NAMES = ['東京', '日吉', '日吉本町', '綱島', '新横浜', '西11丁目']
+
+  it.each([
+    ['この場所の周りの人口は？'],
+    ['この場所から2km圏内の人口は？'],
+    ['ここの高齢化率は？'],
+    ['この地点の将来の人口は？'],
+    ['2050年はどうなる？'],
+    ['この場所に近い駅は？'],
+    ['この場所の周りと港北区全体の人口を比べて'],
+    // 地点を言っていれば、駅の名前があっても見せる（地点と駅の比べ）
+    ['この場所と日吉駅の周りの人口を比べて'],
+    // 「駅」の付かない駅名は駅を名前で聞いたとは見ない（地名と区別できない）
+    ['日吉の周りの人口は？'],
+  ])('見せる：%s', (question) => {
+    expect(showsPointArea(question, NAMES)).toBe(true)
+  })
+
+  it.each([
+    ['東京駅の人口推移を教えて'],
+    ['日吉駅の周りの人口は？'],
+    ['新横浜駅と綱島駅を比べて'],
+    // 全角の数字で打たれた駅名も同じに見る
+    ['西１１丁目駅の人口は？'],
+  ])('見せない（駅を名前で聞き、地点を言っていない）：%s', (question) => {
+    expect(showsPointArea(question, NAMES)).toBe(false)
+  })
+
+  it('駅を名前で指すのは「駅名＋駅」だけ（駅名が近くの言葉の一部でも、「駅」が続かなければ見ない）', () => {
+    expect(namesStation('東京駅の人口推移', NAMES)).toBe(true)
+    expect(namesStation('東京都の人口推移', NAMES)).toBe(false)
+    expect(namesStation('この場所に近い駅は？', NAMES)).toBe(false)
+  })
+
+  it('全駅の名前を読めない（空）ときは、名前で聞いていないとみなして見せる', () => {
+    expect(showsPointArea('東京駅の人口推移を教えて', [])).toBe(true)
   })
 })

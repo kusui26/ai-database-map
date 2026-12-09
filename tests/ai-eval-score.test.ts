@@ -285,9 +285,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('83 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(83)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(83)
+  it('88 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(88)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(88)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -318,6 +318,11 @@ describe('EVAL_CASES', () => {
       'point-evacuate',
       'point-nearby',
       'point-population',
+      'point-aging',
+      'point-future',
+      'point-radius',
+      'point-compare',
+      'point-named-station',
       'point-other-station',
     ])
     for (const testCase of withViewport) {
@@ -396,6 +401,11 @@ describe('EVAL_CASES', () => {
       'point-evacuate',
       'point-nearby',
       'point-population',
+      'point-aging',
+      'point-future',
+      'point-radius',
+      'point-compare',
+      'point-named-station',
       'point-other-station',
     ])
     for (const testCase of point) {
@@ -424,10 +434,36 @@ describe('EVAL_CASES', () => {
     }
   })
 
-  it('地点のまわりの人口は、地点の値ではないと断る。別の駅を聞かれたら、地点の断りを付けない', () => {
+  it('地点のまわりの値の問は、エリアの要約の「選んだ地点」で、地点から N m の円の値で答える（2026-12-09・261208 §7.1）', () => {
+    // 以前（#225）は近い駅の値で答えて断っていた。いまは地点の円の値（円はサーバが選んだ地点から作る＝図の JSON に `point:`）。
+    // 駅の道具を呼ぶと AI が駅を選び、地点が外れるので、駅の道具は呼ばない（比べる問は区も要るので、駅の道具だけ見ない）。
+    const values = ['point-population', 'point-aging', 'point-future', 'point-radius']
     const byId = new Map(EVAL_CASES.map((testCase) => [testCase.id, testCase]))
-    expect(byId.get('point-population')?.expect.textContainsAny).toContain('地点の値ではなく')
+    for (const id of [...values, 'point-compare']) {
+      const expectation = byId.get(id)?.expect
+      expect(expectation?.toolCalls?.[0]?.name, id).toBe('getAreaSummary')
+      expect(JSON.stringify(expectation?.toolCalls?.[0]?.inputIncludes), id).toContain(
+        '"here":true',
+      )
+      expect(
+        expectation?.contains?.some((needle) => needle.startsWith('point:')),
+        id,
+      ).toBe(true)
+    }
+    for (const id of values) {
+      const maxCalls = byId.get(id)?.expect.maxCalls
+      expect(maxCalls?.['getStationProfile'], id).toBe(0)
+      expect(maxCalls?.['getStationDetail'], id).toBe(0)
+    }
+    expect(byId.get('point-population')?.expect.textNotContains).toContain('地点の値ではなく')
+    expect(byId.get('point-radius')?.expect.contains).toContain('point:139.642,35.55@2000')
+  })
+
+  it('地点を選んだまま駅を名前で聞いたら、その駅で答え、地点の円にも地点の断りにもしない', () => {
+    const byId = new Map(EVAL_CASES.map((testCase) => [testCase.id, testCase]))
     expect(byId.get('point-other-station')?.expect.textNotContains).toContain('選んだ地点')
+    expect(byId.get('point-named-station')?.expect.textNotContains).toContain('選んだ地点')
+    expect(byId.get('point-named-station')?.expect.maxCalls?.['getAreaSummary']).toBe(0)
   })
 })
 

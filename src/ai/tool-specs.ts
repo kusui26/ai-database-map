@@ -38,6 +38,7 @@ import {
   type StationProfile,
 } from '@/shared/api'
 import { type Viewport } from '@/shared/viewport'
+import { type SelectedPoint } from './selected-point'
 import { signedUrlSecret } from './signed-url'
 import {
   coloringSummary,
@@ -189,10 +190,13 @@ const nearStationSchema = z
  * 実行の文脈（消費側が渡す）。`origin`＝共通API の絶対 URL を組むための自ホスト。
  * `viewport`＝地図の表示範囲（アプリのチャットだけが同送する・MCP には無い）。同じ名前の路線を決めるのに使い
  * （2026-10-08 L3・計画書 §6.8.6）、「このあたり」（`inMapView`）ではこの範囲で駅を絞る（2026-10-09 B3）。
+ * `selectedPoint`＝地図で選んだ地点と地図の半径（アプリのチャットの、地点を選んでいる回だけ・MCP には無い）。エリアの要約の
+ * 「選んだ地点」（`getAreaSummary` の `areas[].here`）は、この地点から円を描く（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）。
  */
 export type ToolRunContext = {
   readonly origin: string
   readonly viewport?: Viewport | null
+  readonly selectedPoint?: SelectedPoint | null
 }
 
 /** `run` の返り値：副産物（順序どおり）と、LLM に見せる要約。 */

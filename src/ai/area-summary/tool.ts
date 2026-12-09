@@ -10,18 +10,29 @@
  * - 見せる入力は呼び手ごとに絞り、解くのは 1 つの型（`AREA_SUMMARY_INPUT_SCHEMA`）：アプリのチャットには起点の駅（near）を見せず
  *   （`CHAT_INPUT_SCHEMA`）、地図の無い MCP には地図の範囲（inMapView）を見せない（`MCP_INPUT_SCHEMA`）。どちらも道具の説明に書かない
  *   （`AREA_SUMMARY_DESCRIPTION_JA` の注）
+ * - 地点（2026-12-09・`docs/261208_PLAN_point_area.md` §7）：アプリのチャットには、地図で地点を選んでいる回だけ「選んだ地点」（here）を
+ *   見せる（`CHAT_POINT_INPUT_SCHEMA`）。座標はサーバがその回の地点から作る。MCP には地点の座標（point）を見せる。どちらも道具の
+ *   説明は変えない（地点を選んでいない回のモデルへの入力は、前と 1 文字も変わらない）
  */
 
 import { z } from 'zod'
 import { loadAreaSummary } from '@/domain/area-summary/load'
 import { DEFAULT_LINE_WIDTH_M, LINE_WIDTHS_M, MAX_AREAS } from '@/shared/area-ref'
-import { isRadiusM, NO_COLORING, RADII_M, radiusLabel, type RadiusM } from '@/shared/constants'
+import {
+  isRadiusM,
+  NO_COLORING,
+  POINT_MAX_RADIUS_M,
+  POINT_MIN_RADIUS_M,
+  RADII_M,
+  radiusLabel,
+  type RadiusM,
+} from '@/shared/constants'
 import { resolveMetricKey } from '@/ai/metric-resolver'
 // 型だけ（`tool-specs.ts` がこのファイルを読むので、実行時の循環を作らない）。
 import type { ToolRunContext, ToolRunResult } from '@/ai/tool-specs'
 import { summaryAreasDeps } from './deps'
 import { areaSummaryForLlm } from './for-llm'
-import { resolveSummaryAreas, type SummaryAreaProblem } from './resolve'
+import { DEFAULT_POINT_WITHIN_M, resolveSummaryAreas, type SummaryAreaProblem } from './resolve'
 
 /** 駅の周りの値の既定の半径（B4 の性格の目安・沿線の既定と同じ 1km・§6.12.15）。 */
 const DEFAULT_RADIUS_M: RadiusM = 1000
@@ -62,12 +73,40 @@ const IN_MAP_VIEW_DESCRIPTION =
   'true で、利用者の地図に表示中の範囲（「このあたり」「この辺」）。範囲はサーバが持っているので数は書かない。' +
   '「この区」「この市」「この町」は地図の範囲ではない（地図の中心の市区町村を municipality に渡す）。頼まれていないのに使わない'
 
+/**
+ * 地図で選んだ地点の周り（アプリのチャットの、地点を選んでいる回だけ見せる）。地点はサーバが持っている（その回のチャットが
+ * 同送した地点）ので、経度・緯度を書かせない——地図の範囲（inMapView）と同じ作り。
+ */
+const HERE_DESCRIPTION =
+  'true で、利用者が地図で選んだ地点の周りの円（「この場所の周り」「ここから 2km」）。地点はサーバが持っているので経度・緯度は書かない'
+const HERE_WITHIN_DESCRIPTION = `here の円の半径(m)（「2km」→ 2000・${POINT_MIN_RADIUS_M}〜${POINT_MAX_RADIUS_M}）。省略で利用者の地図の半径`
+/** 地点の座標から N m（MCP・呼び手は座標を持っている）。 */
+const POINT_DESCRIPTION =
+  '地点（経度・緯度）から withinM m の円（「北緯 35.55・東経 139.64 の周り 2km」→ point:{lon:139.64, lat:35.55, withinM:2000}）。日本の範囲だけ'
+
 const nearSchema = z
   .object({
     station: z.string().describe('起点の駅名（例「竹橋」）か searchStations が返した grp'),
     withinM: z.number().describe('起点から何 m 以内か（5km → 5000）'),
   })
   .describe(NEAR_DESCRIPTION)
+
+/**
+ * 地点の座標（MCP）。**知らない引数も通す**（loose）——`point.radius` のような書き違いを SDK が黙って外すと、既定の 1km で
+ * 数えた答えになる。通しておき、道具を呼ぶ前に広告していない引数として断る（`mcp-unknown-args.ts`）。
+ */
+const pointSchema = z
+  .looseObject({
+    lon: z.number().describe('経度（例 139.64）'),
+    lat: z.number().describe('緯度（例 35.55）'),
+    withinM: z
+      .number()
+      .optional()
+      .describe(
+        `地点から何 m か（${POINT_MIN_RADIUS_M}〜${POINT_MAX_RADIUS_M}・省略で ${DEFAULT_POINT_WITHIN_M}）`,
+      ),
+  })
+  .describe(POINT_DESCRIPTION)
 
 /** エリア 1 つの書き方のうち、アプリのチャットと MCP に共通のもの（市区町村・都道府県・路線の沿線）。 */
 const areaShape = {
@@ -78,11 +117,19 @@ const areaShape = {
 }
 const nearField = { near: nearSchema.optional() }
 const inMapViewField = { inMapView: z.boolean().optional().describe(IN_MAP_VIEW_DESCRIPTION) }
-/** エリア 1 つの説明（アプリのチャットは地図の範囲・MCP は起点の駅から N m）。 */
+/** 選んだ地点（アプリのチャットの、地点を選んでいる回だけ）。既存の引数のあとに置く（前と同じ並びの続き）。 */
+const hereFields = {
+  here: z.boolean().optional().describe(HERE_DESCRIPTION),
+  withinM: z.number().optional().describe(HERE_WITHIN_DESCRIPTION),
+}
+const pointField = { point: pointSchema.optional() }
+/** エリア 1 つの説明（アプリのチャットは地図の範囲・MCP は起点の駅から N m と地点）。 */
 const CHAT_AREA_DESCRIPTION =
   'エリア 1 つ。prefecture・municipality・line・inMapView のどれか 1 つ（prefecture は municipality・line に添えてもよい）'
+const CHAT_POINT_AREA_DESCRIPTION =
+  'エリア 1 つ。prefecture・municipality・line・inMapView・here のどれか 1 つ（prefecture は municipality・line に添えてもよい）'
 const MCP_AREA_DESCRIPTION =
-  'エリア 1 つ。prefecture・municipality・line・near のどれか 1 つ（prefecture は municipality・line・near に添えてもよい）'
+  'エリア 1 つ。prefecture・municipality・line・near・point のどれか 1 つ（prefecture は municipality・line・near に添えてもよい）'
 const AREAS_DESCRIPTION = `エリア 1〜${MAX_AREAS} つ（2 つ以上は比較・同じ年で比べる）`
 const COLOR_BY_DESCRIPTION =
   '地図の色分けの指標（ファミリ名 pop_gr・pop・pop_gr_pred・lp_med・lp_gr・emp_n など、またはカタログキー）。省略で人口の増減（5 年）。"none" で色分けしない'
@@ -99,15 +146,15 @@ function areasOf<Element extends z.ZodObject>(element: Element) {
 }
 
 /**
- * 解く入力（アプリのチャットと MCP の両方を、この型で解く）。起点の駅（near）と地図の範囲（inMapView）の両方を持つ——
- * 見せる型は呼び手ごとに絞る（下の 2 つ）。
+ * 解く入力（アプリのチャットと MCP の両方を、この型で解く）。起点の駅（near）・地図の範囲（inMapView）・選んだ地点（here）・
+ * 地点の座標（point）をすべて持つ——見せる型は呼び手ごとに絞る（下の型）。
  */
 export const AREA_SUMMARY_INPUT_SCHEMA = z.object({
   areas: areasOf(
     z
-      .object({ ...areaShape, ...nearField, ...inMapViewField })
+      .object({ ...areaShape, ...nearField, ...inMapViewField, ...hereFields, ...pointField })
       .describe(
-        'エリア 1 つ（解く型・モデルには見せない）。prefecture・municipality・line・near・inMapView のどれか 1 つ',
+        'エリア 1 つ（解く型・モデルには見せない）。prefecture・municipality・line・near・inMapView・here・point のどれか 1 つ',
       ),
   ),
   ...commonShape,
@@ -137,13 +184,41 @@ export const CHAT_WARD_INPUT_SCHEMA = z.object({
   ...commonShape,
 })
 
+/** エリア 1 つの説明（地点を選んでいる回の「この区」の問い・地図の範囲を見せない）。 */
+const CHAT_WARD_POINT_AREA_DESCRIPTION =
+  'エリア 1 つ。prefecture・municipality・line・here のどれか 1 つ（prefecture は municipality・line に添えてもよい）'
+
 /**
- * MCP に見せる入力（地図の範囲は無い）。MCP の SDK はこの型で入力を検めるので、エリア 1 つは**知らない引数も通す**
- * （loose・2026-10-13）——`areas[0].inMapView` が送られてきたら、道具を呼ぶ前に広告していない引数として断る
+ * アプリのチャットで、地図で地点を選んでいる回に見せる入力（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1・D-4）：
+ * `CHAT_INPUT_SCHEMA` に「選んだ地点」（here・withinM）を足す。地点はサーバがその回の `selectedPoint` から作るので、モデルに
+ * 座標を書かせない（地図の範囲と同じ作り）。道具は増やさず、説明も変えない。地点を選んでいない回は前の型のまま。
+ */
+export const CHAT_POINT_INPUT_SCHEMA = z.object({
+  areas: areasOf(
+    z
+      .object({ ...areaShape, ...inMapViewField, ...hereFields })
+      .describe(CHAT_POINT_AREA_DESCRIPTION),
+  ),
+  ...commonShape,
+})
+
+/** 地点を選んでいる回の「この区」の問い（地図の範囲を見せず、選んだ地点は見せる）。 */
+export const CHAT_WARD_POINT_INPUT_SCHEMA = z.object({
+  areas: areasOf(
+    z.object({ ...areaShape, ...hereFields }).describe(CHAT_WARD_POINT_AREA_DESCRIPTION),
+  ),
+  ...commonShape,
+})
+
+/**
+ * MCP に見せる入力（地図の範囲と選んだ地点は無い・地点は座標で渡す）。MCP の SDK はこの型で入力を検めるので、エリア 1 つは
+ * **知らない引数も通す**（loose・2026-10-13）——`areas[0].inMapView` が送られてきたら、道具を呼ぶ前に広告していない引数として断る
  * （`mcp-unknown-args.ts`）。strip のままだと黙って外れ、空のエリアや条件の違うエリアになる。
  */
 export const MCP_INPUT_SCHEMA = z.object({
-  areas: areasOf(z.looseObject({ ...areaShape, ...nearField }).describe(MCP_AREA_DESCRIPTION)),
+  areas: areasOf(
+    z.looseObject({ ...areaShape, ...nearField, ...pointField }).describe(MCP_AREA_DESCRIPTION),
+  ),
   ...commonShape,
 })
 
@@ -215,7 +290,12 @@ export async function runAreaSummary(
   input: AreaSummaryToolInput,
   ctx: ToolRunContext,
 ): Promise<AreaSummaryRun> {
-  const areas = await resolveSummaryAreas(input.areas, ctx.viewport ?? null, summaryAreasDeps())
+  const areas = await resolveSummaryAreas(
+    input.areas,
+    ctx.viewport ?? null,
+    summaryAreasDeps(),
+    ctx.selectedPoint ?? null,
+  )
   if (!areas.ok) {
     const { error, hint, problems } = areas
     return { effects: [], forLlm: { error, hint, problems } }

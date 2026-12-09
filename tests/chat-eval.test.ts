@@ -1,5 +1,5 @@
 /**
- * 評価 runner：ゴールデン 78 問を実 /api/chat（SSE）に投げ、score.ts で採点する。
+ * 評価 runner：ゴールデンの問（`src/ai/eval/cases.ts`）を実 /api/chat（SSE）に投げ、score.ts で採点する。
  *
  * 通常の `pnpm test` では **スキップ**（LLM/DB/課金に依存）。実行は：
  *   1) 別端末で dev サーバ起動：`pnpm dev`（.env に GEMINI_API_KEY・SUPABASE_* が必要）
@@ -64,8 +64,10 @@ const BASE_URL = process.env.CHAT_BASE_URL ?? 'http://localhost:3000'
  * （計画書 261128 PR-3）。同じ理由で 76 へ上げる。
  * 2026-12-07：地図で選んだ地点の 5 問（水害・避難場所・近くの駅・まわりの人口・別の駅）を足して 83 問（計画書 261128 PR-4）。
  * 同じ理由で 81 へ上げる。
+ * 2026-12-09：地点のまわりの値の 5 問（高齢化率・2050 年・半径 2km・港北区と比べる・近くの駅を名前で）を足して 88 問
+ * （計画書 261208 PR-4）。同じ理由で 86 へ上げる。
  */
-const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '81')
+const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '86')
 
 /**
  * **1 問でも落としてはいけない分野。**
@@ -166,6 +168,9 @@ async function errorBodyOf(response: Response): Promise<unknown> {
   }
 }
 
+/** 地図の半径の既定（画面のヘッダの既定と同じ 1km）。画面は地点にも地図の半径を添えて送る（2026-12-09・261208 §7.1）。 */
+const MAP_DEFAULT_RADIUS_M = 1000
+
 /**
  * 1 クエリを /api/chat に投げ、ツール列・パネル・本文を SSE から収集する。地図の文脈（選択駅・P8e と
  * 選んだ地点・②-2 と表示範囲・L3）は、問が持つときだけ同送する（画面の送信と同じ形・`components/chat/sendContext.ts`）。
@@ -188,7 +193,9 @@ async function askOnce(testCase: EvalCase): Promise<AskResult> {
     body: JSON.stringify({
       messages: [{ role: 'user', parts: [{ type: 'text', text: query }] }],
       ...(selectedGrp !== undefined ? { selectedGrp, radiusM } : {}),
-      ...(selectedPoint !== undefined ? { selectedPoint } : {}),
+      ...(selectedPoint !== undefined
+        ? { selectedPoint, radiusM: radiusM ?? MAP_DEFAULT_RADIUS_M }
+        : {}),
       ...(bbox !== undefined ? { bbox } : {}),
     }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

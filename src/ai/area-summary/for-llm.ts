@@ -30,6 +30,30 @@ export const AREA_SUMMARY_ANSWER_GUIDE_JA =
   '⑥coloring.colored が true のときだけ、地図の色の意味を coloring.meaning のとおり一言添える。色分けしていないのに「色分けした」と書かない。' +
   '出せない値（unavailable）があれば、その理由を一言。箇条書きにせず 3〜4 文の短い段落で。'
 
+/**
+ * 地点の円を含む要約の答え方の先頭に置く 1 文（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）。例の括弧は、その要約の
+ * 地点の名前（「選んだ地点から 2km」）で作る——半径の入る例を見せる（住所の断りで、半径の無い例は言葉を足された・
+ * `address-question.ts`）。答え方の先頭に置くのは、断り方と同じ理由（`result-note.ts`）。地点の無い要約の答え方は前のまま。
+ *
+ * 比べるときの年のそろえ方は足さない：地点と区を比べると、区だけ 2025 年の値で言う回がある（本物の Gemini で 3 回中 3 回）が、
+ * main の「東横線の沿線と港北区」も同じ（2 回中 2 回・年は値ごとに添える）。「comparison のそろえた年で比べる」の 1 文を
+ * ここに足しても 3 回中 3 回変わらなかったので、足さない（計画 §18.3）。
+ */
+export function pointAnswerLeadJa(pointLabelJa: string): string {
+  return (
+    `選んだ地点の円の値は、値を言う最初の文に「${pointLabelJa}（250m の区画で按分）」のように、` +
+    '地点から何 m の円かと作り方を添える（事業所・従業者は 500m の区画）。'
+  )
+}
+
+/** 答え方（地点の円があれば、その先頭に地点の 1 文）。 */
+function answerGuideOf(response: AreaSummaryResponse): string {
+  const point = response.areas.find((area) => area.kind === 'point')
+  return point === undefined
+    ? AREA_SUMMARY_ANSWER_GUIDE_JA
+    : `${pointAnswerLeadJa(point.labelJa)}${AREA_SUMMARY_ANSWER_GUIDE_JA}`
+}
+
 /** 内訳で LLM に渡す行の数（伸びの上位と下位それぞれ）。 */
 const BREAKDOWN_EDGE_ROWS = 5
 
@@ -150,6 +174,6 @@ export function areaSummaryForLlm(
     notes: response.notesJa,
     notIncluded: response.notIncludedJa,
     sources: response.sources.map((each) => each.source),
-    answerGuide: AREA_SUMMARY_ANSWER_GUIDE_JA,
+    answerGuide: answerGuideOf(response),
   }
 }

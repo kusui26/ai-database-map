@@ -57,7 +57,13 @@ SHEET_RATIO = 0.45
 STREAM_HEADERS = {"content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1", "cache-control": "no-cache"}
 POINT_PATTERN = re.compile(r"^-?\d+(\.\d{1,5})?,-?\d+(\.\d{1,5})?$")
 DISTANCE_PATTERN = re.compile(r"^\d+(\.\d)?k?m$")
-POINT_CHIPS = ["この場所の水害リスクは？", "この場所の近くの避難場所は？", "この場所に近い駅は？"]
+# 地点の周りの人口は 2026-12-09 から（エリアの要約の「選んだ地点」・`docs/261208_PLAN_point_area.md` §7.3）。
+POINT_CHIPS = [
+    "この場所の周りの人口は？",
+    "この場所の水害リスクは？",
+    "この場所の近くの避難場所は？",
+    "この場所に近い駅は？",
+]
 
 # 幅を絞る（`POINT_SMOKE_ONLY=wide,phone`・わざと壊す確かめで、1 回を短くするとき）。空なら全部。
 ONLY = [name for name in os.environ.get("POINT_SMOKE_ONLY", "").split(",") if name]
@@ -254,7 +260,7 @@ def check_chat(page: Page, name: str, phone: bool, bodies: list[dict]) -> None:
     subject.first.wait_for(state="visible", timeout=WAIT_MS)
     check(f"[{name}] チャットに「現在の対象：選んだ地点」", subject.count() >= 1)
     chips = [page.get_by_role("button", name=chip).count() for chip in POINT_CHIPS]
-    check(f"[{name}] 「この場所」の候補 3 つ", all(count == 1 for count in chips), str(chips))
+    check(f"[{name}] 「この場所」の候補 {len(POINT_CHIPS)} つ", all(count == 1 for count in chips), str(chips))
     before = len(bodies)
     page.get_by_role("button", name=POINT_CHIPS[0]).click()
     sent = wait_until(page, lambda: len(bodies) > before, 10)
@@ -262,6 +268,8 @@ def check_chat(page: Page, name: str, phone: bool, bodies: list[dict]) -> None:
     expected = [float(value) for value in (point or "0,0").split(",")]
     check(f"[{name}] 送った本文に selectedPoint（URL と同じ地点）", body.get("selectedPoint") == expected, json.dumps({k: body.get(k) for k in ("selectedPoint", "selectedGrp")}))
     check(f"[{name}] 送った本文に駅（selectedGrp）は無い", "selectedGrp" not in body)
+    # 地点にも地図の半径を添える（AI が地点の周りを数える円の、言われなかったときの半径・261208 §7.1）。この画面はヘッダの既定 1km
+    check(f"[{name}] 送った本文に地図の半径（radiusM＝1000）", body.get("radiusM") == 1000, json.dumps({"radiusM": body.get("radiusM")}))
     page.get_by_text("（差し替えた答え）").first.wait_for(state="visible", timeout=WAIT_MS)
     if phone:
         page.get_by_role("button", name="チャットを閉じる").click()

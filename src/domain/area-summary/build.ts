@@ -158,14 +158,33 @@ export function pointValuesWithCells(circle: PointCircle): ReadonlyMap<string, n
   )
 }
 
-/** 地点の名前（「選んだ地点から 1km」）と、題に使う言い方（緯度・経度を添える——2 つの地点を比べても見分けられる）。 */
-export function pointNamesJa(
-  point: MapPoint,
-  withinM: number,
-): { readonly nameJa: string; readonly labelJa: string } {
-  const nameJa = nearLabel(MAP_POINT_LABEL_JA, withinM)
+/** 地点の名前（「選んだ地点から 1km」・名前と題の両方）。 */
+export function pointNameJa(withinM: number): string {
+  return nearLabel(MAP_POINT_LABEL_JA, withinM)
+}
+
+/**
+ * 同じ名前の地点が並ぶとき（同じ半径の 2 つの地点を比べる）の名前：緯度・経度を添える（「選んだ地点から 1km（北緯 35.55・
+ * 東経 139.642）」）。地点が 1 つなら添えない——札・題・比べる表の見出しが長くなる（2026-12-09・PR-3）。
+ */
+export function pointNameWithPlaceJa(point: MapPoint, withinM: number): string {
   const { lon, lat } = roundMapPoint(point)
-  return { nameJa, labelJa: `${nameJa}（北緯 ${lat}・東経 ${lon}）` }
+  return `${pointNameJa(withinM)}（北緯 ${lat}・東経 ${lon}）`
+}
+
+/** 名前が同じになる地点（2 つ以上）の名前と題に、緯度・経度を添える（ほかのエリアはそのまま）。 */
+function withDistinctPointNames(
+  summaries: readonly AreaSummary[],
+  parts: readonly AreaSummaryParts[],
+): AreaSummary[] {
+  const pointNames = summaries.filter((summary) => summary.kind === 'point').map((s) => s.nameJa)
+  return summaries.map((summary, index) => {
+    const area = parts[index]?.area
+    const repeated = pointNames.filter((name) => name === summary.nameJa).length > 1
+    if (area?.type !== 'point' || !repeated) return summary
+    const nameJa = pointNameWithPlaceJa(area.point, area.withinM)
+    return { ...summary, nameJa, labelJa: nameJa }
+  })
 }
 
 /** 出せない値の名前（年齢の 4 区分は 1 つにまとめて「年齢別の人口」・漏れは型で落ちる）。 */
@@ -305,13 +324,13 @@ function pointHead(
   circle: AreaSummaryParts['point'],
 ): AreaHead {
   const within = area.withinM
-  const { nameJa, labelJa } = pointNamesJa(area.point, within)
+  const nameJa = pointNameJa(within)
   return {
     ref: area.ref,
     kind: 'point',
     kindJa: `地点から ${distanceLabel(within)} の円`,
     nameJa,
-    labelJa,
+    labelJa: nameJa,
     parent: null,
     areaKm2: circleAreaKm2(within),
     totals: circle === null ? [] : buildTotals(pointValuesWithCells(circle), pointMethod, false),
@@ -454,7 +473,10 @@ export function buildAreaSummaryResponse(
   radiusM: RadiusM,
   legend: StationLegend | null,
 ): AreaSummaryResponse {
-  const summaries = parts.map((each) => buildAreaSummary(each, stats, radiusM))
+  const summaries = withDistinctPointNames(
+    parts.map((each) => buildAreaSummary(each, stats, radiusM)),
+    parts,
+  )
   return {
     areas: summaries,
     comparison: compareAreas(summaries, nearestContainers(adminPlacesOf(parts))),

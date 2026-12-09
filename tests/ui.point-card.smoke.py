@@ -117,6 +117,15 @@ def marker_box(page: Page) -> dict | None:
     return marker.bounding_box() if marker.count() > 0 else None
 
 
+def pin_tip(page: Page) -> tuple[float, float] | None:
+    """ピンの先（しずく形の下の尖り）の画面の位置。印の箱の下端は先より 6px ほど下（影の楕円）なので、しずく形の絵
+    （SVG の最初の path）の下端で測る（2026-12-09・ピンの先を地点に置き直した・`selectedPointMarker.ts`）。"""
+    tip = page.evaluate("""() => { const path = document.querySelector('.selected-point-marker svg path');
+      if (path === null) return null; const r = path.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.bottom } }""")
+    return None if tip is None else (tip["x"], tip["y"])
+
+
 def wait_pin_settled(page: Page, timeout_s: float = 10.0) -> None:
     """ピンが止まるまで待つ（地図が地点へ飛んでいる間は、ピンの画面の位置が動く）。"""
     deadline = time.time() + timeout_s
@@ -214,7 +223,8 @@ def check_selected(page: Page, name: str, phone: bool) -> None:
     meters = [float(d[:-2]) * 1000 if d.endswith("km") else float(d[:-1]) for d in distances]
     check(f"[{name}] 近い順", meters == sorted(meters), str(meters))
     check(f"[{name}] どの行も「まわりを見る」", all("まわりを見る" in row["text"] for row in rows))
-    check(f"[{name}] 駅ごとの値であることの 1 行", page.locator(CARD).get_by_text("人口・地価などは、駅のまわりの値です。").count() == 1)
+    # 地点では出さない値（地価・バス停）だけを言う（人口・年齢・将来の人口は「このまわり」の段が地点の値で出す・261208 §6.1・D-5）
+    check(f"[{name}] 駅ごとの値であることの 1 行", page.locator(CARD).get_by_text("地価・バス停は、駅のまわりの値です。").count() == 1)
     hazard_ready = wait_until(page, lambda: page.locator(CARD).get_by_role("heading", name="この地点").count() > 0, 30)
     check(f"[{name}] その地点の災害（もし起きたら・見出しは「この地点」）", hazard_ready)
     check(f"[{name}] 「もし起きたら」の段", page.locator(CARD).get_by_role("heading", name="もし起きたら").count() == 1)
@@ -309,7 +319,7 @@ def check_reload(page: Page, name: str, phone: bool) -> None:
     # PC はチャットとカードが同じ幅なので横は画面の真ん中・縦も真ん中。携帯は下のカード（45%）を避けた上の部分の真ん中。
     width, height = viewport["width"], viewport["height"]
     expected = (width / 2, height * (1 - SHEET_RATIO) / 2) if phone else (width / 2, height / 2)
-    tip = None if pin is None else (pin["x"] + pin["width"] / 2, pin["y"] + pin["height"])
+    tip = pin_tip(page)
     centered = tip is not None and abs(tip[0] - expected[0]) <= 24 and abs(tip[1] - expected[1]) <= 24
     check(f"[{name}] 再読み込みで開いた地点へ寄せる（見えている部分の真ん中）", centered, f"ピンの先 {tip}・真ん中 {expected}")
 

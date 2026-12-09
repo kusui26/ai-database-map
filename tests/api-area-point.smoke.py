@@ -8,8 +8,8 @@
 1. **地点の要約の値 ＝ 本番の関数の返り値を Python の決まり（駅の値と照合した決まり・`pipeline/point_mesh_parity.integers`）で
    整数にした値**（人口・推計・生産年齢人口・事業所・従業者の年ごとの値と、高齢化率）。地点は 8 つ（ふつうの街・大きな円・6 段で
    ない半径・南の端・人の住む区画が無い円・海の上・人口が 1 人に満たない円）
-2. **地点の無い要約は REF（main）と同じ**（行政区域・比べる・沿線・駅から N m・範囲・都道府県・全国と、色分け）。`/api/areas` は
-   書き方の一覧に地点が 1 行増えるだけ
+2. **地点の無い要約は REF（main）と同じ**（行政区域・比べる・沿線・駅から N m・範囲・都道府県・全国と、色分け）。`/api/areas` の
+   書き方の一覧は同じ（REF が #228 の前なら、地点が 1 行増えるだけ）
 3. 誤り：日本の外・半径の外・壊れた形は 400。色分けは地点の座標で絞る。回数の上限（1 分 30 回・31 回目は 429）
 4. 速さ（往復込み）：地点の要約 1km・20km
 """
@@ -180,7 +180,12 @@ def check_unchanged(checks: Checks) -> None:
     _, base_areas, _ = get(BASE, "/api/areas")
     _, ref_areas, _ = get(REF, "/api/areas")
     added = [f for f in base_areas["refFormatsJa"] if f not in ref_areas["refFormatsJa"]]
-    checks.add(len(added) == 1 and added[0].startswith("point:"), "/api/areas の書き方の一覧は地点が 1 行増えるだけ", f"{added}")
+    removed = [f for f in ref_areas["refFormatsJa"] if f not in base_areas["refFormatsJa"]]
+    # REF が #228 の前（地点の書き方が無い）なら地点が 1 行増えるだけ、#228 のあと（main に地点がある・PR-3 から）なら同じ
+    ref_has_point = any(f.startswith("point:") for f in ref_areas["refFormatsJa"])
+    expected_added = 0 if ref_has_point else 1
+    checks.add(not removed and len(added) == expected_added and all(f.startswith("point:") for f in added),
+               "/api/areas の書き方の一覧は同じ（REF に地点が無ければ、地点が 1 行増えるだけ）", f"足した {added}・消えた {removed}")
 
 
 def check_errors_and_classes(checks: Checks) -> None:

@@ -21,8 +21,8 @@ import {
 } from 'ai'
 import { z } from 'zod'
 import { mapResponseSchema } from '@/shared/protocol'
-import { RADII_M } from '@/shared/constants'
-import { mapPointFromTuple } from '@/shared/map-point'
+import { RADII_M, type RadiusM } from '@/shared/constants'
+import { mapPointFromTuple, type MapPoint } from '@/shared/map-point'
 import { nearbyStationsOf, type NearbyStation } from '@/shared/nearby-stations'
 import { viewportFromTuple, type Viewport } from '@/shared/viewport'
 import { apiError, clientIp } from '@/lib/http'
@@ -55,7 +55,7 @@ import {
   mapViewPrompt,
   pointContextPrompt,
 } from '@/ai/system-prompt'
-import { caveatStationGrps } from '@/ai/selected-point'
+import { caveatStationGrps, showsPointArea, type SelectedPoint } from '@/ai/selected-point'
 import { areaDeps } from '@/ai/area/catalog'
 import { describeMapView, type MapView } from '@/ai/area/map-view'
 import { hidesMapViewOption } from '@/ai/area/ward-question'
@@ -95,7 +95,8 @@ const inboundSchema = z.object({
   // 形が崩れていても会話は止めない（範囲なしとして続ける・選択駅の文脈と同じ安全側）。
   bbox: z.array(z.number()).optional().catch(undefined),
   // 地図で選んだ地点 [経度, 緯度]（右クリック・長押し・2026-12・261128 §7.2 ②-2）。「ここ」「この場所」をこの地点に解く。
-  // 形が崩れていても会話は止めない（地点なしとして続ける）。
+  // 形が崩れていても会話は止めない（地点なしとして続ける）。地点と一緒に地図の半径（radiusM）も届く（エリアの要約の
+  // 「選んだ地点」の円の既定の半径・2026-12-09・261208 §7.1）。
   selectedPoint: z.array(z.number()).optional().catch(undefined),
 })
 
@@ -206,40 +207,36 @@ function textMessage(role: 'user' | 'assistant', text: string): Omit<UIMessage, 
   return { role, parts }
 }
 
+/** 地図の半径の既定（画面のヘッダの既定と同じ 1km・`components/map/useMapUrlState.ts`）。 */
+const DEFAULT_MAP_RADIUS_M: RadiusM = 1000
+
+/** 同送された地図の半径（ヘッダの 6 段。無い・段に無ければ 1km＝アプリの既定）。 */
+function mapRadiusOf(radiusM: number | undefined): RadiusM {
+  return RADII_M.find((valid) => valid === radiusM) ?? DEFAULT_MAP_RADIUS_M
+}
+
 /**
  * 地図で選択中の駅（＋半径）を LLM 文脈へ解決する（P8e）。
  * 未選択・不正半径・未存在 grp・DB 失敗のいずれでも空文字を返し、文脈なしで安全に続行する。
  */
 async function resolveMapContext(selectedGrp?: string, radiusM?: number): Promise<string> {
   if (selectedGrp === undefined || selectedGrp.length === 0) return ''
-  const radius = RADII_M.find((valid) => valid === radiusM) ?? 1000
   try {
     const station = await stationByGrp(selectedGrp)
-    return station === null ? '' : mapContextPrompt(station, radius)
+    return station === null ? '' : mapContextPrompt(station, mapRadiusOf(radiusM))
   } catch {
     return ''
   }
 }
 
-/** 地図で選んだ地点の文脈：プロンプトの節と、地点の近くの駅（近い順）。 */
-type PointContext = { readonly prompt: string; readonly stations: readonly NearbyStation[] }
-
 /**
- * 地図で選んだ地点（2026-12・261128 §7.2 ②-2）を LLM 文脈へ解決する。駅を選んでいれば駅の文脈だけ（駅と地点は同時に選ばない
- * ——画面は片方しか送らないが、両方来ても「ここ」を決められるように）。地点が無い・経度緯度として使えなければ null（文脈なし）。
- * 近くの駅は地点のカードと同じ API・同じ決め方（`nearbyStationsOf`）。DB が読めなければ駅を挙げずに地点だけ渡す。
+ * 地図で選んだ地点の文脈：地点・地点の近くの駅（近い順）と、エリアの要約の「選んだ地点」を見せてよい問いか
+ * （駅を名前で聞く問いでない・`showsPointArea`。住所の問いかは別に見る）。
  */
-async function resolvePointContext(
-  selectedPoint: readonly number[] | undefined,
-  selectedGrp: string | undefined,
-): Promise<PointContext | null> {
-  if (selectedGrp !== undefined && selectedGrp.length > 0) return null
-  const point = selectedPoint === undefined ? null : mapPointFromTuple(selectedPoint)
-  if (point === null) return null
-  const stations = await nearestStations(point.lon, point.lat)
-    .then((found) => nearbyStationsOf(found))
-    .catch((): NearbyStation[] => [])
-  return { prompt: pointContextPrompt(point, stations), stations }
+type PointContext = {
+  readonly point: MapPoint
+  readonly stations: readonly NearbyStation[]
+  readonly aroundQuestion: boolean
 }
 
 /** 全駅の索引（読めなければ null＝中心の駅を挙げないだけで続ける）。 */
@@ -251,16 +248,56 @@ async function areaIndexOrNull(): Promise<AreaIndex | null> {
   }
 }
 
+/** 全駅の名前（索引を読めなければ空）。 */
+async function stationNamesOrEmpty(): Promise<string[]> {
+  const index = await areaIndexOrNull()
+  return index === null ? [] : [...index.stationsByGrp.values()].map((station) => station.name)
+}
+
+/**
+ * 地図で選んだ地点（2026-12・261128 §7.2 ②-2）を LLM 文脈へ解決する。駅を選んでいれば駅の文脈だけ（駅と地点は同時に選ばない
+ * ——画面は片方しか送らないが、両方来ても「ここ」を決められるように）。地点が無い・経度緯度として使えなければ null（文脈なし）。
+ * 近くの駅は地点のカードと同じ API・同じ決め方（`nearbyStationsOf`）。DB が読めなければ駅を挙げずに地点だけ渡す。
+ * 駅を名前で聞く問いかは全駅の索引で見る（読めなければ、名前で聞いていないとみなす）。
+ */
+async function resolvePointContext(
+  selectedPoint: readonly number[] | undefined,
+  selectedGrp: string | undefined,
+  question: string,
+): Promise<PointContext | null> {
+  if (selectedGrp !== undefined && selectedGrp.length > 0) return null
+  const point = selectedPoint === undefined ? null : mapPointFromTuple(selectedPoint)
+  if (point === null) return null
+  const [stations, stationNames] = await Promise.all([
+    nearestStations(point.lon, point.lat)
+      .then((found) => nearbyStationsOf(found))
+      .catch((): NearbyStation[] => []),
+    stationNamesOrEmpty(),
+  ])
+  return { point, stations, aroundQuestion: showsPointArea(question, stationNames) }
+}
+
+/**
+ * 道具に渡す、地図で選んだ地点と地図の半径（エリアの要約の「選んだ地点」・2026-12-09・261208 §7.1）。地点が無い回・
+ * 駅を名前で聞く問いの回（`showsPointArea`）・住所らしい問いの回は渡さない——住所の問いは住所の場所を聞いていて、選んだ地点とは
+ * 限らない（住所の断り方だけにする・②-1）。渡さない回は、モデルに見せる型も地点の節も前のまま。
+ */
+function selectedPointOf(
+  pointContext: PointContext | null,
+  radiusM: number | undefined,
+  addressQuestion: boolean,
+): SelectedPoint | null {
+  if (pointContext === null || addressQuestion || !pointContext.aroundQuestion) return null
+  return { point: pointContext.point, radiusM: mapRadiusOf(radiusM) }
+}
+
 /**
  * 住所らしい言い方（丁目・番地）のある問いか（2026-12・261128 §7.2 ②-1）。言い方が当たったときだけ全駅の索引を読み、
  * 駅名の「丁目」（本郷三丁目）を外して見直す。索引が読めなければ、外さずに足す側に倒す（住所を黙って読み替えるよりよい）。
  */
 async function isAddressQuestion(question: string): Promise<boolean> {
   if (!asksAboutAddress(question)) return false
-  const index = await areaIndexOrNull()
-  const names =
-    index === null ? [] : [...index.stationsByGrp.values()].map((station) => station.name)
-  return asksAboutAddress(question, addressLikeStationNames(names))
+  return asksAboutAddress(question, addressLikeStationNames(await stationNamesOrEmpty()))
 }
 
 /**
@@ -332,7 +369,7 @@ export async function POST(request: Request): Promise<Response> {
   // 住所らしい言い方（丁目・番地）のある問いかも、同時に見る（駅名の「丁目」を外すのに全駅の索引を読むことがある）。
   const [mapContext, pointContext, mapView, addressQuestion] = await Promise.all([
     resolveMapContext(parsed.data.selectedGrp, parsed.data.radiusM),
-    resolvePointContext(parsed.data.selectedPoint, parsed.data.selectedGrp),
+    resolvePointContext(parsed.data.selectedPoint, parsed.data.selectedGrp, lastUser.text),
     resolveMapView(viewport),
     isAddressQuestion(lastUser.text),
   ])
@@ -340,9 +377,15 @@ export async function POST(request: Request): Promise<Response> {
   // 住所らしい問いの回だけ、断り方を足す——プロンプトの節と、値を返す道具の結果（2026-12・261128 §7.2 ②-1）。
   // 駅名の「丁目」（本郷三丁目）は住所に数えない。ほかの問いは変えない。
   const addressText = addressQuestion ? addressQuestionPrompt() : ''
+  // 地点を選んでいる回のうち、駅を名前で聞く問いと住所の問いでない回だけ、エリアの要約に「選んだ地点」を見せ、
+  // その使い方の 1 行を地点の節に足す（2026-12-09・261208 §7.1）。見せるかは 1 つの判定（selectedPoint）で決める。
+  const selectedPoint = selectedPointOf(pointContext, parsed.data.radiusM, addressQuestion)
   // 地図で地点を選んでいる回だけ、地点の節を足し、駅の値を返す道具が地点の近くの駅を引いた結果に断り方を添える（②-2）。
   // 住所の問いの回は住所の断り方だけにする（2 つの括弧を並べない）。ほかの問いは変えない。
-  const pointText = pointContext === null ? '' : pointContext.prompt
+  const pointText =
+    pointContext === null
+      ? ''
+      : pointContextPrompt(pointContext.point, pointContext.stations, selectedPoint !== null)
   const pointCaveatGrps =
     pointContext === null || addressQuestion
       ? new Set<string>()
@@ -352,6 +395,7 @@ export async function POST(request: Request): Promise<Response> {
     hideMapView: hidesMapViewOption(lastUser.text, mapView),
     addressQuestion,
     pointCaveatGrps,
+    selectedPoint,
   }
   // 案内の道具は、アプリそのものについての問いの回だけモデルに見せる（2026-12・261128 §6.4）。ほかの問いに
   // 見える道具は main と同じ（見せるだけで、関係の無い問いの道具の選び方が変わった）。

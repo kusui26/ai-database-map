@@ -225,7 +225,16 @@ describe('registerMcpTools（登録の網羅と中身）', () => {
     const element = areas.element
     if (!(element instanceof z.ZodObject))
       throw new Error('areas の要素が ZodObject ではありません')
-    expect(shapeKeysOf(element)).toEqual(['prefecture', 'municipality', 'line', 'widthM', 'near'])
+    // 地点は座標（point）で渡す（2026-12-09・261208 §7.2）。アプリのチャットの「選んだ地点」（here・withinM）は広告しない
+    expect(shapeKeysOf(element)).toEqual([
+      'prefecture',
+      'municipality',
+      'line',
+      'widthM',
+      'near',
+      'point',
+    ])
+    expect(shapeKeysOf(area)).toContain('here')
     // ほかの引数と、図を返す道具の present はそのまま
     expect(shapeKeysOf(schema)).toEqual(['areas', 'colorBy', 'radiusM', 'present'])
   })

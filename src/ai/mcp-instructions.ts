@@ -35,6 +35,9 @@ export const JOB_TOOLS: Readonly<Record<GuideJobId, readonly SpecKey[]>> = {
   future: ['getAreaSummary'],
 }
 
+/** 地点（経度・緯度）の周りを数える道具（2026-12-09・`docs/261208_PLAN_point_area.md` §7.2）。 */
+const POINT_AREA_TOOL: SpecKey = 'getAreaSummary'
+
 /** 道具の MCP の名前を並べる（「get_station_profile・get_station_detail」）。 */
 function mcpNamesJa(keys: readonly SpecKey[]): string {
   return keys.map((key) => MCP_TOOL_CONFIGS[key].mcpName).join('・')
@@ -50,8 +53,12 @@ function headLines(): readonly string[] {
     `できること（最初に使う道具。駅は ${mcpNamesJa([STATION_SEARCH_TOOL])} の grp で指す）：${jobsJa}。`,
     `入っていないもの・できないこと：${limits.map((limit) => limit.titleJa).join('／')}。`,
     // 将来が推計であることは、データの行と、できないことの 3 つ目が言う（先頭の字数を、答え方に使う）。
-    '答え方：値は道具の返り値だけを使う。住所や地点を聞かれて駅のまわりの値で答えるときは、そう断る。' +
-      '災害は「安全」と言わない（想定区域の外でも安全とは限らない）。',
+    // 地点の周り（人口・年齢・将来の人口など）は、座標を point に渡して数える（2026-12-09・261208 §7.2）。住所からは探せない
+    // （ガイドの入っていないもの）ので、住所を駅のまわりの値で答えるなら断る。先頭の字数に収めるため短く言う（506 字）——
+    // 災害の括弧は「想定区域の外でも安全とは限らない」を「想定区域の外でも（安全と言わない）」に縮めた（意味は同じ）。
+    `答え方：値は道具の返り値だけを使う。地点は ${mcpNamesJa([POINT_AREA_TOOL])} の point で数える。` +
+      '住所を駅の値で答えるなら断る。' +
+      '災害は「安全」と言わない（想定区域の外でも）。',
   ]
 }
 
@@ -61,7 +68,8 @@ function tailLines(): readonly string[] {
   return [
     `使われ方：${scenesJa.join('・')}。`,
     'EN: Read-only API of AI Database Map: public statistics aggregated around every station in Japan, plus hazard zones. ' +
-      'No property listings, rents, individual shops, crime or school data, and no values around arbitrary addresses.',
+      'No property listings, rents, individual shops, crime or school data, and no address lookup — ' +
+      `for population, age and projections around a spot, pass its coordinates as point to ${mcpNamesJa([POINT_AREA_TOOL])}.`,
   ]
 }
 

@@ -7,7 +7,12 @@ import {
   type ToolRunResult,
 } from '@/ai/tool-specs'
 import { activeToolNames, createTools, executeFromSpec } from '@/ai/tools'
-import { CHAT_INPUT_SCHEMA as AREA_SUMMARY_CHAT_INPUT_SCHEMA } from '@/ai/area-summary/tool'
+import {
+  CHAT_INPUT_SCHEMA as AREA_SUMMARY_CHAT_INPUT_SCHEMA,
+  CHAT_POINT_INPUT_SCHEMA as AREA_SUMMARY_CHAT_POINT_INPUT_SCHEMA,
+  CHAT_WARD_INPUT_SCHEMA as AREA_SUMMARY_CHAT_WARD_INPUT_SCHEMA,
+  CHAT_WARD_POINT_INPUT_SCHEMA as AREA_SUMMARY_CHAT_WARD_POINT_INPUT_SCHEMA,
+} from '@/ai/area-summary/tool'
 import { APP_GUIDE_TOOL } from '@/ai/guide/tool'
 import { createCollector, type ToolEffect } from '@/ai/types'
 
@@ -82,14 +87,52 @@ describe('Gemini のツール表面 ＝ Spec（同一の参照・ずれない）
   })
 
   it('getAreaSummary だけは、Spec の型から起点の駅（near）を外した形を見せる（2026-10-11 B5d・§6.17.1）', () => {
-    // 見せると「東京駅と新宿駅の人口を比べて」を「駅から 1km」のエリア 2 つとして比べた。解くのは Spec の型（MCP は near を使う）
+    // 見せると「東京駅と新宿駅の人口を比べて」を「駅から 1km」のエリア 2 つとして比べた。解くのは Spec の型（MCP は near を使う）。
+    // 地点（2026-12-09・261208 §7）：選んだ地点（here・withinM）は地点を選んでいる回だけ、座標（point）は MCP だけ
     const keysOf = (schema: z.ZodObject): string[] => Object.keys(schema.shape)
     const specAreas = TOOL_SPECS.getAreaSummary.inputSchema.shape.areas.element
     const chatAreas = AREA_SUMMARY_CHAT_INPUT_SCHEMA.shape.areas.element
-    expect(keysOf(chatAreas)).toEqual(keysOf(specAreas).filter((key) => key !== 'near'))
+    const notShown = ['near', 'here', 'withinM', 'point']
+    expect(keysOf(chatAreas)).toEqual(keysOf(specAreas).filter((key) => !notShown.includes(key)))
     expect(keysOf(AREA_SUMMARY_CHAT_INPUT_SCHEMA)).toEqual(
       keysOf(TOOL_SPECS.getAreaSummary.inputSchema),
     )
+  })
+
+  it('地点を選んでいる回だけ、getAreaSummary に「選んだ地点」（here・withinM）を足した型を見せる（2026-12-09・261208 §7.1）', () => {
+    const keysOf = (schema: z.ZodObject): string[] => Object.keys(schema.shape)
+    const SELECTED = { point: { lon: 139.642, lat: 35.55 }, radiusM: 1000 }
+    const shown = (options: Parameters<typeof createTools>[3]) =>
+      createTools(createCollector(), 'http://localhost:3000', null, options).getAreaSummary
+        .inputSchema
+    expect(shown({})).toBe(AREA_SUMMARY_CHAT_INPUT_SCHEMA)
+    expect(shown({ selectedPoint: null })).toBe(AREA_SUMMARY_CHAT_INPUT_SCHEMA)
+    expect(shown({ hideMapView: true })).toBe(AREA_SUMMARY_CHAT_WARD_INPUT_SCHEMA)
+    expect(shown({ selectedPoint: SELECTED })).toBe(AREA_SUMMARY_CHAT_POINT_INPUT_SCHEMA)
+    expect(shown({ selectedPoint: SELECTED, hideMapView: true })).toBe(
+      AREA_SUMMARY_CHAT_WARD_POINT_INPUT_SCHEMA,
+    )
+    // 足すのは前の引数の続き（前の並びはそのまま）。座標（point）は見せない
+    const areasOf = (schema: z.ZodObject): string[] => {
+      const areas = schema.shape.areas
+      const element = areas instanceof z.ZodArray ? areas.element : null
+      return element instanceof z.ZodObject ? keysOf(element) : []
+    }
+    expect(areasOf(AREA_SUMMARY_CHAT_POINT_INPUT_SCHEMA)).toEqual([
+      ...areasOf(AREA_SUMMARY_CHAT_INPUT_SCHEMA),
+      'here',
+      'withinM',
+    ])
+    expect(areasOf(AREA_SUMMARY_CHAT_WARD_POINT_INPUT_SCHEMA)).toEqual([
+      ...areasOf(AREA_SUMMARY_CHAT_WARD_INPUT_SCHEMA),
+      'here',
+      'withinM',
+    ])
+    // 道具の説明は変えない（地点の回も、ほかの回と同じ説明）
+    expect(
+      createTools(createCollector(), 'http://localhost:3000', null, { selectedPoint: SELECTED })
+        .getAreaSummary.description,
+    ).toBe(TOOL_SPECS.getAreaSummary.description)
   })
 
   it('buildDataset / getHazardSummary / renderMap は Gemini に出さない', () => {

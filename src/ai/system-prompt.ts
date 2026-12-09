@@ -151,6 +151,10 @@ export function mapContextPrompt(
   ].join('\n')
 }
 
+/** 地点の周りの値の使い方（エリアの要約の「選んだ地点」を見せる回だけ・`pointContextPrompt`）。 */
+export const POINT_AREA_LINE_JA =
+  '- 「この場所の周り」「ここから 2km」の人口・年齢（高齢化率など）・将来の人口は、getAreaSummary に areas:[{here:true}] を渡す（この地点から地図の半径の円の値。半径を言われたら withinM も）。'
+
 /** 地点の近くの駅の書き方（「日吉（神奈川県・450m・grp="日吉#0"）」を近い順に。無ければ何も書かない）。 */
 function nearbyStationsText(stations: readonly NearbyStation[]): string {
   if (stations.length === 0) return ''
@@ -171,8 +175,19 @@ function nearbyStationsText(stations: readonly NearbyStation[]): string {
  * 地点を選んだまま「東京駅の人口推移を教えて」と別の駅を聞くと、駅の詳細（推移の図）ではなく駅周辺のプロフィールで答えた
  * （本物の Gemini で 4 回中 4 回・2026-12-07）。外すと 2 回中 2 回駅の詳細に戻り、「この場所の周りの人口は？」も近い駅の
  * プロフィールで答えて、結果の断り方どおり「（選んだ地点の値ではなく、日吉駅から 1km の範囲の値です）」と断った（2 回中 2 回）。
+ *
+ * **地点の周りの値（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1・§18）**：エリアの要約の「選んだ地点」（`here`）を見せる回
+ * （`aroundShown`・判定は `selected-point.ts` の `showsPointArea`）だけ、その使い方を 1 行足す（`POINT_AREA_LINE_JA`）。
+ * 災害の行と同じく、どの道具に何を渡すかだけを書き、断り方は書かない。本物の Gemini で：型（`here` の説明）だけでは「この場所の
+ * 周りの人口は？」が近い駅のプロフィールに流れ（3 回中 3 回）、値の名前を書かない 1 行では高齢化率が駅の詳細に流れた（3 回中 3 回）。
+ * 駅を名前で聞く問い（「東京駅の人口推移」）の回は見せない——`here` と 1 行を見せると、その問いがプロフィールへ流れた
+ * （3 回中 3 回・main は 0 回）。見せない回の入力は、地点を選んでいる main の回と同じ。
  */
-export function pointContextPrompt(point: MapPoint, stations: readonly NearbyStation[]): string {
+export function pointContextPrompt(
+  point: MapPoint,
+  stations: readonly NearbyStation[],
+  aroundShown = false,
+): string {
   const { lon, lat } = point
   return [
     '',
@@ -180,6 +195,7 @@ export function pointContextPrompt(point: MapPoint, stations: readonly NearbySta
     `ユーザーは地図で、駅ではない地点（経度 ${lon}・緯度 ${lat}・呼び名「${MAP_POINT_LABEL_JA}」）を選んでいます。${nearbyStationsText(stations)}`,
     '- 「ここ」「この場所」「この地点」や、場所を省いた質問は、**この地点**を指します。ユーザーが別の駅名・地名を言ったらそちらを、一般の質問（都道府県の順位・散布・カタログなど）は地点に縛られずに答えてください。',
     `- 災害（浸水・土砂災害・避難場所・逃げる方向）は、getHazardAtPoint・findEvacuationSites・findEscapeDirection に lon=${lon}・lat=${lat}・placeJa="${MAP_POINT_LABEL_JA}" を直接渡す（駅の grp を渡すと、駅の地点の値になる）。`,
+    ...(aroundShown ? [POINT_AREA_LINE_JA] : []),
   ].join('\n')
 }
 

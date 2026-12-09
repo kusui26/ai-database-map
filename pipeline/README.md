@@ -347,6 +347,43 @@ python3 pipeline/golden_station_age_profile_test.py # 関数の出力（445,104 
 （445,104 行＝駅 × 6 半径 × 8 年の 4 区分と、実績の年の補う前の年齢不詳）・`age_cells_census.parquet`・`age_cells_r6.parquet`
 （セルの値。エリアの要約の沿線（PR-5）でも使う）。
 
+## 地点のまわりを数える — メッシュのセルの値（PR-1・261208）
+
+地図で選んだ地点から N m の人口・年齢・将来の人口・事業所・従業者を、**駅から N m と同じ按分**で問い合わせのたびに数えるための
+データと関数（計画書 `docs/261208_PLAN_point_area.md` §4・記録は §15）。駅の値を作ったのと同じセルの値を DB に入れ、関数
+`point_mesh_values(in_lon, in_lat, in_radius_m)`（migration `20261208230000_point_mesh_cells.sql`）が `station_radii.py` と同じ決まり
+（正積図法の 128 角形の円・重心が R − H より内側は全量・帯は重なりの割合）で足す。
+
+```bash
+python3 pipeline/build_mesh_cells.py                   # セルの値 → data/derived/mesh_cells_250.parquet・mesh_cells_500.parquet・mesh_grids.csv（約 1 分）
+python3 pipeline/mesh_cells_test.py                    # 部品（DB なし・数秒）：格子の位置・列の決まり・migration と同じ・CSV の往復・整数の決まり
+python3 pipeline/golden_point_mesh_test.py --trial     # 本番に当てる前：migration と一部のセルをトランザクションの中で入れて確かめ、ロールバック
+python3 pipeline/load_mesh_cells.py                    # migration のあと：約 560MB を送る（一時の表 → 入れ替え・投入後の確認が崩れたらロールバック）
+python3 pipeline/golden_point_mesh_test.py             # 入れたあと：抜き取り 300 駅 × 6 半径・守り・入力・数え直し・速さ・REST（--all で全駅）
+```
+
+| ファイル | 役割 |
+|---|---|
+| `mesh_cells_common.py` | 置き場所・格子（1 度あたりの行と列の数）・表の列の名前と並び。値の列の名前はエリアの要約の区域の指標の key（沿線と同じ 51）と補う前の年齢不詳。**migration と同じ並び**（`mesh_cells_test.py` が文字の上で、`load_mesh_cells.py` が DB の列で照合する） |
+| `build_mesh_cells.py` | 国勢調査（`age_cells_census.parquet`）・R6（`r6_cells`・`age_cells_r6.parquet`）・経済センサス（`read_econ_mesh`）→ 行・列・正積図法の重心・4 バイトの値。セルと総数が駅の人口の元と同じ・年齢の和 ＝ 総数・全国計 ＝ 公表値を確かめてから書く |
+| `load_mesh_cells.py` | 送る前に上りの速さを測る → 一時の表へ COPY → 本物の 3 つの表を入れ替え → 投入後の確認（件数・列ごとの和・全国計・格子・SRID・駅の代表点で数えた値 ＝ 駅の値）→ 確定 → `vacuum (freeze, analyze)`。`--dsn` で手元の DB |
+| `point_mesh_parity.py` | 関数の実数を駅の値と同じ決まりで整数にする（総数は `np.rint`・年齢は累積の四捨五入）・駅の値と比べる（国勢調査の人口・事業所・従業者は 0、推計・年齢は ±1 人まで） |
+| `golden_point_mesh_test.py` | 黄金テスト：守り（RLS・権限・SECURITY INVOKER・SRID が pg_dump に含まれる）・入力（範囲の外は 22023）・形・**駅の値と同じ**・**セルの全件から Python で数え直した和と同じ**（日本の端・6 段でない半径）・速さ・本番の DB の駅の値・REST |
+| `mesh_cells_test.py` | 部品（DB なし） |
+
+**罠**（試作と PR-1 で踏んだもの・計画書 §4.3）
+
+- 速さは**全部の列を返させて**測る。返す列を絞ると、PostgreSQL が使われない足し算と重なりの計算を省いて速く見える
+- 重なりの割合は 1 行に 1 回だけ計算する（`offset 0` で副問い合わせを平らにしない）。平らにすると 53 列の足し算のそれぞれに
+  割合の式が写される（試作で 1km 6.7 秒）
+- 正積図法は SRID（990001）として登録して変換する。定義文字列のまま `ST_Transform` に渡すと約 5 倍遅い
+- 関数に `set statement_timeout` を付けても、実行中の文には効かない。上限は anon（3 秒）・authenticated（8 秒）のロールの設定
+- セルの年齢 4 区分の全国計は、行政区域の不詳補完値（`ANCHORS` の `pop0_14_2020` など）と数百人ずれる（市区町村の割り振り比で
+  セルへ配った値のため）。全国計の照合は総数だけ
+
+**生成物**（`data/derived/`・gitignore）：`mesh_cells_250.parquet`（1,211,703 セル × 51 列・約 235MB）・`mesh_cells_500.parquet`
+（351,380 セル × 10 列）・`mesh_grids.csv`（格子 2 行・H は 250m 201.296781m・500m 402.594048m）。
+
 ## 独立検証（260812）
 
 `data/derived/` の生成は**すべてノートブック 1 回で完結する**（`script/create_dataset_for_AI_Database_Map.ipynb`）。

@@ -65,6 +65,7 @@ function adminParts(row: AreaRow): AreaSummaryParts {
     statRows: [],
     line: null,
     circle: null,
+    point: null,
   }
 }
 
@@ -75,6 +76,7 @@ function lineParts(row: AreaRow): AreaSummaryParts {
     statRows: [],
     line: null,
     circle: null,
+    point: null,
   }
 }
 
@@ -289,6 +291,7 @@ describe('駅から N m：駅の年齢の表のその半径だけ', () => {
       statRows: [],
       line: null,
       circle: new Map([...circle].filter(([key]) => getAreaMetric(key) !== undefined)),
+      point: null,
     })
     expect(totalOf(response, 'workingAge')).toMatchObject({
       headlineJa: '905,990 人（2020年）→ 2050年 934,136 人（推計・2020年比 +3.1%）',

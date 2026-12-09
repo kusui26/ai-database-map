@@ -368,6 +368,7 @@ python3 pipeline/golden_point_mesh_test.py             # 入れたあと：抜�
 | `build_mesh_cells.py` | 国勢調査（`age_cells_census.parquet`）・R6（`r6_cells`・`age_cells_r6.parquet`）・経済センサス（`read_econ_mesh`）→ 行・列・正積図法の重心・4 バイトの値。セルと総数が駅の人口の元と同じ・年齢の和 ＝ 総数・全国計 ＝ 公表値を確かめてから書く |
 | `load_mesh_cells.py` | 送る前に上りの速さを測る → 一時の表へ COPY → 本物の 3 つの表を入れ替え → 投入後の確認（件数・列ごとの和・全国計・格子・SRID・駅の代表点で数えた値 ＝ 駅の値）→ 確定 → `vacuum (freeze, analyze)`。`--dsn` で手元の DB |
 | `point_mesh_parity.py` | 関数の実数を駅の値と同じ決まりで整数にする（総数は `np.rint`・年齢は累積の四捨五入）・駅の値と比べる（国勢調査の人口・事業所・従業者は 0、推計・年齢は ±1 人まで） |
+| `point_mesh_fixture.py` | PR-2（2026-12-09）：本番の関数の返り値（8 地点）と、それを `point_mesh_parity.integers` で整数にした値を `tests/fixtures/point-mesh.ts` に書く（読むだけ・書いたあと prettier）。共通 API の TypeScript の決まりが Python と 1 人も違わないことを `tests/domain-area-point.test.ts` が確かめる |
 | `golden_point_mesh_test.py` | 黄金テスト：守り（RLS・権限・SECURITY INVOKER・SRID が pg_dump に含まれる）・入力（範囲の外は 22023）・形・**駅の値と同じ**・**セルの全件から Python で数え直した和と同じ**（日本の端・6 段でない半径）・速さ・本番の DB の駅の値・REST |
 | `mesh_cells_test.py` | 部品（DB なし） |
 

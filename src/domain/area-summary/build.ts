@@ -8,6 +8,7 @@
  * | 行政区域 | 公表値（推計は市区町村ごとの合計） | 区の再編・浜通りの推計など（`areas.missing`） | 区・市区町村・都道府県 |
  * | 沿線 | メッシュの按分 | 2025 年・1995〜2010 年の人口 | 駅（路線の順） |
  * | 駅から N m | 起点の駅の円の値（6 つの半径のどれかのとき） | 6 つ以外の半径は区域の値なし | なし |
+ * | 地点から N m | 地点の円の値（その場で数えるメッシュの按分・半径は 100〜20,000m） | 2025 年・1995〜2010 年の人口・円に区画が無い値 | なし |
  * | 地図の範囲 | なし（任意の範囲の合計は持たない） | 区域の値なし | なし |
  */
 
@@ -22,7 +23,15 @@ import {
   type StationLegend,
 } from '@/shared/area-summary'
 import { getEntry } from '@/shared/catalog'
-import { distanceLabel, isRadiusM, radiusLabel, RADII_M, type RadiusM } from '@/shared/constants'
+import {
+  distanceLabel,
+  isRadiusM,
+  nearLabel,
+  radiusLabel,
+  RADII_M,
+  type RadiusM,
+} from '@/shared/constants'
+import { MAP_POINT_LABEL_JA, roundMapPoint, type MapPoint } from '@/shared/map-point'
 import { cityOfWard } from '@/shared/municipality'
 import { sourcesForKeys } from '@/domain/sources'
 import { adminBreakdown, lineBreakdown } from './breakdown'
@@ -30,6 +39,7 @@ import { compareAreas } from './compare'
 import { ageSourceHeadOf } from './near-age'
 import { nearestContainers, type AdminPlace } from './share'
 import { AREA_NOT_INCLUDED_JA, notesFor, sourcesFor } from './notes'
+import { type PointCircle } from './point-values'
 import { type ResolvedArea } from './resolve'
 import { stationStatOf, type ResolvedStationStat } from './stations'
 import { type MethodOf } from './method'
@@ -62,6 +72,20 @@ export function nearUnavailableJa(withinM: number): string {
   return `駅から ${distanceLabel(withinM)} の区域の値は出していない（出せる半径：${RADII_M.map(radiusLabel).join('・')}）。駅の分布と色分けは出している。`
 }
 
+/** 地点の円に人の住む区画が無い（海・山の中など）。「0 人」とは言わない（`docs/261208_PLAN_point_area.md` §4.3）。 */
+export const POINT_NO_RESIDENTS_JA =
+  '円の中に人の住む区画（国勢調査の 250m メッシュ）が無い（海・山の中など）。人口・将来推計人口・年齢は出していない。'
+
+/** 地点の円に事業所のある区画が無い。 */
+export const POINT_NO_BUSINESS_JA =
+  '円の中に事業所のある区画（経済センサスの 500m メッシュ）が無い。事業所・従業者は出していない。'
+
+/** 地点の円の値が無い（材料に無い・数えていない）。 */
+export const POINT_NOT_COUNTED_JA = '地点の円の値を数えていない。'
+
+/** 地点の円に駅が無い（山の中・海辺など・計画書 §5「分布が空・色分けしない、と言う」）。 */
+export const POINT_NO_STATIONS_JA = '円の中に駅が無い（駅の周りの値の分布と色分けは無い）。'
+
 /** 材料（`load.ts` が DB から集める）。 */
 export type AreaSummaryParts = {
   readonly area: ResolvedArea
@@ -75,6 +99,8 @@ export type AreaSummaryParts = {
   } | null
   /** 駅から N m（6 つの半径のどれか）の、起点の駅の円の値（区域の指標の key → 値）。それ以外は null。 */
   readonly circle: ReadonlyMap<string, number> | null
+  /** 地点から N m の円の値（駅の値と同じ決まりで整数にした値）と、円にかかる区画の数。地点のときだけ（ほかは null）。 */
+  readonly point: PointCircle | null
 }
 
 /** 行政区域は公表値（推計は市区町村ごとの合計）・沿線はメッシュの按分。 */
@@ -104,6 +130,42 @@ export function stationKeyOf(metric: AreaMetric, radiusM: RadiusM): string {
 function sourceKeyOf(metric: AreaMetric, radiusM: RadiusM): string {
   if (!isAreaAgeBase(metric.baseMetric)) return stationKeyOf(metric, radiusM)
   return `${ageSourceHeadOf(metric)}_${radiusLabel(radiusM)}`
+}
+
+/** 地点の出典を引く駅の指標の半径（出典は半径によらない・地点の半径は 6 段とは限らない）。 */
+const POINT_SOURCE_RADIUS_M: RadiusM = 1000
+
+/** 地点から N m は地点の円の値（駅の値と同じメッシュ・出典は駅の指標のカタログ）。 */
+const pointMethod: MethodOf = (metric) => ({
+  method: 'pointRadius',
+  sourceJa: getEntry(sourceKeyOf(metric, POINT_SOURCE_RADIUS_M))?.source ?? '',
+})
+
+/** 事業所・従業者（経済センサスの 500m の区画で数える）。ほかの系統は人の住む 250m の区画。 */
+const BUSINESS_BASES: ReadonlySet<AreaMetric['baseMetric']> = new Set(['estab_n', 'emp_n'])
+
+/** 円に区画のある系統の値だけ（人の住む区画が無ければ人口・推計・年齢を、事業所のある区画が無ければ事業所・従業者を外す）。 */
+export function pointValuesWithCells(circle: PointCircle): ReadonlyMap<string, number> {
+  return new Map(
+    [...circle.values].filter(([key]) => {
+      const metric = getAreaMetric(key)
+      if (metric === undefined) return false
+      const cells = BUSINESS_BASES.has(metric.baseMetric)
+        ? circle.businessCells
+        : circle.residentialCells
+      return cells > 0
+    }),
+  )
+}
+
+/** 地点の名前（「選んだ地点から 1km」）と、題に使う言い方（緯度・経度を添える——2 つの地点を比べても見分けられる）。 */
+export function pointNamesJa(
+  point: MapPoint,
+  withinM: number,
+): { readonly nameJa: string; readonly labelJa: string } {
+  const nameJa = nearLabel(MAP_POINT_LABEL_JA, withinM)
+  const { lon, lat } = roundMapPoint(point)
+  return { nameJa, labelJa: `${nameJa}（北緯 ${lat}・東経 ${lon}）` }
 }
 
 /** 出せない値の名前（年齢の 4 区分は 1 つにまとめて「年齢別の人口」・漏れは型で落ちる）。 */
@@ -229,6 +291,35 @@ function nearHead(
   }
 }
 
+/** 地点の円の無い値（人の住む区画が無ければ人口の年の注記の代わりにその理由・事業所のある区画が無ければその理由）。 */
+function pointUnavailableJa(circle: PointCircle | null): string[] {
+  if (circle === null) return [POINT_NOT_COUNTED_JA]
+  return [
+    circle.residentialCells > 0 ? MESH_UNAVAILABLE_JA : POINT_NO_RESIDENTS_JA,
+    ...(circle.businessCells > 0 ? [] : [POINT_NO_BUSINESS_JA]),
+  ]
+}
+
+function pointHead(
+  area: Extract<ResolvedArea, { type: 'point' }>,
+  circle: AreaSummaryParts['point'],
+): AreaHead {
+  const within = area.withinM
+  const { nameJa, labelJa } = pointNamesJa(area.point, within)
+  return {
+    ref: area.ref,
+    kind: 'point',
+    kindJa: `地点から ${distanceLabel(within)} の円`,
+    nameJa,
+    labelJa,
+    parent: null,
+    areaKm2: circleAreaKm2(within),
+    totals: circle === null ? [] : buildTotals(pointValuesWithCells(circle), pointMethod, false),
+    unavailableJa: pointUnavailableJa(circle),
+    breakdown: null,
+  }
+}
+
 function bboxHead(area: Extract<ResolvedArea, { type: 'bbox' }>): AreaHead {
   return {
     ref: area.ref,
@@ -253,6 +344,8 @@ function headOf(parts: AreaSummaryParts): AreaHead {
       return lineHead(area, parts.line)
     case 'near':
       return nearHead(area, parts.circle)
+    case 'point':
+      return pointHead(area, parts.point)
     case 'bbox':
       return bboxHead(area)
   }
@@ -265,11 +358,14 @@ export function buildAreaSummary(
   radiusM: RadiusM,
 ): AreaSummary {
   const rows = new Map(parts.statRows.map((row) => [row.key, row]))
-  // 駅の無いエリア（駅の無い町村・駅の無い範囲）は、分布を空にする（値 0 の行を並べない）。
+  // 駅の無いエリア（駅の無い町村・駅の無い範囲）は、分布を空にする（値 0 の行を並べない）。地点はそう言う（ほかは前のまま）。
   const statsOf = (stat: ResolvedStationStat): AreaStationStat =>
     stationStatOf(stat, rows.get(stat.entry.key), parts.stationCount, radiusM)
+  const head = headOf(parts)
+  const noStations = parts.area.type === 'point' && parts.stationCount === 0
   return {
-    ...headOf(parts),
+    ...head,
+    unavailableJa: noStations ? [...head.unavailableJa, POINT_NO_STATIONS_JA] : head.unavailableJa,
     stationCount: parts.stationCount,
     stations: {
       count: parts.stationCount,
@@ -294,7 +390,14 @@ function nearSourcesOf(withinM: number, circle: AreaSummaryParts['circle']): Sou
   return [...sourcesForKeys(metricsOf(circle).map((metric) => sourceKeyOf(metric, withinM)))]
 }
 
-/** 区域の値の出典（行政区域・沿線はカタログ、駅から N m は駅の指標）。 */
+/** 地点から N m の出典（区域の値に使った系統の、駅の指標の出典＝同じメッシュ）。 */
+function pointSourcesOf(circle: AreaSummaryParts['point']): SourceRow[] {
+  if (circle === null) return []
+  const metrics = metricsOf(pointValuesWithCells(circle))
+  return [...sourcesForKeys(metrics.map((metric) => sourceKeyOf(metric, POINT_SOURCE_RADIUS_M)))]
+}
+
+/** 区域の値の出典（行政区域・沿線はカタログ、駅から N m・地点から N m は駅の指標）。 */
 export function areaSourcesOf(parts: AreaSummaryParts): SourceRow[] {
   const { area } = parts
   switch (area.type) {
@@ -311,6 +414,8 @@ export function areaSourcesOf(parts: AreaSummaryParts): SourceRow[] {
       )
     case 'near':
       return nearSourcesOf(area.withinM, parts.circle)
+    case 'point':
+      return pointSourcesOf(parts.point)
     case 'bbox':
       return []
   }

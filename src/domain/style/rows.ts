@@ -9,6 +9,7 @@ import { type StationClassAssignment } from '@/shared/area-summary'
 import { type CatalogEntry } from '@/shared/catalog'
 import { nearLabel } from '@/shared/constants'
 import { formatWithUnit } from '@/shared/format'
+import { MAP_POINT_LABEL_JA } from '@/shared/map-point'
 import { schemeOf, type StyleInput } from './classify'
 
 /** 駅の値の書き方（増減・誤差は符号を付ける：「+7.2%」「-1.6%」）。 */
@@ -43,6 +44,8 @@ export function coloringAreaLabelJa(area: ResolvedArea): string {
       return `${area.row.nameJa}の沿線`
     case 'near':
       return nearLabel(area.origin.label, area.withinM)
+    case 'point':
+      return nearLabel(MAP_POINT_LABEL_JA, area.withinM)
     case 'bbox':
       return '地図の範囲'
   }

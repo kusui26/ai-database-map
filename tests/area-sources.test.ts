@@ -63,7 +63,15 @@ function firstRow<T>(rows: readonly T[]): T {
 
 /** 応答を組み立てる材料（`tests/domain-area-summary.test.ts` と同じ写し方）。 */
 function parts(area: ResolvedArea, overrides: Partial<AreaSummaryParts> = {}): AreaSummaryParts {
-  return { area, stationCount: 0, statRows: [], line: null, circle: null, ...overrides }
+  return {
+    area,
+    stationCount: 0,
+    statRows: [],
+    line: null,
+    circle: null,
+    point: null,
+    ...overrides,
+  }
 }
 
 /** 駅の円の値（`station_bundle`）→ 区域の指標の key（`load.ts` の circleParts と同じ写し方）。 */

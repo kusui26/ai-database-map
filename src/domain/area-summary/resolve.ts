@@ -4,14 +4,16 @@
  *
  * - 行政区域・沿線：`areas` の行（要約なら内訳の子も一緒に 1 回で）
  * - 駅から N m：起点の駅（座標と表示名）
- * - 範囲：そのまま
+ * - 地点から N m・範囲：そのまま（DB を引かずに決まる・地点は 2026-12-09・`docs/261208_PLAN_point_area.md` §5）
  *
- * このファイルは非純粋（DB を読む）。駅の絞り込みへの写し方（純関数）は `refs.ts`。
+ * 種類の分け方（`resolveOne`）は網羅する——知らない種類を「知らないエリアです」に黙って落とさず、種類を足したら型の検査で
+ * 漏れが分かる。このファイルは非純粋（DB を読む）。駅の絞り込みへの写し方（純関数）は `refs.ts`。
  */
 
 import { areaRows, stationByGrp, type AreaRow, type StationFilter } from '@/db/queries'
 import { DEFAULT_LINE_WIDTH_M, formatAreaRef, type AreaRef } from '@/shared/area-ref'
 import { type StationRow } from '@/shared/api'
+import { type MapPoint } from '@/shared/map-point'
 import { type Viewport } from '@/shared/viewport'
 import { adminStationFilter, areaKeyOf } from './refs'
 
@@ -29,6 +31,13 @@ export type ResolvedArea =
       readonly type: 'near'
       readonly ref: string
       readonly origin: StationRow
+      readonly withinM: number
+    }
+  | {
+      readonly type: 'point'
+      readonly ref: string
+      /** 地点（小数 5 桁に丸めた経度・緯度・日本の範囲）。 */
+      readonly point: MapPoint
       readonly withinM: number
     }
   | { readonly type: 'bbox'; readonly ref: string; readonly bbox: Viewport }
@@ -91,24 +100,28 @@ function resolveAdmin(
   return { type: 'admin', ref: text, row, children }
 }
 
-/** エリア 1 つ（引いたものから決める・純関数）。知らなければ理由の文字列。 */
+/** エリア 1 つ（引いたものから決める・純関数）。知らなければ理由の文字列。種類は網羅する（`default` を置かない）。 */
 function resolveOne(
   ref: AreaRef,
   lookups: Lookups,
   options: ResolveOptions,
 ): ResolvedArea | string {
   switch (ref.type) {
+    case 'country':
+    case 'prefecture':
+    case 'municipality':
+      return resolveAdmin(ref, lookups, options)
+    case 'line':
+      return resolveLine(ref, lookups, options)
     case 'near': {
       const origin = lookups.origins.get(ref.grp) ?? null
       if (origin === null) return `知らない駅です: ${ref.grp}${UNKNOWN_HINT_JA}`
       return { type: 'near', ref: formatAreaRef(ref), origin, withinM: ref.withinM }
     }
+    case 'point':
+      return { type: 'point', ref: formatAreaRef(ref), point: ref.point, withinM: ref.withinM }
     case 'bbox':
       return { type: 'bbox', ref: formatAreaRef(ref), bbox: ref.bbox }
-    case 'line':
-      return resolveLine(ref, lookups, options)
-    default:
-      return resolveAdmin(ref, lookups, options)
   }
 }
 
@@ -147,6 +160,8 @@ export function stationFilterOf(area: ResolvedArea): StationFilter {
       return { lines: [area.row.lineCd ?? 0] }
     case 'near':
       return { near: { lon: area.origin.lon, lat: area.origin.lat, radiusM: area.withinM } }
+    case 'point':
+      return { near: { lon: area.point.lon, lat: area.point.lat, radiusM: area.withinM } }
     case 'bbox':
       return { bbox: area.bbox }
   }

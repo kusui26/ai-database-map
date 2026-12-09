@@ -12,6 +12,7 @@ import { dataSources } from '@/domain/sources'
 import { areaDataSources } from '@/domain/area-summary/sources'
 import { hazardDataSources } from '@/domain/hazard/sources'
 import { LINE_SOURCE } from '@/shared/constants'
+import { TOWN_SOURCE } from '@/shared/town'
 import { cn } from '@/lib/utils'
 
 export function DataSourceSections() {
@@ -147,6 +148,24 @@ export function DataSourceSections() {
             {LINE_SOURCE.nameJa}
           </a>
           （{LINE_SOURCE.versionJa}を加工して使用）。
+        </p>
+      </section>
+
+      {/* 住所（町丁目）の検索と代表点（2026-12-09・261208 §9.4・PR-5）。位置参照情報利用約款の書き方（「位置参照情報
+          国土交通省」・整備年・ファイル・加工した者）と、サイトの利用規約（PDL1.0：出典の URL・加工したこと）の両方を満たす。 */}
+      <section className="space-y-1">
+        <h3 className="font-semibold text-slate-900">住所（町丁目）</h3>
+        <p className="text-xs text-slate-500">
+          検索欄の町丁目と代表点：{TOWN_SOURCE.creditJa}（
+          <a
+            href={TOWN_SOURCE.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-indigo-600 underline underline-offset-2 hover:text-indigo-700"
+          >
+            {TOWN_SOURCE.serviceJa}
+          </a>
+          ）{TOWN_SOURCE.versionJa}をもとに {TOWN_SOURCE.editedJa}。{TOWN_SOURCE.licenseJa}。
         </p>
       </section>
 

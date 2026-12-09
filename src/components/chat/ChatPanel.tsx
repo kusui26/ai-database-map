@@ -20,10 +20,12 @@ import { chatErrorMessageJa } from '@/shared/chat-errors'
 import { cn } from '@/lib/utils'
 import { PANEL_WIDTH_CSS, radiusLabel } from '@/shared/constants'
 import { MAP_POINT_LABEL_JA } from '@/shared/map-point'
+import { townPointLabelJa } from '@/shared/town'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useIsWide } from '@/hooks/useIsWide'
 import { useMapUrlState } from '@/components/map/useMapUrlState'
 import { useStationDetail } from '@/components/detail/useStationDetail'
+import { labeledTown, useTown } from '@/components/point/useTown'
 import { useMapStore } from '@/stores/mapStore'
 import { useChatStore } from '@/stores/chatStore'
 import { type ChatUIMessage } from './types'
@@ -98,7 +100,9 @@ function Thread({
 
 /** チャットの中身（デスクトップ／モバイル共通）。 */
 function ChatBody() {
-  const { grp, setGrp, point, setPoint, radiusM } = useMapUrlState()
+  const { grp, setGrp, point, setPoint, town: townCode, radiusM } = useMapUrlState()
+  // 検索で選んだ町丁目の代表点なら、その町丁目（地点がその代表点のときだけ・`point/useTown.ts`）。
+  const town = labeledTown(useTown(townCode), point)
   const setHighlightedGrps = useMapStore((state) => state.setHighlightedGrps)
   const closeChat = useChatStore((state) => state.setOpen)
   const applyMapActions = useApplyMapActions()
@@ -148,7 +152,8 @@ function ChatBody() {
     // 地図の表示範囲も同送する（同じ名前の路線を決める・2026-10-08 L3、「このあたり」・B3）。送る瞬間の値を読む
     // （地図を動かすたびにチャットを描き直さない）。
     const viewport = useMapStore.getState().viewport
-    void sendMessage({ text: trimmed }, chatBody(grp, radiusM, viewport, point))
+    // 町丁目のコードは URL のまま送る（名前を読み終える前の質問でも、町丁目の回にする）。代表点と合うかはサーバが確かめる。
+    void sendMessage({ text: trimmed }, chatBody(grp, radiusM, viewport, point, townCode))
     scroll.scrollToLatest() // 上を読んでいても、送った質問と「考え中」は必ず見せる
     setInput('')
   }
@@ -249,7 +254,9 @@ function ChatBody() {
         ) : (
           point !== null && (
             <CurrentSubject>
-              <span className="font-semibold">{MAP_POINT_LABEL_JA}</span>
+              <span className="font-semibold">
+                {town === null ? MAP_POINT_LABEL_JA : townPointLabelJa(town)}
+              </span>
             </CurrentSubject>
           )
         )}

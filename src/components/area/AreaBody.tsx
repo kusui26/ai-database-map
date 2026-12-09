@@ -25,7 +25,6 @@ import {
 } from 'react'
 import { isRadiusM, type RadiusM } from '@/shared/constants'
 import { type AreaLocateResponse, type AreaSummaryResponse } from '@/shared/area-summary'
-import { formatMapPoint, type MapPoint } from '@/shared/map-point'
 import { areaSummaryPanels } from '@/domain/area-summary/panel'
 import { useMapStore } from '@/stores/mapStore'
 import { messageJaOf } from '@/lib/fetch-json'
@@ -43,12 +42,14 @@ import { AreaSlots } from './AreaSlots'
 import { colorByAtRadius, normalizeColorBy } from './areaColor'
 import {
   followMapPoint,
+  mapCircleRefOf,
   samePickTarget,
   slotLabels,
   withoutAt,
   withPicked,
   type PickTarget,
 } from './areaList'
+import { labeledTown, useTown } from '@/components/point/useTown'
 import { useAreaSummary, type AreaSummaryState } from './useAreaSummary'
 import { useLocatedArea } from './useLocatedArea'
 
@@ -74,7 +75,7 @@ type AreaConditions = {
 function useAreaConditions(
   initial: AreaFigure,
   mapRadiusM: RadiusM,
-  mapPoint: MapPoint | null,
+  mapCircle: string | null,
 ): AreaConditions {
   const [areas, setAreas] = useState<readonly string[]>(initial.areas)
   const [radiusM, setRadiusM] = useState<RadiusM>(() => radiusOf(initial.radiusM))
@@ -86,11 +87,10 @@ function useAreaConditions(
     setColorBy((current) => colorByAtRadius(current, next))
   }, [])
   useOnChange(mapRadiusM, changeRadius)
-  // 地点の円は「地図の地点＠ヘッダの半径」。替わったときだけ合わせる（開いた図の地点は、開いた時点では書き換えない）。
-  const mapCircle = mapPoint === null ? null : `${formatMapPoint(mapPoint)}@${mapRadiusM}`
+  // 地図の円（地点か町丁目の代表点＠ヘッダの半径）。替わったときだけ合わせる（開いた図の地点は、開いた時点では書き換えない）。
   const followMap = useCallback(() => {
-    setAreas((current) => followMapPoint(current, mapPoint, mapRadiusM))
-  }, [mapPoint, mapRadiusM])
+    setAreas((current) => followMapPoint(current, mapCircle))
+  }, [mapCircle])
   useOnChange(mapCircle, followMap)
   return { areas, setAreas, radiusM, changeRadius, colorBy, setColorBy }
 }
@@ -291,8 +291,11 @@ export function AreaBody({
   /** 条件が変わったら呼ぶ（開いた直後の既定の補完を含む）。入れ物が URL へ書き戻す。 */
   onConditions?: (figure: AreaFigure) => void
 }) {
-  const { radiusM: mapRadiusM, point: mapPoint } = useMapUrlState()
-  const conditions = useAreaConditions(initial, mapRadiusM, mapPoint)
+  const { radiusM: mapRadiusM, point: mapPoint, town: townCode } = useMapUrlState()
+  // 町丁目の名前は、地点がその代表点のときだけ（`point/useTown.ts`）。地図の円は町丁目の円か地点の円。
+  const mapTown = labeledTown(useTown(townCode), mapPoint)
+  const mapCircle = mapCircleRefOf(mapPoint, mapTown?.code ?? null, mapRadiusM)
+  const conditions = useAreaConditions(initial, mapRadiusM, mapCircle)
   const { areas, radiusM, colorBy } = conditions
   useEffect(() => {
     onConditions?.({ kind: 'area', areas, radiusM, colorBy })

@@ -939,6 +939,110 @@ export async function lineStationsInOrder(lineCd: number): Promise<LineStation[]
     .map((row) => ({ seq: row.seq, grp: row.stations.grp, label: row.stations.label }))
 }
 
+// --- 住所（町丁目）の代表点（261208 PR-5・migration `20261209063000_towns.sql`） -----------------
+// 探す言葉（鍵）は関数の引数で渡すだけ。記録には残さない（ここでも呼び手でも console に出さない）。
+const townRowSchema = z.object({
+  code: z.string(),
+  pref_name: z.string(),
+  muni_code: z.string(),
+  muni_name: z.string(),
+  name: z.string(),
+  kind: z.number(),
+  lon: z.number(),
+  lat: z.number(),
+})
+
+/** 町丁目 1 つ（DB の行）。 */
+export type TownRow = {
+  readonly code: string
+  readonly prefName: string
+  readonly muniCode: string
+  readonly muniName: string
+  readonly name: string
+  readonly lon: number
+  readonly lat: number
+}
+
+function toTownRow(row: z.infer<typeof townRowSchema>): TownRow {
+  return {
+    code: row.code,
+    prefName: row.pref_name,
+    muniCode: row.muni_code,
+    muniName: row.muni_name,
+    name: row.name,
+    lon: row.lon,
+    lat: row.lat,
+  }
+}
+
+/** 町丁目の前方一致の条件（鍵は `domain/towns/key.ts` の `townKey` の形）。 */
+export type TownSearch = {
+  readonly key: string
+  readonly muniCodes: readonly string[] | null
+  readonly prefCode: string | null
+  /** 地図の中心（近い町丁目から並べる・無ければ鍵の短い順）。 */
+  readonly center: { readonly lon: number; readonly lat: number } | null
+  readonly limit: number
+}
+
+/** 町丁目を鍵の前方一致で探す（検索欄）。 */
+export async function searchTowns(search: TownSearch): Promise<TownRow[]> {
+  const rows = await rpcRows(
+    'search_towns',
+    {
+      in_key: search.key,
+      in_muni_codes: search.muniCodes,
+      in_pref_code: search.prefCode,
+      in_lon: search.center?.lon ?? null,
+      in_lat: search.center?.lat ?? null,
+      in_limit: search.limit,
+    },
+    townRowSchema,
+  )
+  return rows.map(toTownRow)
+}
+
+/** 町丁目をコードで引く（町丁目の円 `town:コード@m`・地図の URL の町丁目）。 */
+export async function townsByCodes(codes: readonly string[]): Promise<TownRow[]> {
+  if (codes.length === 0) return []
+  return (await rpcRows('towns_by_codes', { in_codes: codes }, townRowSchema)).map(toTownRow)
+}
+
+/** 鍵の完全一致でまとめて引く（AI の住所の問い）。行に一致した鍵を添える。 */
+export async function townsByKeys(
+  keys: readonly string[],
+): Promise<(TownRow & { readonly key: string })[]> {
+  if (keys.length === 0) return []
+  const rowSchema = townRowSchema.extend({ key: z.string() })
+  const rows = await rpcRows('towns_by_keys', { in_keys: keys }, rowSchema)
+  return rows.map((row) => ({ ...toTownRow(row), key: row.key }))
+}
+
+const townMunicipalitySchema = z.object({
+  pref_code: z.string(),
+  pref_name: z.string(),
+  muni_code: z.string(),
+  muni_name: z.string(),
+})
+
+/** 町丁目の表にある市区町村（住所の頭の都道府県・市区町村を読む索引）。 */
+export type TownMunicipality = {
+  readonly prefCode: string
+  readonly prefName: string
+  readonly muniCode: string
+  readonly muniName: string
+}
+
+export async function townMunicipalities(): Promise<TownMunicipality[]> {
+  const rows = z.array(townMunicipalitySchema).parse(await rpc('town_municipalities', {}))
+  return rows.map((row) => ({
+    prefCode: row.pref_code,
+    prefName: row.pref_name,
+    muniCode: row.muni_code,
+    muniName: row.muni_name,
+  }))
+}
+
 // --- 全駅 GeoJSON（RPC が単一 jsonb で返す・max-rows 回避） -------------
 const geojsonSchema = z.object({
   type: z.literal('FeatureCollection'),

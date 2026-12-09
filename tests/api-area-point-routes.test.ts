@@ -35,6 +35,7 @@ const db = vi.hoisted(() => ({
   stationByGrp: vi.fn(),
   stationAgeProfile: vi.fn(),
   pointMeshValues: vi.fn(),
+  townsByCodes: vi.fn(),
 }))
 
 vi.mock('@/db/queries', async (importOriginal) => {
@@ -108,6 +109,70 @@ beforeEach(() => {
   })
   db.stationAgeProfile.mockResolvedValue([])
   db.pointMeshValues.mockResolvedValue(meshOf(caseOf(HIYOSHI)))
+  db.townsByCodes.mockImplementation(async (codes: readonly string[]) =>
+    codes.includes(HONCHO3_ROW.code) ? [HONCHO3_ROW] : [],
+  )
+})
+
+/** 日吉本町三丁目（位置参照情報の代表点・小数 6 桁のまま）。 */
+const HONCHO3_ROW = {
+  code: '141090030003',
+  prefName: '神奈川県',
+  muniCode: '14109',
+  muniName: '横浜市港北区',
+  name: '日吉本町三丁目',
+  lon: 139.637497,
+  lat: 35.549862,
+}
+
+describe('GET /api/areas/summary の町丁目の代表点から N m（town:コード@m・2026-12-09・PR-5）', () => {
+  it('代表点を小数 5 桁に丸めて関数に渡し、名前は「日吉本町三丁目の代表点から 1km」・出典に位置参照情報', async () => {
+    const response = await summary(`${areaParam('town:141090030003@1000')}&colorBy=none`)
+    expect(response.status).toBe(200)
+    const body = areaSummaryResponseSchema.parse(await response.json())
+    expect(db.townsByCodes).toHaveBeenCalledWith(['141090030003'])
+    expect(db.pointMeshValues).toHaveBeenCalledWith(139.6375, 35.54986, 1000)
+    expect(db.areaStationStats.mock.calls[0]?.[1]).toEqual({
+      near: { lon: 139.6375, lat: 35.54986, radiusM: 1000 },
+    })
+    expect(body.areas[0]).toMatchObject({
+      ref: 'town:141090030003@1000',
+      kind: 'point',
+      nameJa: '日吉本町三丁目の代表点から 1km',
+    })
+    expect(body.sources.some((each) => each.source.startsWith('位置参照情報 国土交通省'))).toBe(
+      true,
+    )
+  })
+
+  it('知らない町丁目は 400（関数も駅の分布も呼ばない）', async () => {
+    const response = await summary(areaParam('town:999999999999@1000'))
+    expect(response.status).toBe(400)
+    expect((await errorOf(response)).message).toContain(
+      '知らない町丁目です: town:999999999999@1000',
+    )
+    expect(db.pointMeshValues).not.toHaveBeenCalled()
+    expect(db.areaStationStats).not.toHaveBeenCalled()
+  })
+
+  it('町丁目の要約も、地点と同じ回数の上限に数える（31 回目は 429）', async () => {
+    const statuses = await Array.from({ length: 31 }, (_, index) => index).reduce<
+      Promise<number[]>
+    >(
+      async (done, index) => [
+        ...(await done),
+        (await summary(areaParam(`town:141090030003@${1000 + index}`), '198.51.100.77')).status,
+      ],
+      Promise.resolve([]),
+    )
+    expect(statuses.slice(0, 30).every((status) => status === 200)).toBe(true)
+    expect(statuses[30]).toBe(429)
+  })
+
+  it('町丁目の無い要約（地点・市）は、町丁目のコードを渡さない（空の並びは DB を引かない：queries.ts）', async () => {
+    await summary(areaParam('muni:14100', POINT))
+    expect(db.townsByCodes).toHaveBeenCalledWith([])
+  })
 })
 
 describe('GET /api/areas/summary の地点から N m', () => {

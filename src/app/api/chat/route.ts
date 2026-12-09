@@ -22,7 +22,8 @@ import {
 import { z } from 'zod'
 import { mapResponseSchema } from '@/shared/protocol'
 import { RADII_M, type RadiusM } from '@/shared/constants'
-import { mapPointFromTuple, type MapPoint } from '@/shared/map-point'
+import { formatMapPoint, mapPointFromTuple, roundMapPoint, type MapPoint } from '@/shared/map-point'
+import { TOWN_CODE_PATTERN, townPointLabelJa, type Town } from '@/shared/town'
 import { nearbyStationsOf, type NearbyStation } from '@/shared/nearby-stations'
 import { viewportFromTuple, type Viewport } from '@/shared/viewport'
 import { apiError, clientIp } from '@/lib/http'
@@ -54,7 +55,12 @@ import {
   mapContextPrompt,
   mapViewPrompt,
   pointContextPrompt,
+  townContextPrompt,
+  type TownSource,
 } from '@/ai/system-prompt'
+import { hasDashedAddress } from '@/domain/towns/address'
+import { resolveAddressTown, type AddressTown } from '@/domain/towns/resolve'
+import { townByCode } from '@/domain/towns/search'
 import { caveatStationGrps, showsPointArea, type SelectedPoint } from '@/ai/selected-point'
 import { areaDeps } from '@/ai/area/catalog'
 import { describeMapView, type MapView } from '@/ai/area/map-view'
@@ -98,6 +104,8 @@ const inboundSchema = z.object({
   // 形が崩れていても会話は止めない（地点なしとして続ける）。地点と一緒に地図の半径（radiusM）も届く（エリアの要約の
   // 「選んだ地点」の円の既定の半径・2026-12-09・261208 §7.1）。
   selectedPoint: z.array(z.number()).optional().catch(undefined),
+  // 検索欄で選んだ町丁目のコード（地点がその代表点のとき・2026-12-09・261208 §9・PR-5）。形が崩れていれば町丁目なしとして続ける。
+  selectedTown: z.string().regex(TOWN_CODE_PATTERN).optional().catch(undefined),
 })
 
 type InboundMessage = z.infer<typeof inboundMessageSchema>
@@ -231,12 +239,37 @@ async function resolveMapContext(selectedGrp?: string, radiusM?: number): Promis
 
 /**
  * 地図で選んだ地点の文脈：地点・地点の近くの駅（近い順）と、エリアの要約の「選んだ地点」を見せてよい問いか
- * （駅を名前で聞く問いでない・`showsPointArea`。住所の問いかは別に見る）。
+ * （駅を名前で聞く問いでない・`showsPointArea`。住所の問いかは別に見る）。町丁目の代表点なら、その町丁目と、どこから来たか
+ * （検索欄で選んだ・問いの住所が決まった・2026-12-09・PR-5）。
  */
 type PointContext = {
   readonly point: MapPoint
   readonly stations: readonly NearbyStation[]
   readonly aroundQuestion: boolean
+  readonly town: { readonly town: Town; readonly source: TownSource } | null
+}
+
+/** 地点の近くの駅（DB が読めなければ空＝駅を挙げずに地点だけ渡す）。 */
+function nearbyOf(point: MapPoint): Promise<NearbyStation[]> {
+  return nearestStations(point.lon, point.lat)
+    .then((found) => nearbyStationsOf(found))
+    .catch((): NearbyStation[] => [])
+}
+
+/**
+ * 検索欄で選んだ町丁目（コードが読めて、地点がその代表点のときだけ）。読めない・食い違えば null（町丁目の名前を付けない＝
+ * ほかの場所を「◯◯の代表点」と呼ばない・画面の `labeledTown` と同じ決まり）。
+ */
+async function searchedTown(code: string | undefined, point: MapPoint): Promise<Town | null> {
+  if (code === undefined) return null
+  const town = await townByCode(code).catch(() => null)
+  if (town === null) return null
+  return samePlaceValue(roundMapPoint({ lon: town.lon, lat: town.lat }), point) ? town : null
+}
+
+/** 2 つの地点が URL の形（小数 5 桁）で同じか。 */
+function samePlaceValue(a: MapPoint, b: MapPoint): boolean {
+  return formatMapPoint(a) === formatMapPoint(b)
 }
 
 /** 全駅の索引（読めなければ null＝中心の駅を挙げないだけで続ける）。 */
@@ -263,18 +296,61 @@ async function stationNamesOrEmpty(): Promise<string[]> {
 async function resolvePointContext(
   selectedPoint: readonly number[] | undefined,
   selectedGrp: string | undefined,
+  selectedTownCode: string | undefined,
   question: string,
 ): Promise<PointContext | null> {
   if (selectedGrp !== undefined && selectedGrp.length > 0) return null
   const point = selectedPoint === undefined ? null : mapPointFromTuple(selectedPoint)
   if (point === null) return null
-  const [stations, stationNames] = await Promise.all([
-    nearestStations(point.lon, point.lat)
-      .then((found) => nearbyStationsOf(found))
-      .catch((): NearbyStation[] => []),
+  const [stations, stationNames, town] = await Promise.all([
+    nearbyOf(point),
     stationNamesOrEmpty(),
+    searchedTown(selectedTownCode, point),
   ])
-  return { point, stations, aroundQuestion: showsPointArea(question, stationNames) }
+  return {
+    point,
+    stations,
+    aroundQuestion: showsPointArea(question, stationNames),
+    town: town === null ? null : { town, source: 'search' },
+  }
+}
+
+/** 問いの住所の読み方（町丁目に決まった・何か所かある・住所ではない）。 */
+type QuestionAddress = {
+  /** 住所の断り方を付ける問いか（丁目・番地の言い方、または「3-1-1」の前が実在する町丁目の名前で、1 つに決まらなかった）。 */
+  readonly caveat: boolean
+  /** 町丁目に決まった回の文脈（その代表点を、その回の「選んだ地点」にする）。 */
+  readonly town: PointContext | null
+}
+
+/** 町丁目の代表点を「選んだ地点」にする文脈（問いの住所が決まった回）。 */
+async function questionTownOf(town: Town): Promise<PointContext> {
+  const point = roundMapPoint({ lon: town.lon, lat: town.lat })
+  return {
+    point,
+    stations: await nearbyOf(point),
+    aroundQuestion: true,
+    town: { town, source: 'question' },
+  }
+}
+
+/**
+ * 問いの住所（2026-12-09・261208 §9.3・D-7・PR-5）。住所が町丁目に 1 つに決まれば、その代表点を、その回の「選んだ地点」にする
+ * （地図の地点より問いの住所。住所の周りを聞く問いなので、エリアの要約の「選んだ地点」はいつも見せる）。
+ * - 丁目・番地の言い方のある問い（`addressWords`・②-1 の判定）：決まらなければ、いまの住所の断り方（②-1）
+ * - 「3-1-1」の形だけの問い（`hasDashedAddress`）：数の前が実在する町丁目の名前のときだけ住所とみる——1 つに決まれば町丁目、
+ *   何か所かあれば住所の断り方、どこにも当たらなければ住所ではない（「第1-2期」）。②-1 の判定は「3-1-1」を見ていなかった
+ * DB が読めなければ、決まらなかったのと同じ（丁目の言い方があれば断る・無ければ前のまま）。
+ */
+async function questionAddressOf(
+  question: string,
+  addressWords: boolean,
+): Promise<QuestionAddress> {
+  const dashed = !addressWords && hasDashedAddress(question)
+  if (!addressWords && !dashed) return { caveat: false, town: null }
+  const resolved = await resolveAddressTown(question).catch((): AddressTown => ({ kind: 'none' }))
+  if (resolved.kind === 'town') return { caveat: false, town: await questionTownOf(resolved.town) }
+  return { caveat: addressWords || resolved.kind === 'ambiguous', town: null }
 }
 
 /**
@@ -288,7 +364,16 @@ function selectedPointOf(
   addressQuestion: boolean,
 ): SelectedPoint | null {
   if (pointContext === null || addressQuestion || !pointContext.aroundQuestion) return null
-  return { point: pointContext.point, radiusM: mapRadiusOf(radiusM) }
+  const townCode = pointContext.town?.town.code ?? null
+  return { point: pointContext.point, radiusM: mapRadiusOf(radiusM), townCode }
+}
+
+/** 地点の節（町丁目の代表点なら町丁目の節）。`aroundShown`＝エリアの要約の「選んだ地点」を見せる回か。 */
+function pointPromptOf(context: PointContext, aroundShown: boolean): string {
+  const { point, stations, town } = context
+  return town === null
+    ? pointContextPrompt(point, stations, aroundShown)
+    : townContextPrompt(town.town, point, stations, town.source, aroundShown)
 }
 
 /**
@@ -367,34 +452,46 @@ export async function POST(request: Request): Promise<Response> {
   const viewport = viewportOf(parsed.data.bbox)
   // 地図で選択中の駅（P8e）・選んだ地点（②-2）と地図の表示範囲（B3）を LLM の文脈に。解決できなければ文脈なしで続行（安全側）。
   // 住所らしい言い方（丁目・番地）のある問いかも、同時に見る（駅名の「丁目」を外すのに全駅の索引を読むことがある）。
-  const [mapContext, pointContext, mapView, addressQuestion] = await Promise.all([
+  const [mapContext, mapPointContext, mapView, addressQuestion] = await Promise.all([
     resolveMapContext(parsed.data.selectedGrp, parsed.data.radiusM),
-    resolvePointContext(parsed.data.selectedPoint, parsed.data.selectedGrp, lastUser.text),
+    resolvePointContext(
+      parsed.data.selectedPoint,
+      parsed.data.selectedGrp,
+      parsed.data.selectedTown,
+      lastUser.text,
+    ),
     resolveMapView(viewport),
     isAddressQuestion(lastUser.text),
   ])
   const mapViewText = mapView === null ? '' : mapViewPrompt(mapView)
-  // 住所らしい問いの回だけ、断り方を足す——プロンプトの節と、値を返す道具の結果（2026-12・261128 §7.2 ②-1）。
-  // 駅名の「丁目」（本郷三丁目）は住所に数えない。ほかの問いは変えない。
-  const addressText = addressQuestion ? addressQuestionPrompt() : ''
-  // 地点を選んでいる回のうち、駅を名前で聞く問いと住所の問いでない回だけ、エリアの要約に「選んだ地点」を見せ、
+  // 住所らしい問いの住所が町丁目に決まれば、その代表点を、その回の「選んだ地点」にする（地図の地点より問いの住所・2026-12-09・
+  // 261208 §9.3）。決まらなければ、いまの住所の断り方（プロンプトの節と、値を返す道具の結果・②-1）。ほかの問いは変えない。
+  const questionAddress = await questionAddressOf(lastUser.text, addressQuestion)
+  const pointContext = questionAddress.town ?? mapPointContext
+  const addressCaveat = questionAddress.caveat
+  const addressText = addressCaveat ? addressQuestionPrompt() : ''
+  // 地点を選んでいる回のうち、駅を名前で聞く問いと住所の断りの回でない回だけ、エリアの要約に「選んだ地点」を見せ、
   // その使い方の 1 行を地点の節に足す（2026-12-09・261208 §7.1）。見せるかは 1 つの判定（selectedPoint）で決める。
-  const selectedPoint = selectedPointOf(pointContext, parsed.data.radiusM, addressQuestion)
+  const selectedPoint = selectedPointOf(pointContext, parsed.data.radiusM, addressCaveat)
   // 地図で地点を選んでいる回だけ、地点の節を足し、駅の値を返す道具が地点の近くの駅を引いた結果に断り方を添える（②-2）。
-  // 住所の問いの回は住所の断り方だけにする（2 つの括弧を並べない）。ほかの問いは変えない。
-  const pointText =
-    pointContext === null
-      ? ''
-      : pointContextPrompt(pointContext.point, pointContext.stations, selectedPoint !== null)
+  // 住所の断りの回は住所の断り方だけにする（2 つの括弧を並べない）。ほかの問いは変えない。
+  const pointText = pointContext === null ? '' : pointPromptOf(pointContext, selectedPoint !== null)
   const pointCaveatGrps =
-    pointContext === null || addressQuestion
+    pointContext === null || addressCaveat
       ? new Set<string>()
-      : caveatStationGrps(pointContext.stations, lastUser.text)
+      : caveatStationGrps(
+          pointContext.stations,
+          lastUser.text,
+          pointContext.town?.source === 'question',
+        )
+  // 断り方の地点の呼び名（町丁目の代表点なら「◯◯の代表点」・地図の地点は「選んだ地点」のまま）。
+  const pointTown = pointContext?.town ?? null
   // 「この区」の問いの回は、地図の範囲で絞る選択肢を道具から外す（2026-11-12・261110 §3.4.1）。
   const toolOptions = {
     hideMapView: hidesMapViewOption(lastUser.text, mapView),
-    addressQuestion,
+    addressQuestion: addressCaveat,
     pointCaveatGrps,
+    pointPlaceJa: pointTown === null ? undefined : townPointLabelJa(pointTown.town),
     selectedPoint,
   }
   // 案内の道具は、アプリそのものについての問いの回だけモデルに見せる（2026-12・261128 §6.4）。ほかの問いに

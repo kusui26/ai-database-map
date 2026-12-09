@@ -18,12 +18,19 @@ import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { resetRateLimitStore } from '@/ai/rate-limit'
 import { ADDRESS_NOTE_JA } from '@/ai/address-question'
-import { POINT_NOTE_JA } from '@/ai/selected-point'
-import { buildSystemPrompt, POINT_AREA_LINE_JA, pointContextPrompt } from '@/ai/system-prompt'
+import { POINT_NOTE_JA, pointNoteFor } from '@/ai/selected-point'
+import {
+  addressQuestionPrompt,
+  buildSystemPrompt,
+  POINT_AREA_LINE_JA,
+  pointContextPrompt,
+  townContextPrompt,
+} from '@/ai/system-prompt'
 import { clearAreaCache } from '@/ai/area/catalog'
 import { MAP_POINT_LABEL_JA } from '@/shared/map-point'
 import { nearbyStationsOf } from '@/shared/nearby-stations'
 import { type StationSummary } from '@/shared/api'
+import { type Town } from '@/shared/town'
 import { AREA_STATIONS } from './fixtures/area-catalog'
 
 const current: { model: MockLanguageModelV3 | null } = { model: null }
@@ -77,6 +84,10 @@ const db = vi.hoisted(() => ({
   nearestStations: vi.fn(),
   stationCatalog: vi.fn(),
   stationByGrp: vi.fn(),
+  // 町丁目（2026-12-09・PR-5）：問いの住所（鍵の完全一致）・検索欄で選んだ町丁目（コード）・住所の頭の市区町村
+  townsByKeys: vi.fn(),
+  townsByCodes: vi.fn(),
+  townMunicipalities: vi.fn(),
 }))
 
 vi.mock('@/db/queries', async (importOriginal) => {
@@ -85,6 +96,44 @@ vi.mock('@/db/queries', async (importOriginal) => {
 })
 
 const { POST } = await import('@/app/api/chat/route')
+const { clearTownCache } = await import('@/domain/towns/search')
+
+/** 日吉本町三丁目（位置参照情報の代表点・小数 6 桁のまま）。地点は小数 5 桁に丸めた [139.6375, 35.54986]。 */
+const HONCHO3_ROW = {
+  code: '141090030003',
+  prefName: '神奈川県',
+  muniCode: '14109',
+  muniName: '横浜市港北区',
+  name: '日吉本町三丁目',
+  lon: 139.637497,
+  lat: 35.549862,
+}
+const HONCHO3: Town = {
+  code: '141090030003',
+  nameJa: '日吉本町三丁目',
+  municipalityJa: '横浜市港北区',
+  prefectureJa: '神奈川県',
+  lon: 139.637497,
+  lat: 35.549862,
+}
+const HONCHO3_POINT = [139.6375, 35.54986] as const
+/** 同じ名前の町丁目が 2 か所（決まらない住所）。 */
+const SAIWAI_ROWS = ['14104', '23106'].map((muniCode, index) => ({
+  ...HONCHO3_ROW,
+  code: `${muniCode}0002002`,
+  muniCode,
+  muniName: index === 0 ? '横浜市中区' : '名古屋市中区',
+  name: '幸町二丁目',
+}))
+
+function townRowsFor(keys: readonly string[]) {
+  return [
+    ...(keys.includes('日吉本町三丁目') ? [{ ...HONCHO3_ROW, key: '日吉本町三丁目' }] : []),
+    ...(keys.includes('幸町二丁目')
+      ? SAIWAI_ROWS.map((row) => ({ ...row, key: '幸町二丁目' }))
+      : []),
+  ]
+}
 
 const USAGE = {
   inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
@@ -188,6 +237,19 @@ beforeEach(() => {
   db.stationCatalog.mockResolvedValue([...AREA_STATIONS])
   db.stationByGrp.mockReset()
   db.stationByGrp.mockResolvedValue({ grp: '日吉#1', label: '日吉', prefecture: '神奈川県' })
+  clearTownCache()
+  db.townsByKeys.mockReset()
+  db.townsByKeys.mockImplementation(async (keys: readonly string[]) => townRowsFor(keys))
+  db.townsByCodes.mockReset()
+  db.townsByCodes.mockImplementation(async (codes: readonly string[]) =>
+    codes.includes(HONCHO3_ROW.code) ? [HONCHO3_ROW] : [],
+  )
+  db.townMunicipalities.mockReset()
+  db.townMunicipalities.mockResolvedValue([
+    { prefCode: '14', prefName: '神奈川県', muniCode: '14109', muniName: '横浜市港北区' },
+    { prefCode: '14', prefName: '神奈川県', muniCode: '14104', muniName: '横浜市中区' },
+    { prefCode: '23', prefName: '愛知県', muniCode: '23106', muniName: '名古屋市中区' },
+  ])
   vi.spyOn(console, 'info').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -378,5 +440,174 @@ describe('道具の結果の断り方（pointNote）', () => {
     ])
     const chunks = await ask('この場所の周りの人口は？')
     expect(toolOutputs(chunks)).not.toContain('pointNote')
+  })
+})
+
+describe('町丁目の代表点（2026-12-09・261208 §9・D-7・PR-5）', () => {
+  const REP = { lon: 139.6375, lat: 35.54986 }
+  const NEARBY = nearbyStationsOf(NEAR)
+  const QUESTION = '横浜市港北区日吉本町3丁目の周り1kmの人口は？'
+
+  describe('問いの住所が町丁目に決まった回', () => {
+    it('住所の節を足し（住所の断り方は足さない）、代表点を「選んだ地点」にする（here・町丁目のコードつき）', async () => {
+      current.model = modelAnswering([
+        toolCallStep('getAreaSummary', { areas: [{ here: true }] }),
+        textStep('答えました。'),
+      ])
+      await ask(QUESTION)
+      expect(systemPrompt()).toBe(
+        buildSystemPrompt() + townContextPrompt(HONCHO3, REP, NEARBY, 'question', true),
+      )
+      expect(systemPrompt()).not.toContain(addressQuestionPrompt())
+      expect(areaSummaryAreaKeys()).toContain('here')
+      expect(db.nearestStations).toHaveBeenCalledWith(139.6375, 35.54986)
+      expect(contexts.last).toMatchObject({
+        selectedPoint: { point: REP, radiusM: 1000, townCode: '141090030003' },
+      })
+    })
+
+    it('地図で別の地点を選んでいても、問いの住所の代表点にする（問いの住所が先）', async () => {
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask(QUESTION, { selectedPoint: POINT, radiusM: 2000 })
+      expect(systemPrompt()).toBe(
+        buildSystemPrompt() + townContextPrompt(HONCHO3, REP, NEARBY, 'question', true),
+      )
+    })
+
+    it('「3-1-1」の形だけの住所（丁目・番地の言い方が無い）も、数の前が実在する町丁目なら決まる', async () => {
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask('横浜市港北区日吉本町3-1-1の周りの人口は？')
+      expect(systemPrompt()).toBe(
+        buildSystemPrompt() + townContextPrompt(HONCHO3, REP, NEARBY, 'question', true),
+      )
+    })
+
+    it('近くの駅の値を引いたら、代表点の呼び名で断る（町の名前に駅の名前が入っても・住所の断りは添えない）', async () => {
+      current.model = modelAnswering([
+        toolCallStep('getStationProfile', { grp: '日吉本町#0', radiusM: 1000 }),
+        textStep('答えました。'),
+      ])
+      const chunks = await ask(QUESTION)
+      const note = pointNoteFor('日吉本町三丁目の代表点')
+      expect(toolOutputs(chunks)).toContain(JSON.stringify(note.noteJa))
+      expect(toolOutputs(chunks)).not.toContain('addressNote')
+    })
+  })
+
+  describe('決まらない住所', () => {
+    it('同じ名前の町丁目が何か所もある（幸町二丁目）→ いまの住所の断り方（地点は渡さない）', async () => {
+      current.model = modelAnswering([
+        toolCallStep('getStationProfile', { grp: '日吉#1', radiusM: 1000 }),
+        textStep('答えました。'),
+      ])
+      const chunks = await ask('幸町二丁目の周りの人口は？', { selectedPoint: POINT })
+      expect(systemPrompt()).toContain(addressQuestionPrompt())
+      expect(systemPrompt()).not.toContain('# 質問の住所')
+      expect(contexts.last).toMatchObject({ selectedPoint: null })
+      expect(toolOutputs(chunks)).toContain(JSON.stringify(ADDRESS_NOTE_JA))
+    })
+
+    it('丁目の言い方があり、DB を読めない → 決まらなかったのと同じ（いまの断り方）', async () => {
+      db.townsByKeys.mockRejectedValue(new Error('DB に届かない'))
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask(QUESTION)
+      expect(systemPrompt()).toBe(buildSystemPrompt() + addressQuestionPrompt())
+    })
+
+    it('「3-1-1」の形だけの問いで、数の前が町丁目の名前でない（「第1-2期」）・DB を読めない → 住所ではない（前のまま）', async () => {
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask('横浜市の第1-2期の計画は？')
+      expect(systemPrompt()).toBe(buildSystemPrompt())
+      db.townsByKeys.mockRejectedValue(new Error('DB に届かない'))
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask('日吉本町3-1-1の周りの人口は？')
+      expect(systemPrompt()).toBe(buildSystemPrompt())
+    })
+
+    it('「3-1-1」の形だけの問いで、同じ名前の町丁目が何か所もある → 住所の断り方', async () => {
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask('幸町2-3の周りの人口は？')
+      expect(systemPrompt()).toBe(buildSystemPrompt() + addressQuestionPrompt())
+    })
+
+    it('住所の数の無い問い・単位の付く範囲（「2015-2020年」）は、町丁目の表を引かない', async () => {
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask('横浜市の2015-2020年の人口の増減は？')
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask('日吉駅の周りの人口は？')
+      expect(db.townsByKeys).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('検索欄で町丁目を選んだ回（selectedTown）', () => {
+    it('地点が代表点と同じなら、町丁目の節（「ここ」はこの代表点）と町丁目の円', async () => {
+      current.model = modelAnswering([
+        toolCallStep('getAreaSummary', { areas: [{ here: true }] }),
+        textStep('答えました。'),
+      ])
+      await ask('この場所の周りの人口は？', {
+        selectedPoint: HONCHO3_POINT,
+        selectedTown: '141090030003',
+        radiusM: 1000,
+      })
+      expect(systemPrompt()).toBe(
+        buildSystemPrompt() + townContextPrompt(HONCHO3, REP, NEARBY, 'search', true),
+      )
+      expect(db.townsByCodes).toHaveBeenCalledWith(['141090030003'])
+      expect(contexts.last).toMatchObject({
+        selectedPoint: { point: REP, radiusM: 1000, townCode: '141090030003' },
+      })
+    })
+
+    it('近くの駅の値を引いたら、代表点の呼び名で断る', async () => {
+      current.model = modelAnswering([
+        toolCallStep('getStationProfile', { grp: '日吉#1', radiusM: 1000 }),
+        textStep('答えました。'),
+      ])
+      const chunks = await ask('この場所の周りの人口は？', {
+        selectedPoint: HONCHO3_POINT,
+        selectedTown: '141090030003',
+      })
+      expect(toolOutputs(chunks)).toContain(
+        JSON.stringify(pointNoteFor('日吉本町三丁目の代表点').noteJa),
+      )
+      expect(toolOutputs(chunks)).not.toContain(JSON.stringify(POINT_NOTE_JA))
+    })
+
+    it.each([
+      [
+        '地点が代表点と違う（URL を書き換えた）',
+        { selectedPoint: POINT, selectedTown: '141090030003' },
+      ],
+      ['知らない町丁目', { selectedPoint: HONCHO3_POINT, selectedTown: '999999999999' }],
+      ['形の壊れたコード', { selectedPoint: HONCHO3_POINT, selectedTown: '14109' }],
+      ['文字でないコード', { selectedPoint: HONCHO3_POINT, selectedTown: 141090030003 }],
+    ])('%s → 町丁目の名前を付けず、地図で選んだ地点として渡す', async (_label, extra) => {
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask('この場所の周りの人口は？', extra)
+      const point = Array.isArray(extra.selectedPoint) ? extra.selectedPoint : POINT
+      expect(systemPrompt()).toBe(
+        buildSystemPrompt() +
+          pointContextPrompt({ lon: Number(point[0]), lat: Number(point[1]) }, NEARBY, true),
+      )
+      expect(systemPrompt()).not.toContain('代表点')
+    })
+
+    it('町丁目のコードだけ（地点が無い）は使わない（DB も引かない）', async () => {
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask('この場所の周りの人口は？', { selectedTown: '141090030003' })
+      expect(systemPrompt()).toBe(buildSystemPrompt())
+      expect(db.townsByCodes).not.toHaveBeenCalled()
+    })
+
+    it('町丁目を読めない（DB の失敗）ときは、地図で選んだ地点として続ける', async () => {
+      db.townsByCodes.mockRejectedValue(new Error('DB に届かない'))
+      current.model = modelAnswering([textStep('答えました。')])
+      await ask('この場所の周りの人口は？', {
+        selectedPoint: HONCHO3_POINT,
+        selectedTown: '141090030003',
+      })
+      expect(systemPrompt()).toBe(buildSystemPrompt() + pointContextPrompt(REP, NEARBY, true))
+    })
   })
 })

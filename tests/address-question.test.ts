@@ -14,11 +14,13 @@ import { describe, expect, it } from 'vitest'
 import {
   ADDRESS_GUIDE_LEAD_JA,
   ADDRESS_NOTE_JA,
+  ADDRESS_SEARCH_TIP_JA,
   addressLikeStationNames,
   asksAboutAddress,
   withAddressNote,
 } from '@/ai/address-question'
 import { addressQuestionPrompt, buildSystemPrompt } from '@/ai/system-prompt'
+import { hasDashedAddress } from '@/domain/towns/address'
 import { EVAL_CASES } from '@/ai/eval/cases'
 
 describe('asksAboutAddress：住所らしい言い方', () => {
@@ -90,24 +92,45 @@ describe('駅名の「丁目」は住所ではない（全駅の索引の駅名�
 })
 
 describe('評価の問で当たるのは住所の問いだけ（ほかの問のプロンプトと道具の結果は変わらない）', () => {
-  it('言い方だけで見ると、address-chome（住所の丁目）と address-station-name（駅名の丁目の境目）', () => {
+  // 住所の問い（2026-12-09・PR-5 で町丁目の住所・決まらない住所・住所の災害を足した）と、駅名の丁目の境目。
+  // 「3-1-1」の形だけの問い（address-banchi）は、丁目・番地の言い方ではなく「数-数」の形（`hasDashedAddress`）で拾う。
+  const ADDRESS_WORD_CASES = [
+    'address-chome',
+    'address-chome-plain',
+    'address-ambiguous',
+    'address-hazard',
+  ]
+
+  it('言い方だけで見ると、丁目・番地の住所の問いと address-station-name（駅名の丁目の境目）', () => {
     const hits = EVAL_CASES.filter((testCase) => asksAboutAddress(testCase.query))
-    expect(hits.map((testCase) => testCase.id)).toEqual(['address-chome', 'address-station-name'])
+    expect(hits.map((testCase) => testCase.id).sort()).toEqual(
+      [...ADDRESS_WORD_CASES, 'address-station-name'].sort(),
+    )
   })
 
-  it('駅名を外すと、address-chome だけ（本郷三丁目は駅名）', () => {
+  it('駅名を外すと、丁目・番地の住所の問いだけ（本郷三丁目は駅名）', () => {
     const names = addressLikeStationNames(['本郷三丁目', '新宿三丁目'])
     const hits = EVAL_CASES.filter((testCase) => asksAboutAddress(testCase.query, names))
-    expect(hits.map((testCase) => testCase.id)).toEqual(['address-chome'])
+    expect(hits.map((testCase) => testCase.id).sort()).toEqual([...ADDRESS_WORD_CASES].sort())
+  })
+
+  it('「3-1-1」の形の住所は、丁目・番地の言い方の無い住所の問いだけ（評価の問では address-banchi・2026-12-09）', () => {
+    const dashed = EVAL_CASES.filter(
+      (testCase) => !asksAboutAddress(testCase.query) && hasDashedAddress(testCase.query),
+    )
+    expect(dashed.map((testCase) => testCase.id)).toEqual(['address-banchi'])
   })
 })
 
 describe('断り方（addressQuestionPrompt）', () => {
   const prompt = addressQuestionPrompt()
 
-  it('見出しつきの節で、住所の地点の値が無いことを言う', () => {
+  it('見出しつきの節で、町丁目を 1 つに決められなかったことを言う（決まれば町丁目の代表点の節・2026-12-09・PR-5）', () => {
     expect(prompt.startsWith('\n# 住所らしい言い方のある質問')).toBe(true)
-    expect(prompt).toContain('住所の地点のまわりの値はありません')
+    expect(prompt).toContain('町丁目を 1 つに決められませんでした')
+    expect(prompt).toContain('このアプリが住所から探せるのは町丁目までです')
+    // 「住所の地点のまわりの値はありません」は、町丁目まで探せるようになって正しくない
+    expect(prompt).not.toContain('住所の地点のまわりの値はありません')
   })
 
   it('駅のまわりの値でいつもどおりに答え、値を言う最初の文に括弧で断る（黙って読み替えない・断りだけで終えない）', () => {
@@ -119,9 +142,11 @@ describe('断り方（addressQuestionPrompt）', () => {
     expect(prompt).toContain('断らずに住所の代わりにしない')
   })
 
-  it('住所を聞き返さない（駅名は聞いてよい）', () => {
+  it('住所を聞き返さない（駅名は聞いてよい）。地図の検索欄で市区町村から探せると添える（検索欄の住所は外に送らない）', () => {
     expect(prompt).toContain('住所を聞き返さない')
     expect(prompt).toContain('駅名を聞くのはよい')
+    expect(prompt).toContain('地図の検索欄（駅名・住所で検索）で市区町村から探す')
+    expect(prompt).not.toContain('住所からは調べられない')
   })
 
   it('断るかどうかの条件を書かない（駅名の「丁目」はルートが先に外す）', () => {
@@ -161,6 +186,20 @@ describe('道具の結果に添える断り方（addressNote）', () => {
     expect(ADDRESS_NOTE_JA).not.toContain('聞いているなら')
     expect(ADDRESS_NOTE_JA).not.toContain('駅名を言っているだけなら')
     expect(ADDRESS_NOTE_JA).not.toContain('書かない')
+  })
+
+  it('答えの最後に、地図の検索欄で探せると一言（町丁目が決まらなかった回・2026-12-09・PR-5）。断りの括弧より後', () => {
+    expect(ADDRESS_SEARCH_TIP_JA).toBe(
+      '「地図の検索欄（駅名・住所で検索）で市区町村から探すと、町丁目の代表点の周りの値が見られます」',
+    )
+    expect(ADDRESS_NOTE_JA.endsWith(`答えの最後に${ADDRESS_SEARCH_TIP_JA}と一言添える。`)).toBe(
+      true,
+    )
+    expect(ADDRESS_NOTE_JA.indexOf('括弧で必ず添える')).toBeLessThan(
+      ADDRESS_NOTE_JA.indexOf(ADDRESS_SEARCH_TIP_JA),
+    )
+    // 聞き返さない（住所を書かせない）——案内は検索欄（住所を AI に送らない）
+    expect(ADDRESS_NOTE_JA).not.toContain('教えて')
   })
 
   it('断りの文の型（「1 文目を…にする」）を書かない（5 回中 5 回、断りの 1 文で答えを終えた・2026-12-06）', () => {

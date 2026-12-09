@@ -5,15 +5,23 @@
  * - 行政区域・沿線：`areas` の行（要約なら内訳の子も一緒に 1 回で）
  * - 駅から N m：起点の駅（座標と表示名）
  * - 地点から N m・範囲：そのまま（DB を引かずに決まる・地点は 2026-12-09・`docs/261208_PLAN_point_area.md` §5）
+ * - 町丁目の代表点から N m：町丁目（コード → 名前と代表点）を引き、**地点の円**にする（数え方は地点と同じ・名前と出典だけ違う・§9・PR-5）
  *
  * 種類の分け方（`resolveOne`）は網羅する——知らない種類を「知らないエリアです」に黙って落とさず、種類を足したら型の検査で
  * 漏れが分かる。このファイルは非純粋（DB を読む）。駅の絞り込みへの写し方（純関数）は `refs.ts`。
  */
 
-import { areaRows, stationByGrp, type AreaRow, type StationFilter } from '@/db/queries'
+import {
+  areaRows,
+  stationByGrp,
+  townsByCodes,
+  type AreaRow,
+  type StationFilter,
+  type TownRow,
+} from '@/db/queries'
 import { DEFAULT_LINE_WIDTH_M, formatAreaRef, type AreaRef } from '@/shared/area-ref'
 import { type StationRow } from '@/shared/api'
-import { type MapPoint } from '@/shared/map-point'
+import { roundMapPoint, type MapPoint } from '@/shared/map-point'
 import { type Viewport } from '@/shared/viewport'
 import { adminStationFilter, areaKeyOf } from './refs'
 
@@ -36,11 +44,16 @@ export type ResolvedArea =
   | {
       readonly type: 'point'
       readonly ref: string
-      /** 地点（小数 5 桁に丸めた経度・緯度・日本の範囲）。 */
+      /** 地点（小数 5 桁に丸めた経度・緯度・日本の範囲）。町丁目なら代表点。 */
       readonly point: MapPoint
       readonly withinM: number
+      /** 町丁目の代表点から N m のとき、その町丁目（名前と市区町村）。地点から N m は null。 */
+      readonly town: TownName | null
     }
   | { readonly type: 'bbox'; readonly ref: string; readonly bbox: Viewport }
+
+/** 町丁目の名前（円の名前と出典に使う）。 */
+export type TownName = { readonly nameJa: string; readonly municipalityJa: string }
 
 export type AreasResolution =
   | { readonly ok: true; readonly areas: readonly ResolvedArea[] }
@@ -54,7 +67,7 @@ export type ResolveOptions = {
 }
 
 const UNKNOWN_HINT_JA =
-  '（行政区域は GET /api/areas、沿線の路線コードは GET /api/lines、起点の駅は GET /api/stations?q= で調べる）'
+  '（行政区域は GET /api/areas、沿線の路線コードは GET /api/lines、起点の駅は GET /api/stations?q=、町丁目は POST /api/places/search で調べる）'
 
 /** DB で引く鍵（沿線の幅が無ければ、駅の集合は幅によらないので既定の幅の行で路線を確かめる）。 */
 function lookupKey(ref: AreaRef): string | null {
@@ -64,11 +77,28 @@ function lookupKey(ref: AreaRef): string | null {
   return areaKeyOf(ref)
 }
 
-/** DB で引いたもの（区域の行〔内訳の子を含む〕と、起点の駅）。 */
+/** DB で引いたもの（区域の行〔内訳の子を含む〕と、起点の駅と、町丁目）。 */
 type Lookups = {
   readonly rows: ReadonlyMap<string, AreaRow>
   readonly all: readonly AreaRow[]
   readonly origins: ReadonlyMap<string, StationRow | null>
+  readonly towns: ReadonlyMap<string, TownRow>
+}
+
+/** 町丁目の代表点から N m → 地点の円（代表点は地図の `?pt` と同じ小数 5 桁に丸める＝同じ地点なら同じ値）。 */
+function resolveTown(
+  ref: Extract<AreaRef, { type: 'town' }>,
+  lookups: Lookups,
+): ResolvedArea | string {
+  const town = lookups.towns.get(ref.code)
+  if (town === undefined) return `知らない町丁目です: ${formatAreaRef(ref)}${UNKNOWN_HINT_JA}`
+  return {
+    type: 'point',
+    ref: formatAreaRef(ref),
+    point: roundMapPoint({ lon: town.lon, lat: town.lat }),
+    withinM: ref.withinM,
+    town: { nameJa: town.name, municipalityJa: town.muniName },
+  }
 }
 
 function resolveLine(
@@ -119,7 +149,15 @@ function resolveOne(
       return { type: 'near', ref: formatAreaRef(ref), origin, withinM: ref.withinM }
     }
     case 'point':
-      return { type: 'point', ref: formatAreaRef(ref), point: ref.point, withinM: ref.withinM }
+      return {
+        type: 'point',
+        ref: formatAreaRef(ref),
+        point: ref.point,
+        withinM: ref.withinM,
+        town: null,
+      }
+    case 'town':
+      return resolveTown(ref, lookups)
     case 'bbox':
       return { type: 'bbox', ref: formatAreaRef(ref), bbox: ref.bbox }
   }
@@ -134,14 +172,25 @@ async function originsOf(
   return new Map(grps.map((grp, index) => [grp, stations[index] ?? null]))
 }
 
-/** エリアの並び → DB の上のエリア（区域の行と起点の駅は並べて引く・どれか 1 つでも知らなければ理由を返す）。 */
+/** 町丁目の代表点から N m の町丁目（コード → 町丁目・知らないコードは入らない）。 */
+async function townsOf(refs: readonly AreaRef[]): Promise<ReadonlyMap<string, TownRow>> {
+  const codes = [...new Set(refs.flatMap((ref) => (ref.type === 'town' ? [ref.code] : [])))]
+  const towns = await townsByCodes(codes)
+  return new Map(towns.map((town) => [town.code, town]))
+}
+
+/** エリアの並び → DB の上のエリア（区域の行・起点の駅・町丁目は並べて引く・どれか 1 つでも知らなければ理由を返す）。 */
 export async function resolveAreas(
   refs: readonly AreaRef[],
   options: ResolveOptions,
 ): Promise<AreasResolution> {
   const keys = refs.map(lookupKey).filter((key): key is string => key !== null)
-  const [all, origins] = await Promise.all([areaRows(keys, options.withChildren), originsOf(refs)])
-  const lookups: Lookups = { rows: new Map(all.map((row) => [row.key, row])), all, origins }
+  const [all, origins, towns] = await Promise.all([
+    areaRows(keys, options.withChildren),
+    originsOf(refs),
+    townsOf(refs),
+  ])
+  const lookups: Lookups = { rows: new Map(all.map((row) => [row.key, row])), all, origins, towns }
   const resolved = refs.map((ref) => resolveOne(ref, lookups, options))
   const failure = resolved.find((each): each is string => typeof each === 'string')
   if (failure !== undefined) return { ok: false, messageJa: failure }

@@ -207,7 +207,7 @@ def fade_shown(page: Page) -> bool:
 
 
 def search_and_select(page: Page, name: str) -> None:
-    box = page.get_by_placeholder("駅名で検索…")
+    box = page.get_by_placeholder("駅名・住所で検索…")
     box.click()
     box.fill(name)
     page.locator("[cmdk-item]").first.wait_for(state="visible", timeout=WAIT_MS)

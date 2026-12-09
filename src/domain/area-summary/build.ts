@@ -32,6 +32,7 @@ import {
   type RadiusM,
 } from '@/shared/constants'
 import { MAP_POINT_LABEL_JA, roundMapPoint, type MapPoint } from '@/shared/map-point'
+import { townCircleNameJa, townCircleNameWithMunicipalityJa, TOWN_SOURCE } from '@/shared/town'
 import { cityOfWard } from '@/shared/municipality'
 import { sourcesForKeys } from '@/domain/sources'
 import { adminBreakdown, lineBreakdown } from './breakdown'
@@ -172,7 +173,10 @@ export function pointNameWithPlaceJa(point: MapPoint, withinM: number): string {
   return `${pointNameJa(withinM)}（北緯 ${lat}・東経 ${lon}）`
 }
 
-/** 名前が同じになる地点（2 つ以上）の名前と題に、緯度・経度を添える（ほかのエリアはそのまま）。 */
+/**
+ * 名前が同じになる地点（2 つ以上）の名前と題に、見分けを添える（ほかのエリアはそのまま）：地点は緯度・経度、町丁目の代表点は
+ * 市区町村（「本町一丁目（横浜市中区）の代表点から 1km」・2026-12-09・PR-5）。
+ */
 function withDistinctPointNames(
   summaries: readonly AreaSummary[],
   parts: readonly AreaSummaryParts[],
@@ -182,7 +186,10 @@ function withDistinctPointNames(
     const area = parts[index]?.area
     const repeated = pointNames.filter((name) => name === summary.nameJa).length > 1
     if (area?.type !== 'point' || !repeated) return summary
-    const nameJa = pointNameWithPlaceJa(area.point, area.withinM)
+    const nameJa =
+      area.town === null
+        ? pointNameWithPlaceJa(area.point, area.withinM)
+        : townCircleNameWithMunicipalityJa(area.town, area.withinM)
     return { ...summary, nameJa, labelJa: nameJa }
   })
 }
@@ -319,16 +326,31 @@ function pointUnavailableJa(circle: PointCircle | null): string[] {
   ]
 }
 
+/** 地点の円の名前と種類（町丁目の代表点なら「日吉本町三丁目の代表点から 1km」「町丁目の代表点から 1km の円」）。 */
+function pointNaming(area: Extract<ResolvedArea, { type: 'point' }>): {
+  readonly nameJa: string
+  readonly kindJa: string
+} {
+  const within = area.withinM
+  if (area.town === null) {
+    return { nameJa: pointNameJa(within), kindJa: `地点から ${distanceLabel(within)} の円` }
+  }
+  return {
+    nameJa: townCircleNameJa(area.town, within),
+    kindJa: `町丁目の代表点から ${distanceLabel(within)} の円`,
+  }
+}
+
 function pointHead(
   area: Extract<ResolvedArea, { type: 'point' }>,
   circle: AreaSummaryParts['point'],
 ): AreaHead {
   const within = area.withinM
-  const nameJa = pointNameJa(within)
+  const { nameJa, kindJa } = pointNaming(area)
   return {
     ref: area.ref,
     kind: 'point',
-    kindJa: `地点から ${distanceLabel(within)} の円`,
+    kindJa,
     nameJa,
     labelJa: nameJa,
     parent: null,
@@ -416,6 +438,9 @@ function pointSourcesOf(circle: AreaSummaryParts['point']): SourceRow[] {
   return [...sourcesForKeys(metrics.map((metric) => sourceKeyOf(metric, POINT_SOURCE_RADIUS_M)))]
 }
 
+/** 町丁目の代表点の出典の行（出典の表の形だけ・説明用ページの部品は渡さない）。 */
+const TOWN_SOURCE_ROW: SourceRow = { source: TOWN_SOURCE.source, license: TOWN_SOURCE.license }
+
 /** 区域の値の出典（行政区域・沿線はカタログ、駅から N m・地点から N m は駅の指標）。 */
 export function areaSourcesOf(parts: AreaSummaryParts): SourceRow[] {
   const { area } = parts
@@ -434,7 +459,8 @@ export function areaSourcesOf(parts: AreaSummaryParts): SourceRow[] {
     case 'near':
       return nearSourcesOf(area.withinM, parts.circle)
     case 'point':
-      return pointSourcesOf(parts.point)
+      // 町丁目の代表点は位置参照情報（国土交通省）——代表点の出典も添える（位置参照情報利用約款・§9.4）。
+      return [...pointSourcesOf(parts.point), ...(area.town === null ? [] : [TOWN_SOURCE_ROW])]
     case 'bbox':
       return []
   }

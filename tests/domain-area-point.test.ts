@@ -50,6 +50,7 @@ import {
   pointAroundTitleJa,
   pointCardAround,
 } from '@/domain/area-summary/point-card'
+import { TOWN_SOURCE } from '@/shared/town'
 import { POINT_MESH_CASES, type PointMeshCase } from './fixtures/point-mesh'
 import { TAKEBASHI, TAKEBASHI_5KM, YOKOHAMA_ROWS } from './fixtures/area-summary'
 
@@ -82,6 +83,7 @@ function pointArea(each: PointMeshCase): ResolvedArea {
     ref: `point:${each.lon},${each.lat}@${each.radiusM}`,
     point: { lon: each.lon, lat: each.lat },
     withinM: each.radiusM,
+    town: null,
   }
 }
 
@@ -361,6 +363,90 @@ describe('地点から N m の要約', () => {
       '神奈川県横浜市',
       '選んだ地点から 1km',
     ])
+  })
+})
+
+describe('町丁目の代表点から N m の要約（town:コード@m・2026-12-09・261208 §9・PR-5）', () => {
+  /** 日吉本町三丁目の代表点（位置参照情報の点を小数 5 桁に丸めた点）から 1km。値は同じ点の地点の円と同じ。 */
+  const HONCHO3 = caseOf('日吉本町三丁目')
+
+  function townArea(
+    nameJa = '日吉本町三丁目',
+    municipalityJa = '横浜市港北区',
+    code = '141090030003',
+  ): ResolvedArea {
+    return {
+      type: 'point',
+      ref: `town:${code}@${HONCHO3.radiusM}`,
+      point: { lon: HONCHO3.lon, lat: HONCHO3.lat },
+      withinM: HONCHO3.radiusM,
+      town: { nameJa, municipalityJa },
+    }
+  }
+
+  function townParts(area: ResolvedArea = townArea()): AreaSummaryParts {
+    return parts(area, { point: circleOf(HONCHO3), stationCount: POINT_STATIONS })
+  }
+
+  it('名前は「日吉本町三丁目の代表点から 1km」・種類は「町丁目の代表点から 1km の円」。値は同じ点の地点の円と同じ', () => {
+    const town = summaryOf(townParts()).areas[0]
+    const point = summaryOf(pointParts(HONCHO3)).areas[0]
+    expect(town).toMatchObject({
+      ref: 'town:141090030003@1000',
+      kind: 'point',
+      kindJa: '町丁目の代表点から 1km の円',
+      nameJa: '日吉本町三丁目の代表点から 1km',
+      labelJa: '日吉本町三丁目の代表点から 1km',
+    })
+    expect(town?.totals).toEqual(point?.totals)
+    expect(totalOf(town, 'population')?.headlineJa).toBe('51,242 人（2020年）・2015→2020年で +4.4%')
+  })
+
+  it('出典に位置参照情報（国土交通省）を足す（出典の表の形：source と license だけ）。地点の円には足さない', () => {
+    const sources = summaryOf(townParts()).sources
+    expect(sources.filter((each) => each.source.includes('位置参照情報'))).toEqual([
+      { source: TOWN_SOURCE.source, license: TOWN_SOURCE.license },
+    ])
+    expect(TOWN_SOURCE.source.startsWith('位置参照情報 国土交通省')).toBe(true)
+    expect(sources.map((each) => each.source)).toEqual(
+      expect.arrayContaining(['総務省 国勢調査 地域メッシュ統計（e-Stat）']),
+    )
+    const point = summaryOf(pointParts(HONCHO3)).sources
+    expect(point.some((each) => each.source.includes('位置参照情報'))).toBe(false)
+  })
+
+  it('同じ名前の町丁目を比べるときは市区町村を添える（緯度・経度ではなく）', () => {
+    const yokohama = townArea('本町一丁目', '横浜市中区', '141040001001')
+    const nagoya = townArea('本町一丁目', '名古屋市中区', '231060001001')
+    const response = summaryOf(townParts(yokohama), townParts(nagoya))
+    const names = [
+      '本町一丁目（横浜市中区）の代表点から 1km',
+      '本町一丁目（名古屋市中区）の代表点から 1km',
+    ]
+    expect(response.areas.map((area) => [area.nameJa, area.labelJa])).toEqual(
+      names.map((name) => [name, name]),
+    )
+    expect(response.comparison?.names).toEqual(names)
+  })
+
+  it('名前の違う町丁目・町丁目と同じ点の地点は、名前で分かれるのでそのまま', () => {
+    const tsunashima = townArea('綱島西一丁目', '横浜市港北区', '141090011001')
+    expect(summaryOf(townParts(), townParts(tsunashima)).areas.map((area) => area.nameJa)).toEqual([
+      '日吉本町三丁目の代表点から 1km',
+      '綱島西一丁目の代表点から 1km',
+    ])
+    expect(summaryOf(townParts(), pointParts(HONCHO3)).areas.map((area) => area.nameJa)).toEqual([
+      '日吉本町三丁目の代表点から 1km',
+      '選んだ地点から 1km',
+    ])
+  })
+
+  it('駅の絞り込みは代表点の座標と半径・色分けの名前は「日吉本町三丁目の代表点から 1km」', () => {
+    const area = townArea()
+    expect(stationFilterOf(area)).toEqual({
+      near: { lon: 139.6375, lat: 35.54986, radiusM: 1000 },
+    })
+    expect(coloringAreaLabelJa(area)).toBe('日吉本町三丁目の代表点から 1km')
   })
 })
 

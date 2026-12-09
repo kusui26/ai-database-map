@@ -33,7 +33,7 @@ export function parseAreaRefs(texts: readonly string[]): AreaRefsParse {
     : { ok: false, messageJa: `同じエリアが 2 度あります: ${repeated}` }
 }
 
-/** 区域の値を DB に持つエリアの鍵（行政区域・沿線）。駅から N m・地点から N m・範囲は null。 */
+/** 区域の値を DB に持つエリアの鍵（行政区域・沿線）。駅から N m・地点から N m・町丁目の代表点から N m・範囲は null。 */
 export function areaKeyOf(ref: AreaRef): string | null {
   switch (ref.type) {
     case 'country':
@@ -43,6 +43,7 @@ export function areaKeyOf(ref: AreaRef): string | null {
       return formatAreaRef(ref)
     case 'near':
     case 'point':
+    case 'town':
     case 'bbox':
       return null
   }

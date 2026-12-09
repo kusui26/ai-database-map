@@ -181,11 +181,12 @@ def check_unchanged(checks: Checks) -> None:
     _, ref_areas, _ = get(REF, "/api/areas")
     added = [f for f in base_areas["refFormatsJa"] if f not in ref_areas["refFormatsJa"]]
     removed = [f for f in ref_areas["refFormatsJa"] if f not in base_areas["refFormatsJa"]]
-    # REF が #228 の前（地点の書き方が無い）なら地点が 1 行増えるだけ、#228 のあと（main に地点がある・PR-3 から）なら同じ
+    # REF が #228 の前（地点の書き方が無い）なら地点が 1 行増える。町丁目（town:・PR-5）も、REF に無ければ 1 行増える
     ref_has_point = any(f.startswith("point:") for f in ref_areas["refFormatsJa"])
-    expected_added = 0 if ref_has_point else 1
-    checks.add(not removed and len(added) == expected_added and all(f.startswith("point:") for f in added),
-               "/api/areas の書き方の一覧は同じ（REF に地点が無ければ、地点が 1 行増えるだけ）", f"足した {added}・消えた {removed}")
+    ref_has_town = any(f.startswith("town:") for f in ref_areas["refFormatsJa"])
+    expected_added = (0 if ref_has_point else 1) + (0 if ref_has_town else 1)
+    checks.add(not removed and len(added) == expected_added and all(f.startswith(("point:", "town:")) for f in added),
+               "/api/areas の書き方の一覧は同じ（REF に地点・町丁目が無ければ、その行が増えるだけ）", f"足した {added}・消えた {removed}")
 
 
 def check_errors_and_classes(checks: Checks) -> None:

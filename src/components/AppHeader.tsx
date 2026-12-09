@@ -8,7 +8,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { HazardAlertBanner } from './hazard/HazardAlertBanner'
 import { HazardControl } from './hazard/HazardControl'
 import { RadiusControl } from './RadiusControl'
-import { StationSearch } from './StationSearch'
+import { PlaceSearch } from './search/PlaceSearch'
 
 // About は初回オープンまで読み込まない（初期バンドルから外す）。
 // `loading` を渡して自前の Suspense 境界を作る。渡さないと初回の取得中に
@@ -117,7 +117,7 @@ export function AppHeader() {
             </button>
           </div>
           <div className="min-w-0 flex-1 sm:max-w-xs">
-            <StationSearch />
+            <PlaceSearch />
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2 sm:ml-auto">

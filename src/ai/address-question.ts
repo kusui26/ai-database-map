@@ -77,10 +77,18 @@ const ADDRESS_CAVEAT_JA =
  * 住所らしい問いの回に、値を返す道具の結果へ添える断り方（`addressNote`）。**いつもどおりに値を答え**（answerGuide が
  * あればその答え方で）、値を言う最初の文に括弧で添える（断りだけで終わらせない）。
  */
+/**
+ * 町丁目が決まらなかった住所の問いの、答えの最後の一言（2026-12-09・`docs/261208_PLAN_point_area.md` §9.3・PR-5）。地図の
+ * 検索欄なら、住所を外（AI）に送らずに町丁目の代表点の周りが見られる。チャットで住所を聞き返すのではなく、こちらへ案内する。
+ */
+export const ADDRESS_SEARCH_TIP_JA =
+  '「地図の検索欄（駅名・住所で検索）で市区町村から探すと、町丁目の代表点の周りの値が見られます」'
+
 export const ADDRESS_NOTE_JA =
   'この質問は住所の言い方（丁目・番地）を含む。返した値は駅のまわり（駅から半径）か区域の値で、住所の地点の値ではない。' +
   'いつもどおりに値を答え（answerGuide があれば、その答え方で）、' +
-  `値を言う最初の文に${ADDRESS_CAVEAT_JA}と括弧で必ず添える。`
+  `値を言う最初の文に${ADDRESS_CAVEAT_JA}と括弧で必ず添える。` +
+  `答えの最後に${ADDRESS_SEARCH_TIP_JA}と一言添える。`
 
 /** 答え方（answerGuide）を持つ結果で、その先頭に置く 1 文。 */
 export const ADDRESS_GUIDE_LEAD_JA = `住所の問い：値を言う最初の文に${ADDRESS_CAVEAT_JA}と括弧で必ず添える。`

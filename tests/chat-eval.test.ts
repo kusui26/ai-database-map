@@ -66,8 +66,10 @@ const BASE_URL = process.env.CHAT_BASE_URL ?? 'http://localhost:3000'
  * 同じ理由で 81 へ上げる。
  * 2026-12-09：地点のまわりの値の 5 問（高齢化率・2050 年・半径 2km・港北区と比べる・近くの駅を名前で）を足して 88 問
  * （計画書 261208 PR-4）。同じ理由で 86 へ上げる。
+ * 2026-12-09：住所で探す 5 問（町丁目の住所 2・決まらない住所・住所の災害・検索で選んだ町丁目）を足して 93 問（計画書 261208 PR-5。
+ * address-chome は期待を「町丁目の代表点の円」に替えた）。同じ理由で 91 へ上げる。
  */
-const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '86')
+const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '91')
 
 /**
  * **1 問でも落としてはいけない分野。**
@@ -176,7 +178,7 @@ const MAP_DEFAULT_RADIUS_M = 1000
  * 選んだ地点・②-2 と表示範囲・L3）は、問が持つときだけ同送する（画面の送信と同じ形・`components/chat/sendContext.ts`）。
  */
 async function askOnce(testCase: EvalCase): Promise<AskResult> {
-  const { query, selectedGrp, radiusM, selectedPoint, bbox } = testCase
+  const { query, selectedGrp, radiusM, selectedPoint, selectedTown, bbox } = testCase
   const toolCalls: { name: string; input: Record<string, unknown> }[] = []
   let panelTypes: string[] = []
   let actionTypes: string[] = []
@@ -196,6 +198,7 @@ async function askOnce(testCase: EvalCase): Promise<AskResult> {
       ...(selectedPoint !== undefined
         ? { selectedPoint, radiusM: radiusM ?? MAP_DEFAULT_RADIUS_M }
         : {}),
+      ...(selectedTown !== undefined ? { selectedTown } : {}),
       ...(bbox !== undefined ? { bbox } : {}),
     }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

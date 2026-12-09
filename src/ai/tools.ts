@@ -84,6 +84,10 @@ export type ChatToolOptions = {
    */
   readonly pointCaveatGrps?: ReadonlySet<string>
   /**
+   * 断り方の地点の呼び名（町丁目の代表点なら「日吉本町三丁目の代表点」・2026-12-09・PR-5）。無ければ「選んだ地点」（前のまま）。
+   */
+  readonly pointPlaceJa?: string
+  /**
    * 地図で選んだ地点と地図の半径（地点を選んでいる回だけ・2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）。あれば、エリアの
    * 要約に「選んだ地点」（`here`）を見せ、その円をこの地点から描く。無い回は、モデルに見せる型を前のまま変えない。
    */
@@ -114,11 +118,12 @@ function executeForChat<In, Out>(
 function withPointCaveat<In, Out>(
   execute: Execute<In, Out>,
   grps: ReadonlySet<string>,
+  placeJa: string | undefined,
 ): Execute<In, Out> {
   if (grps.size === 0) return execute
   return async (input) => {
     const result = await execute(input)
-    return targetsCaveatStation(input, grps) ? withPointNote(result) : result
+    return targetsCaveatStation(input, grps) ? withPointNote(result, placeJa) : result
   }
 }
 
@@ -158,7 +163,7 @@ export function createTools(
   // 地図で地点を選んでいる回は、駅の値を返す道具が地点の近くの駅を引いた結果に、地点の断り方を添える。
   const pointCaveatGrps = options.pointCaveatGrps ?? new Set<string>()
   const runStationValues = <In, Out>(spec: RunnableSpec<In, Out>) =>
-    withPointCaveat(run(spec), pointCaveatGrps)
+    withPointCaveat(run(spec), pointCaveatGrps, options.pointPlaceJa)
   return {
     searchStations: tool({
       description: s.searchStations.description,

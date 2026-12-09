@@ -22,6 +22,7 @@ import {
 } from '@/components/area/areaOptions'
 import {
   canAddArea,
+  followMapPoint,
   samePickTarget,
   slotLabels,
   withoutAt,
@@ -234,6 +235,38 @@ describe('選んでいるエリアの並び（areaList）', () => {
       '神奈川県横浜市',
       'muni:99999',
     ])
+  })
+})
+
+describe('図の地点のエリアは、地図で選んだ地点とヘッダの半径に合わせる（followMapPoint・2026-12-09）', () => {
+  const HIYOSHI = { lon: 139.642, lat: 35.55 }
+  const MOVED = { lon: 139.6375, lat: 35.54986 }
+
+  it('地点を地図で選び直すと、図の地点もその地点（ほかのエリアと並びはそのまま）', () => {
+    expect(followMapPoint(['muni:14109', 'point:139.642,35.55@1000'], MOVED, 1000)).toEqual([
+      'muni:14109',
+      'point:139.6375,35.54986@1000',
+    ])
+  })
+
+  it('ヘッダの半径を替えると、地点の円の半径も替わる（6 段のどれでも）', () => {
+    expect(followMapPoint(['point:139.642,35.55@1000'], HIYOSHI, 2000)).toEqual([
+      'point:139.642,35.55@2000',
+    ])
+  })
+
+  it('替わらなければ同じ並び（条件の書き戻しを起こさない）', () => {
+    const areas = ['point:139.642,35.55@1000', 'muni:14109']
+    expect(followMapPoint(areas, HIYOSHI, 1000)).toBe(areas)
+  })
+
+  it('地点を外した・地点のエリアが無い・2 つ以上（どれを替えるか決まらない）なら替えない', () => {
+    const one = ['point:139.642,35.55@1000']
+    expect(followMapPoint(one, null, 2000)).toBe(one)
+    const none = ['muni:14109']
+    expect(followMapPoint(none, MOVED, 2000)).toBe(none)
+    const two = ['point:139.642,35.55@1000', 'point:139.6375,35.54986@1000']
+    expect(followMapPoint(two, { lon: 140, lat: 36 }, 1000)).toBe(two)
   })
 })
 

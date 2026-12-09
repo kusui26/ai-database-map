@@ -8,7 +8,7 @@
  *
  * - **既定では出さない**：図が開いていない（URL に `?fig` が無い）間は描画しない＝初期表示で地図を隠さない。
  * - 幅は散布ダイアログと同じ **896px を上限**にし、チャートの実寸（864×432＝2.00:1）を保つ。
- * - 駅を選ぶと右に詳細ドロワーが開くため、そのぶん右端を空けて重ならないようにする。
+ * - 駅を選ぶと右に詳細ドロワーが開くため、そのぶん右端を空けて重ならないようにする（地図で選んだ地点のカードも同じ枠・2026-12-09）。
  *
  * 2026-10-02：図は URL（`figure/url.ts`）から読む。チャットの回答・⤢ に加えて **FAB の図もここに出る**
  * （図の出し方を 1 つにした・計画書 §12-6）。閉じるとブラウザの「戻る」で開き直せる。
@@ -40,7 +40,11 @@ import { AreaBody } from '@/components/area/AreaBody'
 const LEFT_WITH_CHAT_PX = PANEL_GAP_PX + PANEL_WIDTH_PX + PANEL_GAP_PX
 /** チャットを閉じているときの左端（他パネルと同じ余白）。 */
 const LEFT_ALONE_PX = PANEL_GAP_PX
-/** 駅詳細ドロワー（幅＋余白）を避けるときの右端。 */
+/**
+ * 右の枠（駅詳細ドロワー・地点のカード。幅＋余白）を避けるときの右端。地点のカードも駅詳細と同じ右の枠に出るので同じだけ空ける
+ * （2026-12-09・`docs/261208_PLAN_point_area.md` §6.2——以前は駅詳細だけを避けていて、1128〜1295px でエリアの図の列が
+ * 地点のカードに重なった）。
+ */
 const RIGHT_WITH_DETAIL_PX = PANEL_WIDTH_PX + PANEL_GAP_PX + PANEL_GAP_PX
 /** 通常の右端（他パネルと同じ余白）。 */
 const RIGHT_PX = PANEL_GAP_PX
@@ -109,19 +113,21 @@ export function ChatCanvas() {
   const { figure, close } = host
   const chatOpen = useChatStore((state) => state.open)
   const isWide = useIsWide()
-  const { grp, setGrp } = useMapUrlState()
+  const { grp, setGrp, point } = useMapUrlState()
 
   // narrow・モバイルはモーダル（PromotionHost）が担当する。図が無ければ何も出さない。
   if (!isWide || figure === null) return null
 
   const onSelect = (selected: string): void => void setGrp(selected)
+  // 右の枠（駅詳細か地点のカード）が出ているか。駅と地点は同時に選ばない（`useMapUrlState.ts`）。
+  const rightPanelOpen = grp !== null || point !== null
 
   return (
     <aside
       aria-label="キャンバス"
       style={{
         left: chatOpen ? LEFT_WITH_CHAT_PX : LEFT_ALONE_PX,
-        right: grp === null ? RIGHT_PX : RIGHT_WITH_DETAIL_PX,
+        right: rightPanelOpen ? RIGHT_WITH_DETAIL_PX : RIGHT_PX,
         ...(figure.kind === 'area'
           ? { maxWidth: AREA_COLUMN_WIDTH_PX, bottom: AREA_COLUMN_BOTTOM_PX }
           : { maxWidth: MAX_WIDTH_PX }),

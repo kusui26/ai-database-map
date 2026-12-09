@@ -25,6 +25,7 @@ import {
 } from 'react'
 import { isRadiusM, type RadiusM } from '@/shared/constants'
 import { type AreaLocateResponse, type AreaSummaryResponse } from '@/shared/area-summary'
+import { formatMapPoint, type MapPoint } from '@/shared/map-point'
 import { areaSummaryPanels } from '@/domain/area-summary/panel'
 import { useMapStore } from '@/stores/mapStore'
 import { messageJaOf } from '@/lib/fetch-json'
@@ -40,7 +41,14 @@ import { AreaColorControls } from './AreaColorControls'
 import { AreaPicker } from './AreaPicker'
 import { AreaSlots } from './AreaSlots'
 import { colorByAtRadius, normalizeColorBy } from './areaColor'
-import { samePickTarget, slotLabels, withoutAt, withPicked, type PickTarget } from './areaList'
+import {
+  followMapPoint,
+  samePickTarget,
+  slotLabels,
+  withoutAt,
+  withPicked,
+  type PickTarget,
+} from './areaList'
 import { useAreaSummary, type AreaSummaryState } from './useAreaSummary'
 import { useLocatedArea } from './useLocatedArea'
 
@@ -61,8 +69,13 @@ type AreaConditions = {
  * 図の条件（エリア・半径・色分け）。半径を替えたら、色分けの指標もその半径で引き直す。
  * 開いたあとに地図の半径が替わったら、図の半径も合わせる（開いた時点の半径では替えない＝開いた図の条件を
  * 上書きしない・2026-11-14）。FAB は地図の半径で開く（`Fab.tsx`）。
+ * 地図で選んだ地点か半径が替わったら、図の地点のエリアも合わせる（`followMapPoint`・2026-12-09）。
  */
-function useAreaConditions(initial: AreaFigure, mapRadiusM: RadiusM): AreaConditions {
+function useAreaConditions(
+  initial: AreaFigure,
+  mapRadiusM: RadiusM,
+  mapPoint: MapPoint | null,
+): AreaConditions {
   const [areas, setAreas] = useState<readonly string[]>(initial.areas)
   const [radiusM, setRadiusM] = useState<RadiusM>(() => radiusOf(initial.radiusM))
   const [colorBy, setColorBy] = useState<string | null>(() =>
@@ -73,6 +86,12 @@ function useAreaConditions(initial: AreaFigure, mapRadiusM: RadiusM): AreaCondit
     setColorBy((current) => colorByAtRadius(current, next))
   }, [])
   useOnChange(mapRadiusM, changeRadius)
+  // 地点の円は「地図の地点＠ヘッダの半径」。替わったときだけ合わせる（開いた図の地点は、開いた時点では書き換えない）。
+  const mapCircle = mapPoint === null ? null : `${formatMapPoint(mapPoint)}@${mapRadiusM}`
+  const followMap = useCallback(() => {
+    setAreas((current) => followMapPoint(current, mapPoint, mapRadiusM))
+  }, [mapPoint, mapRadiusM])
+  useOnChange(mapCircle, followMap)
   return { areas, setAreas, radiusM, changeRadius, colorBy, setColorBy }
 }
 
@@ -272,8 +291,8 @@ export function AreaBody({
   /** 条件が変わったら呼ぶ（開いた直後の既定の補完を含む）。入れ物が URL へ書き戻す。 */
   onConditions?: (figure: AreaFigure) => void
 }) {
-  const { radiusM: mapRadiusM } = useMapUrlState()
-  const conditions = useAreaConditions(initial, mapRadiusM)
+  const { radiusM: mapRadiusM, point: mapPoint } = useMapUrlState()
+  const conditions = useAreaConditions(initial, mapRadiusM, mapPoint)
   const { areas, radiusM, colorBy } = conditions
   useEffect(() => {
     onConditions?.({ kind: 'area', areas, radiusM, colorBy })

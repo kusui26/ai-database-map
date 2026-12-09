@@ -133,3 +133,25 @@ describe('人口タブ（年齢別の人口）', () => {
     expect(TREND).not.toContain('年からは推計')
   })
 })
+
+describe('地点のカード（2026-12-09・`docs/261208_PLAN_point_area.md` §6.1・PR-3）', () => {
+  const CARD = rendered('src/components/point/PointCard.tsx')
+
+  it('「このまわり」は 3 行まで——共通 API の要約の見出しを、ドメインが選んだ行のまま出す（画面で数を書かない）', () => {
+    expect(CARD).toContain('pointCardAround(area)')
+    expect(CARD).not.toMatch(/formatNumber|formatWithUnit|toLocaleString|toFixed|Math\.round/)
+  })
+
+  it('注記・見ていないこと・無い値の理由の並び・出典は描かない（「くわしく」で開くエリアの図が出す）', () => {
+    expect(CARD).not.toContain('notesJa')
+    expect(CARD).not.toContain('notIncludedJa')
+    expect(CARD).not.toContain('unavailableJa')
+    expect(CARD).not.toContain('SourceList')
+    expect(CARD).not.toContain('見ていないこと')
+  })
+
+  it('駅のまわりの値であることの注記は 1 行で、地点で出さない値（地価・バス停）だけを言う', () => {
+    expect(CARD).toContain("'地価・バス停は、駅のまわりの値です。'")
+    expect(CARD).not.toContain('人口・地価などは、駅のまわりの値です。')
+  })
+})

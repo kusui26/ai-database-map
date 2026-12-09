@@ -152,7 +152,7 @@ describe('GET /api/areas/summary の地点から N m', () => {
     expect(response.status).toBe(200)
     const body = areaSummaryResponseSchema.parse(await response.json())
     expect(body.areas.map((area) => area.kind)).toEqual(['city', 'point'])
-    expect(body.comparison?.names[1]).toBe('選んだ地点から 1km（北緯 35.55・東経 139.642）')
+    expect(body.comparison?.names[1]).toBe('選んだ地点から 1km')
     expect(db.areaRows).toHaveBeenCalledTimes(1)
     expect(db.pointMeshValues).toHaveBeenCalledTimes(1)
   })

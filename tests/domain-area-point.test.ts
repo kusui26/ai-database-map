@@ -35,7 +35,7 @@ import {
   POINT_NO_RESIDENTS_JA,
   POINT_NO_STATIONS_JA,
   POINT_NOT_COUNTED_JA,
-  pointNamesJa,
+  pointNameWithPlaceJa,
   type AreaSummaryParts,
 } from '@/domain/area-summary/build'
 import {
@@ -45,6 +45,11 @@ import {
   type PointCircle,
 } from '@/domain/area-summary/point-values'
 import { stationFilterOf, type ResolvedArea } from '@/domain/area-summary/resolve'
+import {
+  POINT_CARD_EMPTY_JA,
+  pointAroundTitleJa,
+  pointCardAround,
+} from '@/domain/area-summary/point-card'
 import { POINT_MESH_CASES, type PointMeshCase } from './fixtures/point-mesh'
 import { TAKEBASHI, TAKEBASHI_5KM, YOKOHAMA_ROWS } from './fixtures/area-summary'
 
@@ -235,7 +240,7 @@ describe('地点から N m の要約', () => {
       kind: 'point',
       kindJa: '地点から 1km の円',
       nameJa: '選んだ地点から 1km',
-      labelJa: '選んだ地点から 1km（北緯 35.55・東経 139.642）',
+      labelJa: '選んだ地点から 1km',
       parent: null,
       areaKm2: 3.14,
       breakdown: null,
@@ -329,15 +334,33 @@ describe('地点から N m の要約', () => {
     expect(area?.unavailableJa).toEqual([POINT_NOT_COUNTED_JA])
   })
 
-  it('2 つの地点を比べても題が分かれる（緯度・経度つき）', () => {
+  it('同じ半径の 2 つの地点を比べるときだけ、名前と題に緯度・経度を添える（札・題・見出しを長くしない）', () => {
     const response = summaryOf(pointParts(caseOf('#225')), pointParts(caseOf('日吉本町三丁目')))
-    expect(response.comparison?.names).toEqual([
+    const names = [
       '選んだ地点から 1km（北緯 35.55・東経 139.642）',
       '選んだ地点から 1km（北緯 35.54986・東経 139.6375）',
-    ])
-    expect(pointNamesJa({ lon: 139.63750000001, lat: 35.549862 }, 1000).labelJa).toBe(
+    ]
+    expect(response.areas.map((area) => [area.nameJa, area.labelJa])).toEqual(
+      names.map((name) => [name, name]),
+    )
+    expect(response.comparison?.names).toEqual(names)
+    expect(pointNameWithPlaceJa({ lon: 139.63750000001, lat: 35.549862 }, 1000)).toBe(
       '選んだ地点から 1km（北緯 35.54986・東経 139.6375）',
     )
+  })
+
+  it('半径の違う 2 つの地点・地点と市は、名前で分かれるので緯度・経度を添えない', () => {
+    const near = caseOf('#225')
+    const wide = { ...caseOf('旭川'), radiusM: 800 }
+    const response = summaryOf(pointParts(near), pointParts(wide))
+    expect(response.areas.map((area) => area.labelJa)).toEqual([
+      '選んだ地点から 1km',
+      '選んだ地点から 800m',
+    ])
+    expect(summaryOf(parts(yokohama()), pointParts(near)).comparison?.names).toEqual([
+      '神奈川県横浜市',
+      '選んだ地点から 1km',
+    ])
   })
 })
 
@@ -421,5 +444,41 @@ describe('駅の絞り込みと色分けの名前', () => {
     const area = pointArea(caseOf('#225'))
     expect(stationFilterOf(area)).toEqual({ near: { lon: 139.642, lat: 35.55, radiusM: 1000 } })
     expect(coloringAreaLabelJa(area)).toBe('選んだ地点から 1km')
+  })
+})
+
+describe('地点のカードの「このまわり」（point-card・2026-12-09・PR-3）', () => {
+  it('3 行まで：人口・高齢化率・将来の人口。値の文は要約の見出しのまま（画面で数を組み立てない）', () => {
+    const area = summaryOf(pointParts(caseOf('#225'))).areas[0]
+    if (area === undefined) throw new Error('要約が空')
+    expect(pointCardAround(area)).toEqual({
+      lines: [
+        { id: 'population', labelJa: '人口', valueJa: '50,732 人（2020年）・2015→2020年で +8.0%' },
+        { id: 'agingRate', labelJa: '高齢化率', valueJa: '17.7%（2020年）→ 27.6%（2050年・推計）' },
+        {
+          id: 'populationFuture',
+          labelJa: '将来の人口',
+          valueJa: '2050年 54,378 人（推計・2020年比 +8.8%）',
+        },
+      ],
+      emptyJa: null,
+    })
+    for (const line of pointCardAround(area).lines) {
+      expect(line.valueJa).toBe(area.totals.find((total) => total.id === line.id)?.headlineJa)
+    }
+  })
+
+  it('人の住む区画が無い円（羽田空港 300m・海の上）は、値の代わりに 1 文（0 人と言わない）', () => {
+    for (const name of ['羽田空港', '潮岬の南の海']) {
+      const area = summaryOf(pointParts(caseOf(name))).areas[0]
+      if (area === undefined) throw new Error('要約が空')
+      expect(pointCardAround(area)).toEqual({ lines: [], emptyJa: POINT_CARD_EMPTY_JA })
+    }
+  })
+
+  it('段の題はヘッダの半径（「このまわり（1km）」・6 段のどれでも）', () => {
+    expect(pointAroundTitleJa(1000)).toBe('このまわり（1km）')
+    expect(pointAroundTitleJa(500)).toBe('このまわり（500m）')
+    expect(pointAroundTitleJa(20000)).toBe('このまわり（20km）')
   })
 })

@@ -16,7 +16,10 @@ import { MAP_POINT_LABEL_JA, type MapPoint } from '@/shared/map-point'
 export const SELECTED_POINT_MARKER_CLASS = 'selected-point-marker'
 
 function createMarker(): maplibregl.Marker {
-  const marker = new maplibregl.Marker({ color: ACCENT_COLOR, anchor: 'bottom' })
+  // ピンの先を地点に置く。MapLibre の既定の印は、いつも上へ 14px ずらす（offset [0, -14]）——既定の anchor（'center'）のとき
+  // 先が地点に来る値。以前の anchor: 'bottom' では、先が地点より約 20px 上に出ていた（2026-12-09・地点の円を描いて分かった・
+  // `docs/261208_PLAN_point_area.md` §6.3）。
+  const marker = new maplibregl.Marker({ color: ACCENT_COLOR })
   const element = marker.getElement()
   element.classList.add(SELECTED_POINT_MARKER_CLASS)
   element.style.pointerEvents = 'none'

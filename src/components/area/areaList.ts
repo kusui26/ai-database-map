@@ -6,8 +6,9 @@
  * - 札の名前は共通 API の応答から引く（並びは指定どおりに返る）。条件を替えた直後は前の応答から名前を引き、無ければ「読み込み中」
  */
 
-import { MAX_AREAS } from '@/shared/area-ref'
+import { formatAreaRef, MAX_AREAS, parseAreaRef } from '@/shared/area-ref'
 import { type AreaSummaryResponse } from '@/shared/area-summary'
+import { type MapPoint } from '@/shared/map-point'
 
 /** どこへ入れるか：足す（比べる）か、その位置を替えるか。 */
 export type PickTarget =
@@ -40,6 +41,35 @@ export function withoutAt(areas: readonly string[], index: number): readonly str
 /** まだ足せるか（4 つ未満）。 */
 export function canAddArea(areas: readonly string[]): boolean {
   return areas.length < MAX_AREAS
+}
+
+/** 地点から N m のエリアの位置（並びの中の index）。 */
+function pointIndexes(areas: readonly string[]): number[] {
+  return areas.flatMap((ref, index) => {
+    const parsed = parseAreaRef(ref)
+    return parsed.ok && parsed.ref.type === 'point' ? [index] : []
+  })
+}
+
+/**
+ * 図の地点のエリアを、地図で選んだ地点とヘッダの半径に合わせる（2026-12-09・`docs/261208_PLAN_point_area.md` §6.2）。
+ *
+ * 地点は札では選べない（選び方は市区町村・沿線・地図の範囲）——**地図で選び直す**と、図の地点もその地点になる。ヘッダの半径を
+ * 替えると、地点の円の半径も替わる（地図の円・カードの「このまわり」と同じ円）。合わせるのは地点のエリアが 1 つのときだけ
+ * （2 つ以上は共有リンク・AI の比べで、どれを替えるか決まらない）。地点を外した（null）・地点のエリアが無いときは替えない。
+ * 替わらなければ同じ並びを返す（条件の書き戻しを起こさない）。
+ */
+export function followMapPoint(
+  areas: readonly string[],
+  point: MapPoint | null,
+  radiusM: number,
+): readonly string[] {
+  const [index, ...others] = pointIndexes(areas)
+  if (point === null || index === undefined || others.length > 0) return areas
+  const next = formatAreaRef({ type: 'point', point, withinM: radiusM })
+  if (areas[index] === next) return areas
+  // 地点のエリアは 1 つだけなので、書き換えた地点がほかのエリアと重なることは無い（重なりを除く手当ては要らない）。
+  return areas.map((ref, at) => (at === index ? next : ref))
 }
 
 /**

@@ -60,7 +60,10 @@ export function flyPadding(open: OpenPanels, mapWidthPx: number, mapHeightPx = 0
   }
 }
 
-/** 地点の印（ピン）の高さ（px・MapLibre の既定の印・下端が地点）。上に寄りすぎると、ピンがヘッダに隠れる。 */
+/**
+ * 地点の印（ピン）の高さ（px・MapLibre の既定の印）。上に寄りすぎると、ピンがヘッダに隠れる。先が地点で、先から上端までは
+ * 約 35px——印の高さ（41px）で見て少し余裕を持たせる（`selectedPointMarker.ts`）。
+ */
 export const PIN_HEIGHT_PX = 41
 
 /**

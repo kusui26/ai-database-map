@@ -601,24 +601,29 @@ export function MapView() {
     syncCurrentPosition(map, currentPosition)
   }, [ready, currentPosition])
 
-  // 半径サークル：選択駅＋半径で再描画
+  // 半径サークル：選択駅か、地図で選んだ地点（駅と地点は同時に選ばない）＋半径で再描画。地点の円は、地点のカードの
+  // 「このまわり」と同じ円（2026-12-09・`docs/261208_PLAN_point_area.md` §6.3）。
   useEffect(() => {
     const map = mapRef.current
     if (!ready || map === null) return
     const source = map.getSource<maplibregl.GeoJSONSource>('radius')
     if (source === undefined) return
-    const coord = grp === null ? undefined : coordsRef.current.get(grp)
-    if (coord === undefined) {
+    const center = grp === null ? pointRef.current : (coordsRef.current.get(grp) ?? null)
+    if (center === null) {
       source.setData(EMPTY_FC)
       return
     }
     source.setData({
       type: 'FeatureCollection',
       features: [
-        { type: 'Feature', geometry: circlePolygon(coord.lon, coord.lat, radiusM), properties: {} },
+        {
+          type: 'Feature',
+          geometry: circlePolygon(center.lon, center.lat, radiusM),
+          properties: {},
+        },
       ],
     })
-  }, [ready, grp, radiusM])
+  }, [ready, grp, pointKey, radiusM])
 
   return (
     <div className="absolute inset-0">

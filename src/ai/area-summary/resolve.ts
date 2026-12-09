@@ -250,7 +250,16 @@ function pointStep(point: MapPoint, withinM: number, label: string): Step {
   return parseAreaRef(ref).ok ? { ok: true, ref, notes } : fail(label, pointOutsideJa(point))
 }
 
-/** 地図で選んだ地点の周り（アプリのチャットの、地点を選んでいる回だけ）。半径は言われなければ地図の半径。 */
+/** 町丁目の代表点から N m の円（検索で選んだ町丁目・問いの住所の町丁目・2026-12-09・PR-5）。名前が「◯◯の代表点から」になる。 */
+function townStep(code: string, withinM: number): Step {
+  const { within, notes } = withinOf(withinM, POINT_RANGE)
+  return { ok: true, ref: formatAreaRef({ type: 'town', code, withinM: within }), notes }
+}
+
+/**
+ * 地図で選んだ地点の周り（アプリのチャットの、地点を選んでいる回だけ）。半径は言われなければ地図の半径。町丁目の代表点なら
+ * 町丁目の円（値は地点の円と同じ・名前と出典だけ違う）。
+ */
 function hereStep(input: SummaryAreaInput, context: Context): Step {
   const { here } = context
   if (here === null) {
@@ -259,7 +268,11 @@ function hereStep(input: SummaryAreaInput, context: Context): Step {
       '地図で選んだ地点が届いていません（地図で地点を選んでいる回のチャットだけで使えます）。市区町村・路線などでエリアを指定してください。',
     )
   }
-  return pointStep(here.point, input.withinM ?? here.radiusM, context.label)
+  const withinM = input.withinM ?? here.radiusM
+  const townCode = here.townCode ?? null
+  return townCode === null
+    ? pointStep(here.point, withinM, context.label)
+    : townStep(townCode, withinM)
 }
 
 /** 地点（経度・緯度）から N m（MCP）。 */

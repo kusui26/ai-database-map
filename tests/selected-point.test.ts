@@ -17,14 +17,23 @@ import {
   POINT_CAVEAT_JA,
   POINT_GUIDE_LEAD_JA,
   POINT_NOTE_JA,
+  pointNoteFor,
   showsPointArea,
   targetsCaveatStation,
   withPointNote,
 } from '@/ai/selected-point'
 import { ADDRESS_GUIDE_LEAD_JA, ADDRESS_NOTE_JA, withAddressNote } from '@/ai/address-question'
 import { withResultNote } from '@/ai/result-note'
-import { buildSystemPrompt, POINT_AREA_LINE_JA, pointContextPrompt } from '@/ai/system-prompt'
+import {
+  ADDRESS_AREA_LINE_JA,
+  addressQuestionPrompt,
+  buildSystemPrompt,
+  POINT_AREA_LINE_JA,
+  pointContextPrompt,
+  townContextPrompt,
+} from '@/ai/system-prompt'
 import { MAP_POINT_LABEL_JA } from '@/shared/map-point'
+import { townPointLabelJa } from '@/shared/town'
 import { type NearbyStation } from '@/shared/nearby-stations'
 
 const STATIONS: readonly NearbyStation[] = [
@@ -94,6 +103,65 @@ describe('断り方（pointNote・答え方の先頭）', () => {
       x: 1,
       k: 'n',
     })
+  })
+})
+
+describe('町丁目の代表点の呼び名（2026-12-09・261208 §9・PR-5）', () => {
+  const placeJa = townPointLabelJa({ nameJa: '日吉本町三丁目' })
+
+  it('括弧と答え方の先頭の呼び名は「日吉本町三丁目の代表点」。「地図で選んでいる」とは言わない（住所を書いた回もある）', () => {
+    const note = pointNoteFor(placeJa)
+    expect(note.key).toBe('pointNote')
+    expect(note.noteJa).toContain(
+      '「（日吉本町三丁目の代表点の値ではなく、◯◯駅から N km の範囲の値です）」',
+    )
+    expect(
+      note.noteJa.startsWith(
+        '利用者が聞いている場所は、駅ではない地点（日吉本町三丁目の代表点）。',
+      ),
+    ).toBe(true)
+    expect(note.noteJa).not.toContain('地図で')
+    expect(note.noteJa).not.toContain(MAP_POINT_LABEL_JA)
+    expect(note.guideLeadJa.startsWith('日吉本町三丁目の代表点の問い：')).toBe(true)
+    expect(withPointNote({ grp: '日吉本町#0', answerGuide: 'A' }, placeJa)).toEqual({
+      grp: '日吉本町#0',
+      answerGuide: `${note.guideLeadJa}A`,
+      pointNote: note.noteJa,
+    })
+  })
+
+  it('呼び名を渡さなければ前のまま（地図で選んだ地点の文は 1 文字も変えない）', () => {
+    expect(pointNoteFor(MAP_POINT_LABEL_JA)).toEqual({
+      key: 'pointNote',
+      noteJa: POINT_NOTE_JA,
+      guideLeadJa: POINT_GUIDE_LEAD_JA,
+    })
+    expect(
+      POINT_NOTE_JA.startsWith(
+        `利用者は地図で、駅ではない地点（${MAP_POINT_LABEL_JA}）を選んでいる。`,
+      ),
+    ).toBe(true)
+  })
+})
+
+describe('問いの住所の回の断る駅（「駅名＋駅」と書いたときだけ名前で聞いたとみる・2026-12-09）', () => {
+  const ADDRESS = '横浜市港北区日吉本町3丁目の周りの人口は？'
+
+  it('住所の町の名前に駅の名前が入っても（「日吉本町3丁目」に「日吉」「日吉本町」）、近くの駅をすべて断る', () => {
+    expect([...caveatStationGrps(STATIONS, ADDRESS, true)]).toEqual([
+      '日吉#1',
+      '日吉本町#0',
+      '綱島#0',
+    ])
+    // 地図で選んだ地点の決まり（駅名だけで名前で聞いたとみる）なら、日吉と日吉本町を断らない
+    expect([...caveatStationGrps(STATIONS, ADDRESS)]).toEqual(['綱島#0'])
+  })
+
+  it('「日吉本町駅」と書けば、その駅だけ名前で聞いたとみる（「日吉駅」とは書いていない）', () => {
+    expect([...caveatStationGrps(STATIONS, '日吉本町3丁目と日吉本町駅の人口は？', true)]).toEqual([
+      '日吉#1',
+      '綱島#0',
+    ])
   })
 })
 
@@ -249,5 +317,67 @@ describe('「選んだ地点」を見せる問いか（showsPointArea・2026-12-
 
   it('全駅の名前を読めない（空）ときは、名前で聞いていないとみなして見せる', () => {
     expect(showsPointArea('東京駅の人口推移を教えて', [])).toBe(true)
+  })
+})
+
+describe('町丁目の代表点の節（townContextPrompt・2026-12-09・261208 §9・PR-5）', () => {
+  const TOWN = { nameJa: '日吉本町三丁目', municipalityJa: '横浜市港北区' }
+  const REP = { lon: 139.6375, lat: 35.54986 }
+
+  describe('問いの住所が決まった回（question）', () => {
+    const prompt = townContextPrompt(TOWN, REP, STATIONS, 'question', true)
+
+    it('住所の節：町丁目（市区町村つき）・代表点の経度緯度と呼び名・番地の位置ではない・近い駅', () => {
+      expect(prompt.startsWith('\n# 質問の住所（重要）\n')).toBe(true)
+      expect(prompt).toContain('町丁目「横浜市港北区日吉本町三丁目」と分かりました')
+      expect(prompt).toContain('経度 139.6375・緯度 35.54986・呼び名「日吉本町三丁目の代表点」')
+      expect(prompt).toContain('番地の位置ではありません')
+      expect(prompt).toContain('近い駅は、近い順に 日吉（')
+    })
+
+    it('周りの値は here（住所の周りの値の 1 行はいつも）・災害は代表点の経度緯度と呼び名で・住所を聞き返さない', () => {
+      expect(prompt).toContain(ADDRESS_AREA_LINE_JA)
+      // 問いの市区町村を here と同じエリアに書かない（書くと 1 回断られてから here だけで呼び直した・3 回中 3 回・2026-12-09）。
+      // 比べるなら areas を分ける（here と municipality の 2 つ）のは前のまま
+      expect(ADDRESS_AREA_LINE_JA).toContain('areas:[{here:true}]')
+      expect(ADDRESS_AREA_LINE_JA).toContain('同じエリアに municipality を書かない')
+      expect(prompt).toContain('lon=139.6375・lat=35.54986・placeJa="日吉本町三丁目の代表点"')
+      expect(prompt).toContain('代表点の値で、町丁目の中でも場所で違う')
+      expect(prompt).toContain('住所を聞き返さない')
+      expect(townContextPrompt(TOWN, REP, STATIONS, 'question', false)).toBe(prompt)
+    })
+
+    it('住所の断り方（駅の値への読み替えを断る）は入れない——円の名前が「代表点から」と言う', () => {
+      expect(prompt).not.toContain('住所の地点の値ではなく')
+      expect(prompt).not.toContain(addressQuestionPrompt().trim().split('\n')[0] ?? 'x')
+      expect(prompt).not.toContain(MAP_POINT_LABEL_JA)
+    })
+  })
+
+  describe('検索欄で町丁目を選んだ回（search）', () => {
+    it('地点の節と同じ見出し・決まり（「ここ」はこの代表点）。呼び名は「日吉本町三丁目の代表点」', () => {
+      const prompt = townContextPrompt(TOWN, REP, STATIONS, 'search', false)
+      expect(prompt.startsWith('\n# 現在の地図の状態（重要）\n')).toBe(true)
+      expect(prompt).toContain('住所の検索で町丁目「横浜市港北区日吉本町三丁目」を選んでいます')
+      expect(prompt).toContain('**この代表点**を指します')
+      expect(prompt).toContain('placeJa="日吉本町三丁目の代表点"')
+      expect(prompt).not.toContain(MAP_POINT_LABEL_JA)
+      expect(prompt).not.toContain(POINT_AREA_LINE_JA)
+    })
+
+    it('周りの値の 1 行は、見せる回だけ（地点の回と同じ決まり）', () => {
+      expect(townContextPrompt(TOWN, REP, STATIONS, 'search', true)).toContain(POINT_AREA_LINE_JA)
+    })
+  })
+
+  it('近くの駅が分からない（DB が読めない）ときは駅を挙げない', () => {
+    const prompt = townContextPrompt(TOWN, REP, [], 'question', true)
+    expect(prompt).not.toContain('近い順に')
+    expect(prompt).toContain('lon=139.6375・lat=35.54986')
+  })
+
+  it('いつものプロンプトには町丁目の節が無い', () => {
+    expect(buildSystemPrompt()).not.toContain('# 質問の住所')
+    expect(buildSystemPrompt()).not.toContain('代表点')
   })
 })

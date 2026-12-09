@@ -111,15 +111,24 @@ describe('言葉の決まり：データに無いものを思わせない（計�
     expect(appGuide.tagline.useJa).toContain('検討')
   })
 
-  it('住所からは探せないと言い、地図で選んだ地点なら周りの人口・年齢・将来の人口と災害・近くの駅が見られると言う（2026-12-09・261208 §7.3）', () => {
-    const address = appGuide.limits.find((limit) => limit.titleJa.includes('住所'))
-    expect(address?.titleJa).toBe('住所から探すこと')
-    expect(address?.detailJa).toContain('まだできません')
-    expect(address?.detailJa).toContain('長押し・右クリック')
-    expect(address?.detailJa).toContain('周りの人口・年齢・将来の人口')
-    expect(address?.detailJa).toContain('災害リスク・近くの駅')
+  it('住所は町丁目まで（番地・建物の位置は無い）と言い、地図で選んだ地点の周りも見られると言う（2026-12-09・261208 §9・PR-5）', () => {
+    const address = appGuide.limits.find((limit) => limit.detailJa.includes('住所'))
+    expect(address?.titleJa).toBe('番地・建物の位置')
+    expect(address?.detailJa).toContain('住所は町丁目まで')
+    expect(address?.detailJa).toContain('検索欄で探した町丁目の代表点')
+    expect(address?.detailJa).toContain('長押し・右クリックした地点の周りが見られます')
     // 地点で数えるのはメッシュの値だけ。地価・バス停は駅のまわりの値（地点では PR-6）——地点の値と思わせない
     expect(address?.detailJa).toContain('地価・バス停は駅のまわりの値')
+    // 検索欄の住所は外に出さない（計画 §9.3：説明用ページに書く）
+    expect(address?.detailJa).toContain('検索欄の住所は外に送りません')
+    // 「まだできません」は、町丁目まで探せるようになって正しくない
+    expect(address?.detailJa).not.toContain('まだできません')
+  })
+
+  it('限界の題は、住所を引けない MCP にも本当のこと（「住所から探すこと」を「できる」と読める題にしない・2026-12-09）', () => {
+    const titles = appGuide.limits.map((limit) => limit.titleJa)
+    expect(titles).not.toContain('住所から探すこと')
+    expect(titles.filter((title) => title.includes('町丁目'))).toEqual([])
   })
 
   it('地点のまわりの人口を「出せない」とは、もう言わない（2026-12-09・地点のまわりを数える PR-4）', () => {

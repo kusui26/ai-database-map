@@ -43,33 +43,47 @@ export function canAddArea(areas: readonly string[]): boolean {
   return areas.length < MAX_AREAS
 }
 
-/** 地点から N m のエリアの位置（並びの中の index）。 */
-function pointIndexes(areas: readonly string[]): number[] {
+/** 地図の円のエリア（地点・町丁目の代表点から N m）の位置（並びの中の index）。 */
+function circleIndexes(areas: readonly string[]): number[] {
   return areas.flatMap((ref, index) => {
     const parsed = parseAreaRef(ref)
-    return parsed.ok && parsed.ref.type === 'point' ? [index] : []
+    return parsed.ok && (parsed.ref.type === 'point' || parsed.ref.type === 'town') ? [index] : []
   })
 }
 
 /**
- * 図の地点のエリアを、地図で選んだ地点とヘッダの半径に合わせる（2026-12-09・`docs/261208_PLAN_point_area.md` §6.2）。
+ * 地図の円のエリアの文字列（地点が無ければ null）：町丁目の代表点なら町丁目の円（`town:コード@半径`・名前が「◯◯の代表点から」）、
+ * ほかは地点の円（`point:経度,緯度@半径`）。`townCode` は、地点がその町丁目の代表点のときだけ渡す（`point/useTown.ts`）。
+ */
+export function mapCircleRefOf(
+  point: MapPoint | null,
+  townCode: string | null,
+  radiusM: number,
+): string | null {
+  if (point === null) return null
+  return townCode === null
+    ? formatAreaRef({ type: 'point', point, withinM: radiusM })
+    : formatAreaRef({ type: 'town', code: townCode, withinM: radiusM })
+}
+
+/**
+ * 図の地点のエリアを、地図の円（地図で選んだ地点・検索で選んだ町丁目の代表点とヘッダの半径・`mapCircleRefOf`）に合わせる
+ * （2026-12-09・`docs/261208_PLAN_point_area.md` §6.2・町丁目は §9・PR-5）。
  *
- * 地点は札では選べない（選び方は市区町村・沿線・地図の範囲）——**地図で選び直す**と、図の地点もその地点になる。ヘッダの半径を
- * 替えると、地点の円の半径も替わる（地図の円・カードの「このまわり」と同じ円）。合わせるのは地点のエリアが 1 つのときだけ
- * （2 つ以上は共有リンク・AI の比べで、どれを替えるか決まらない）。地点を外した（null）・地点のエリアが無いときは替えない。
- * 替わらなければ同じ並びを返す（条件の書き戻しを起こさない）。
+ * 地点は札では選べない（選び方は市区町村・沿線・地図の範囲）——**地図で選び直す・検索で町丁目を選ぶ**と、図の地点もその円になる。
+ * ヘッダの半径を替えると、円の半径も替わる（地図の円・カードの「このまわり」と同じ円）。合わせるのは地点・町丁目の円のエリアが
+ * 1 つのときだけ（2 つ以上は共有リンク・AI の比べで、どれを替えるか決まらない）。地点を外した（null）・円のエリアが無いときは
+ * 替えない。替わらなければ同じ並びを返す（条件の書き戻しを起こさない）。
  */
 export function followMapPoint(
   areas: readonly string[],
-  point: MapPoint | null,
-  radiusM: number,
+  mapCircleRef: string | null,
 ): readonly string[] {
-  const [index, ...others] = pointIndexes(areas)
-  if (point === null || index === undefined || others.length > 0) return areas
-  const next = formatAreaRef({ type: 'point', point, withinM: radiusM })
-  if (areas[index] === next) return areas
-  // 地点のエリアは 1 つだけなので、書き換えた地点がほかのエリアと重なることは無い（重なりを除く手当ては要らない）。
-  return areas.map((ref, at) => (at === index ? next : ref))
+  const [index, ...others] = circleIndexes(areas)
+  if (mapCircleRef === null || index === undefined || others.length > 0) return areas
+  if (areas[index] === mapCircleRef) return areas
+  // 円のエリアは 1 つだけなので、書き換えた円がほかのエリアと重なることは無い（重なりを除く手当ては要らない）。
+  return areas.map((ref, at) => (at === index ? mapCircleRef : ref))
 }
 
 /**

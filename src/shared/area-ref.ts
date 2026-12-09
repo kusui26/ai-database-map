@@ -9,6 +9,7 @@
  * | `line:26001@1000` | 沿線（路線コード＠駅からの幅 m：500・1000・2000） |
  * | `near:竹橋#0@5000` | 起点の駅（grp）から N m（100〜100,000） |
  * | `point:139.6375,35.54986@1000` | 地点（経度,緯度・日本の範囲）から N m（100〜20,000・2026-12-09・`docs/261208_PLAN_point_area.md` §5） |
+ * | `town:141090030003@1000` | 町丁目（大字町丁目コード 12 桁）の代表点から N m（100〜20,000・2026-12-09・§9・PR-5）。数え方は地点と同じで、名前と出典だけが違う |
  * | `bbox:139.55,35.40,139.72,35.53` | 範囲（西,南,東,北） |
  *
  * 言い方（「横浜市」「東横線」「竹橋」）を決めるのは AI の入口・画面の選択肢で、ここは決まった値だけを読み書きする。
@@ -45,6 +46,7 @@ export type AreaRef =
   | { readonly type: 'line'; readonly lineCd: number; readonly widthM: LineWidthM | null }
   | { readonly type: 'near'; readonly grp: string; readonly withinM: number }
   | { readonly type: 'point'; readonly point: MapPoint; readonly withinM: number }
+  | { readonly type: 'town'; readonly code: string; readonly withinM: number }
   | { readonly type: 'bbox'; readonly bbox: Viewport }
 
 export type AreaRefParse =
@@ -58,11 +60,14 @@ export const AREA_REF_FORMATS_JA: readonly string[] = [
   'line:26001@1000（沿線・路線コード＠駅からの幅 500／1000／2000 m）',
   'near:竹橋#0@5000（起点の駅の grp＠m・100〜100,000）',
   `point:139.6375,35.54986@1000（地点の経度,緯度＠m・小数 5 桁に丸める・日本の範囲・${POINT_MIN_RADIUS_M}〜${POINT_MAX_RADIUS_M.toLocaleString('en-US')}）`,
+  `town:141090030003@1000（町丁目の代表点から m・大字町丁目コード 12 桁・${POINT_MIN_RADIUS_M}〜${POINT_MAX_RADIUS_M.toLocaleString('en-US')}）`,
   'bbox:139.55,35.40,139.72,35.53（範囲・西,南,東,北）',
 ]
 
 const PREF_CODE = /^(0[1-9]|[1-3]\d|4[0-7])$/
 const MUNI_CODE = /^\d{5}$/
+/** 大字町丁目コード（市区町村コード 5 桁＋7 桁・`shared/town.ts` の TOWN_CODE_PATTERN と同じ）。 */
+const TOWN_CODE = /^\d{12}$/
 const POSITIVE_INT = /^[1-9]\d*$/
 
 function failure(text: string, why: string): AreaRefParse {
@@ -126,6 +131,25 @@ function parsePoint(text: string, body: string): AreaRefParse {
   return { ok: true, ref: { type: 'point', point, withinM } }
 }
 
+/** 半径（地点・町丁目の代表点から N m）。幅の外は理由。 */
+function circleWithinOf(within: string): number | null {
+  if (!POSITIVE_INT.test(within)) return null
+  const withinM = Number(within)
+  return withinM < POINT_MIN_RADIUS_M || withinM > POINT_MAX_RADIUS_M ? null : withinM
+}
+
+/** `141090030003@1000`（町丁目の代表点から N m）。コードがあるかは DB で確かめる（`domain/area-summary/resolve.ts`）。 */
+function parseTown(text: string, body: string): AreaRefParse {
+  const [code, within, extra] = body.split('@')
+  if (code === undefined || !TOWN_CODE.test(code) || within === undefined || extra !== undefined) {
+    return failure(text, '町丁目は「大字町丁目コード 12 桁＠m」')
+  }
+  const withinM = circleWithinOf(within)
+  return withinM === null
+    ? failure(text, `距離は ${POINT_MIN_RADIUS_M}〜${POINT_MAX_RADIUS_M} m`)
+    : { ok: true, ref: { type: 'town', code, withinM } }
+}
+
 function parseBox(text: string, body: string): AreaRefParse {
   const parts = body.split(',').map((part) => part.trim())
   const numbers = parts.map(Number)
@@ -154,6 +178,7 @@ const PARSERS: ReadonlyMap<string, (text: string, body: string) => AreaRefParse>
   ['line', parseLine],
   ['near', parseNear],
   ['point', parsePoint],
+  ['town', parseTown],
   ['bbox', parseBox],
 ])
 
@@ -164,15 +189,18 @@ export function parseAreaRef(raw: string): AreaRefParse {
   const colon = text.indexOf(':')
   const parser = colon < 0 ? undefined : PARSERS.get(text.slice(0, colon))
   if (parser === undefined) {
-    return failure(text, '頭は jp・pref・muni・line・near・point・bbox のどれか')
+    return failure(text, '頭は jp・pref・muni・line・near・point・town・bbox のどれか')
   }
   return parser(text, text.slice(colon + 1))
 }
 
-/** 地点から N m のエリアの文字列か（形が正しいものだけ・共通 API の回数の上限を地点の要約にだけ掛ける）。 */
+/**
+ * 地点の円を数えるエリアの文字列か（地点・町丁目の代表点から N m。形が正しいものだけ）。共通 API の回数の上限を、問い合わせのたびに
+ * DB で円を数える要約にだけ掛ける。
+ */
 export function isPointAreaRef(raw: string): boolean {
   const parsed = parseAreaRef(raw)
-  return parsed.ok && parsed.ref.type === 'point'
+  return parsed.ok && (parsed.ref.type === 'point' || parsed.ref.type === 'town')
 }
 
 /** エリア → 文字列（`parseAreaRef` の逆）。 */
@@ -190,6 +218,8 @@ export function formatAreaRef(ref: AreaRef): string {
       return `near:${ref.grp}@${ref.withinM}`
     case 'point':
       return `point:${formatMapPoint(ref.point)}@${ref.withinM}`
+    case 'town':
+      return `town:${ref.code}@${ref.withinM}`
     case 'bbox':
       return `bbox:${viewportToTuple(ref.bbox).join(',')}`
   }

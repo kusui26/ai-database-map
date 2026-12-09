@@ -281,6 +281,19 @@ describe('チャットの送信に地点を載せる（selectedPoint）', () => 
     })
   })
 
+  it('検索欄で選んだ町丁目なら、地点と一緒に町丁目のコードを送る（サーバが代表点と照らす・2026-12-09・PR-5）', () => {
+    expect(chatBody(null, 1000, null, POINT, '141090030003')).toEqual({
+      body: { selectedPoint: [139.64203, 35.55004], radiusM: 1000, selectedTown: '141090030003' },
+    })
+  })
+
+  it('町丁目のコードだけ（地点が無い）・駅を選んでいる回は、町丁目を送らない', () => {
+    expect(chatBody(null, 1000, null, null, '141090030003')).toBeUndefined()
+    expect(chatBody('日吉#1', 1000, null, POINT, '141090030003')).toEqual({
+      body: { selectedGrp: '日吉#1', radiusM: 1000 },
+    })
+  })
+
   it('地点を渡さない呼び方（以前の呼び方）・地点が無いときは、以前の送信と同じ', () => {
     expect(chatBody(null, 1000, null)).toBeUndefined()
     expect(chatBody(null, 1000, null, null)).toBeUndefined()

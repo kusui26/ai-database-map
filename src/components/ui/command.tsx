@@ -45,3 +45,19 @@ export function CommandItem({ className, ...props }: ComponentProps<typeof Comma
     />
   )
 }
+
+/** まとまり（見出しつき・駅名と住所の検索で「駅」「住所（町丁目）」に分ける）。 */
+export function CommandGroup({
+  className,
+  ...props
+}: ComponentProps<typeof CommandPrimitive.Group>) {
+  return (
+    <CommandPrimitive.Group
+      className={cn(
+        '[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-slate-500',
+        className,
+      )}
+      {...props}
+    />
+  )
+}

@@ -55,10 +55,17 @@ describe(`先頭 ${MCP_INSTRUCTIONS_HEAD_CHARS} 字で完結する`, () => {
     Object.values(JOB_TOOLS).forEach((keys) => expect(keys.length).toBeGreaterThan(0))
   })
 
-  it('入っていないもの・できないこと：ガイドの行を全部（物件・家賃・お店・住所）', () => {
+  it('入っていないもの・できないこと：ガイドの行を全部（物件・家賃・お店・番地）', () => {
     appGuide.limits.forEach((limit) => expect(HEAD).toContain(limit.titleJa))
     expect(HEAD).toContain('物件')
-    expect(HEAD).toContain('住所')
+    expect(HEAD).toContain('番地・建物の位置')
+  })
+
+  it('MCP は住所を引けない：住所は駅の値で答えて断る・英語の 1 文は no address lookup（アプリの検索欄は町丁目まで・2026-12-09・PR-5）', () => {
+    expect(HEAD).toContain('住所を駅の値で答えるなら断る')
+    expect(TEXT).toContain('no address lookup')
+    // 町丁目まで探せるのはアプリの検索欄とチャットだけ——MCP の先頭に「町丁目」と書かない（探せると読ませない）
+    expect(HEAD).not.toContain('町丁目')
   })
 
   it('答え方：値は返り値だけ・地点は get_area_summary の point・住所を駅の値で答えるなら断る・災害は「安全」と言わない・将来は推計（データの行）', () => {

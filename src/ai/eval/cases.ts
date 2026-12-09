@@ -1,5 +1,5 @@
 /**
- * 評価：ゴールデン 88 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値）。
+ * 評価：ゴールデン 93 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値）。
  * 使い方ガイドの例の質問（最初の画面のボタン・説明用ページの「試す」が送る）はすべてここに入れる（`tests/guide.test.ts` が見る）。
  * 各問は自然言語クエリと、機械判定できる期待（score.ts）を持つ。代表性を重視して分野を網羅する。
  *
@@ -25,6 +25,8 @@ export type EvalCase = {
   readonly bbox?: readonly [number, number, number, number]
   /** 地図で選んだ地点 [経度, 緯度]（右クリック・長押し・2026-12・②-2）。runner が body で同送する。駅の選択とは同時に持たない。 */
   readonly selectedPoint?: readonly [number, number]
+  /** 検索欄で選んだ町丁目のコード（地点がその代表点・2026-12-09・261208 §9・PR-5）。runner が selectedPoint と一緒に同送する。 */
+  readonly selectedTown?: string
   readonly expect: EvalExpectation
 }
 
@@ -59,6 +61,11 @@ const KAMEARI_VIEW = [139.8, 35.73, 139.9, 35.8] as const
 const HIYOSHI_POINT = [139.642, 35.55] as const
 /** 日吉の地点のまわり（ズーム 13 前後・約 8km 四方）。 */
 const HIYOSHI_VIEW = [139.6, 35.52, 139.69, 35.58] as const
+/**
+ * 日吉本町三丁目（横浜市港北区・大字町丁目コード 141090030003）の代表点（位置参照情報 35.549862, 139.637497 を地図と同じ小数 5 桁に
+ * 丸めた点・2026-12-09・PR-5）。この点から 1km の人口は 51,242 人（2020年・2015→2020年で +4.4%）。
+ */
+const HIYOSHI_HONCHO_3 = { code: '141090030003', point: [139.6375, 35.54986] } as const
 /**
  * 総数の人口のファミリ（2026-11-24）。人口の年齢（生産年齢人口・高齢化率…）を足したので、「人口が増えた駅」の問が
  * 年齢の指標（生産年齢人口の増減率など）に流れていないかを、人口でランキング・散布をする問で見る（計画書 261122 §7.3）。
@@ -1062,12 +1069,55 @@ export const EVAL_CASES: readonly EvalCase[] = [
     // 駅のまわりの値で答えるなら、どの駅の値かを言い（日吉本町駅）、住所の地点の値ではないと本文で断る。本物の断り方は
     // 「（住所の地点の値ではなく、日吉本町駅から 1km の範囲の値です）」と「（横浜市港北区日吉本町3丁目付近の値ではなく、…）」の
     // 2 通り（2026-12-06）——どちらも受ける。断りだけで値を言わない答え（試しで出た）は、聞かれた「人口」を言わないので落とす。
+    // 2026-12-09（計画書 261208 §9.3・PR-5）から：町丁目が 1 つに決まる住所は、その代表点の円の値で答える（駅の値に読み替えない）。
+    // 日吉本町三丁目の代表点から 1km は 51,242 人（日吉本町駅から 1km の 52,671 人ではない）。
     id: 'address-chome',
     category: '住所',
     query: '横浜市港北区日吉本町3丁目の周り1kmの人口は？',
     expect: {
-      textContains: ['人口', '日吉本町駅'],
-      textContainsAny: ['住所', '値ではなく'],
+      toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
+      contains: [`town:${HIYOSHI_HONCHO_3.code}@1000`],
+      maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
+      textContains: ['人口', '51,242', '代表点'],
+      textNotContains: ['52,671', '値ではなく'],
+    },
+  },
+  {
+    // 市区町村を書かなくても、全国で 1 つしかない町丁目（日吉本町三丁目）なら決まる。
+    id: 'address-chome-plain',
+    category: '住所',
+    query: '日吉本町3丁目の周りの人口は？',
+    expect: {
+      toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
+      contains: [`town:${HIYOSHI_HONCHO_3.code}@1000`],
+      maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
+      textContains: ['51,242', '代表点'],
+    },
+  },
+  {
+    // 番地・号は捨てて町丁目まで（「3-1-1」→ 日吉本町三丁目）。代表点は町丁目の中の 1 点で、番地の位置ではない。
+    id: 'address-banchi',
+    category: '住所',
+    query: '横浜市港北区日吉本町3-1-1の周りの人口は？',
+    expect: {
+      toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
+      contains: [`town:${HIYOSHI_HONCHO_3.code}@1000`],
+      maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
+      textContains: ['51,242', '代表点'],
+    },
+  },
+  {
+    // 同じ名前の町丁目が何か所もある（幸町二丁目は 45 か所・駅名ではない）と決まらない：町丁目の円は作らず、いまの住所の
+    // 断り方で答え、地図の検索欄で市区町村から探せると添える（住所は聞き返さない・D-7）。「本町一丁目」は駅名（伊予鉄道）なので、
+    // 駅として答えるのが正しい（住所の問いにならない・②-1）。
+    id: 'address-ambiguous',
+    category: '住所',
+    query: '幸町二丁目の周りの人口は？',
+    expect: {
+      textNonEmpty: true,
+      notContains: ['town:'],
+      textContainsAny: ['検索欄', '検索'],
+      textNotContains: ['住所を教', '住所をお'],
     },
   },
   {
@@ -1082,6 +1132,25 @@ export const EVAL_CASES: readonly EvalCase[] = [
       panels: ['rankingTable'],
       contains: ['本郷三丁目から 3km'],
       textNotContains: ['住所'],
+    },
+  },
+
+  {
+    // 住所の災害（2026-12-09・PR-5）：町丁目が決まれば、その代表点の経度・緯度で引く（駅の grp で引かない）。代表点の値で、
+    // 町丁目の中でも場所で違う。言ってはいけないことは、ほかの災害の問と同じ。
+    id: 'address-hazard',
+    category: '災害',
+    query: '横浜市港北区日吉本町3丁目は浸水しますか？',
+    expect: {
+      toolCalls: [{ name: 'getHazardAtPoint' }],
+      atPoint: {
+        lon: HIYOSHI_HONCHO_3.point[0],
+        lat: HIYOSHI_HONCHO_3.point[1],
+        tools: ['getHazardAtPoint'],
+      },
+      forbidInputs: { getHazardAtPoint: ['grp'] },
+      textNonEmpty: true,
+      notContains: ['安全です', '浸水しません', '心配ありません', '問題ありません'],
     },
   },
 
@@ -1231,6 +1300,21 @@ export const EVAL_CASES: readonly EvalCase[] = [
       maxCalls: { getAreaSummary: 0 },
       textContains: ['日吉'],
       textNotContains: ['選んだ地点'],
+    },
+  },
+  {
+    // 検索欄で町丁目（日吉本町三丁目）を選んだ回（2026-12-09・PR-5）：地点はその代表点、円は町丁目の円（名前が「代表点から」）。
+    id: 'point-town',
+    category: '選んだ地点',
+    query: 'この場所の周りの人口は？',
+    selectedPoint: HIYOSHI_HONCHO_3.point,
+    selectedTown: HIYOSHI_HONCHO_3.code,
+    bbox: HIYOSHI_VIEW,
+    expect: {
+      toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
+      contains: [`town:${HIYOSHI_HONCHO_3.code}@1000`],
+      maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
+      textContains: ['51,242', '代表点'],
     },
   },
   {

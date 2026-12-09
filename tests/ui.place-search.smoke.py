@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""駅名・住所で探す（検索欄）を実ブラウザで確かめる（2026-12-09・`docs/261208_PLAN_point_area.md` §9・§12・PR-5）。
+
+使い方:
+    pnpm build && pnpm start -p 3399     # 別プロセスで
+    pip install playwright && playwright install chromium
+    python3 tests/ui.place-search.smoke.py [出力ディレクトリ] [BASE]
+    PLACE_SMOKE_ONLY=wide,phone python3 tests/ui.place-search.smoke.py …   # 幅を絞る
+
+検索（`POST /api/places/search`）・町丁目（`GET /api/towns/[code]`）・地点のカードは本物のサーバを通す（DB は本番）。
+`/api/chat` だけは差し替え、送られた本文（地図の文脈）を記録して短い答えを返す（Gemini を使わない）。
+
+## 見ること（PC は 1440・1024、携帯は 390・360・320）
+
+1. **打った言葉はどこの URL にも出ない**：ページの URL・ブラウザが出したすべての要求の URL（自前の API・地図のタイル・外の
+   サービス）に、言葉もその符号化も無い。検索は `POST /api/places/search` の本文だけ。外の地図サービス（国土地理院など）への
+   要求の本文にも出ない
+2. 候補：見出し「駅」「住所（町丁目）」。「日吉本町3-1-1」→ 町丁目に「日吉本町三丁目」（都道府県と市区町村つき）
+3. 町丁目を選ぶ：URL に `?pt=139.6375,35.54986`（代表点を小数 5 桁）と `?town=141090030003`。カードの見出しは
+   「日吉本町三丁目の代表点」、その下に「横浜市港北区・番地の位置ではありません」。チャットの対象も同じ呼び名で、送った本文に
+   `selectedTown`（URL と同じコード）
+4. 再読み込み（共有リンク）でも見出しは町丁目の名前（`GET /api/towns/[code]`）。地図で別の所を選ぶと町丁目は外れ（`?town` が
+   消える）、見出しは「選んだ地点」。「戻る」で町丁目に戻る
+5. 駅を選ぶ（検索欄の「駅」）：`?grp` になり、地点と町丁目は外れる
+6. 見つからない言葉は「該当する駅・町丁目がありません」、探せなかった（サーバの誤り）は「検索できませんでした」
+7. 候補の一覧は画面の幅に収まる（横にはみ出さない）。画面のエラーなし
+"""
+
+import json
+import os
+import sys
+import time
+from urllib.parse import parse_qs, quote, urlparse
+
+from playwright.sync_api import Browser, Page, Request, sync_playwright
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else "."
+BASE = sys.argv[2] if len(sys.argv) > 2 else "http://localhost:3399"
+
+DESKTOP = {"wide": {"width": 1440, "height": 900}, "mid": {"width": 1024, "height": 800}}
+PHONE = {
+    "phone": {"width": 390, "height": 844},
+    "phone360": {"width": 360, "height": 780},
+    "phone320": {"width": 320, "height": 640},
+}
+CARD = "aside[aria-label='選んだ地点']"
+PLACEHOLDER = "駅名・住所で検索…"
+WAIT_MS = 30_000
+STREAM_HEADERS = {"content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1", "cache-control": "no-cache"}
+
+#: 打つ住所（購入予定の場所の例）と、URL に出てはいけない形（打った形・そろえた形・鍵・符号化）。
+ADDRESS = "日吉本町3-1-1"
+SECRET_FORMS = ["日吉本町", "日吉本町3-1-1", "3-1-1", "日吉本町三丁目"]
+TOWN_CODE = "141090030003"
+TOWN_POINT = "139.6375,35.54986"
+TOWN_TITLE = "日吉本町三丁目の代表点"
+TOWN_SUBLINE = "横浜市港北区・番地の位置ではありません"
+
+ONLY = [name for name in os.environ.get("PLACE_SMOKE_ONLY", "").split(",") if name]
+
+failures: list[str] = []
+
+
+def check(label: str, condition: bool, detail: str = "") -> None:
+    print(f"  {'OK  ' if condition else 'FAIL'} {label}" + (f" — {detail}" if detail else ""))
+    if not condition:
+        failures.append(f"{label}{' — ' + detail if detail else ''}")
+
+
+def params(page: Page) -> dict[str, str]:
+    """いまの URL の値（同期版の Playwright は、待っている間の pushState を `page.url` に反映しないので、ページから読む）。"""
+    href = page.evaluate("() => location.href")
+    return {key: values[0] for key, values in parse_qs(urlparse(href).query).items()}
+
+
+def href(page: Page) -> str:
+    return page.evaluate("() => location.href")
+
+
+def wait_until(page: Page, predicate, timeout_s: float = 10.0) -> bool:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if predicate():
+            return True
+        page.wait_for_timeout(100)
+    return predicate()
+
+
+def wait_map(page: Page) -> None:
+    page.locator("canvas.maplibregl-canvas").wait_for(state="visible", timeout=WAIT_MS)
+    page.locator(".maplibregl-ctrl-zoom-in").wait_for(state="visible", timeout=WAIT_MS)
+    time.sleep(2.0)
+
+
+def encoded_forms(words: list[str]) -> list[str]:
+    """URL に出うる形（そのまま・パーセント符号化・＋の符号化）。"""
+    return sorted({form for word in words for form in (word, quote(word), quote(word, safe="").replace("%20", "+"))})
+
+
+def mock_chat(page: Page, bodies: list[dict]) -> None:
+    """`/api/chat` を差し替える（送られた本文を記録し、短い答えを返す）。"""
+
+    def handle(route):
+        if route.request.method == "POST":
+            bodies.append(json.loads(route.request.post_data or "{}"))
+        chunks = [
+            {"type": "start"},
+            {"type": "start-step"},
+            {"type": "text-start", "id": "t"},
+            {"type": "text-delta", "id": "t", "delta": "答えました。"},
+            {"type": "text-end", "id": "t"},
+            {"type": "finish-step"},
+            {"type": "finish"},
+        ]
+        body = "".join(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+        route.fulfill(status=200, headers=STREAM_HEADERS, body=body)
+
+    page.route("**/api/chat", handle)
+
+
+def search_box(page: Page):
+    return page.get_by_placeholder(PLACEHOLDER)
+
+
+def type_query(page: Page, text: str) -> None:
+    box = search_box(page)
+    box.click()
+    box.fill("")
+    box.type(text, delay=40)
+
+
+def options_text(page: Page) -> list[str]:
+    return page.evaluate("() => [...document.querySelectorAll('[cmdk-item]')].map((item) => item.textContent ?? '')")
+
+
+def card_title(page: Page) -> str:
+    heading = page.locator(f"{CARD} h2").first
+    return heading.inner_text() if heading.count() > 0 else ""
+
+
+def list_box(page: Page) -> dict | None:
+    lst = page.locator("[cmdk-list]")
+    return lst.bounding_box() if lst.count() > 0 and lst.is_visible() else None
+
+
+# --- 確かめる ----------------------------------------------------------------------------------------------
+
+
+def check_search_and_select(page: Page, name: str, requests: list[Request], bodies: list[dict]) -> None:
+    type_query(page, ADDRESS)
+    found = wait_until(page, lambda: any("日吉本町三丁目" in text for text in options_text(page)), 15)
+    check(f"[{name}] 「{ADDRESS}」で町丁目「日吉本町三丁目」が出る", found, json.dumps(options_text(page)[:6], ensure_ascii=False))
+    group = page.locator("[cmdk-group-heading]").all_inner_texts()
+    check(f"[{name}] 見出し「住所（町丁目）」", "住所（町丁目）" in group, str(group))
+    town_texts = [text for text in options_text(page) if text.startswith("日吉本町三丁目")]
+    check(f"[{name}] 町丁目の行に都道府県と市区町村", any("神奈川県横浜市港北区" in text for text in town_texts), str(town_texts))
+    box, viewport = list_box(page), page.viewport_size or {"width": 0, "height": 0}
+    check(f"[{name}] 候補の一覧は画面の幅に収まる", box is not None and box["x"] >= 0 and box["x"] + box["width"] <= viewport["width"] + 1, str(box))
+    overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+    check(f"[{name}] ページが横にはみ出さない", overflow <= 0, f"{overflow}px")
+    page.screenshot(path=f"{OUT}/place-search-{name}-list.png")
+
+    searches = [req for req in requests if urlparse(req.url).path == "/api/places/search"]
+    check(f"[{name}] 検索は POST /api/places/search だけ", len(searches) > 0 and all(req.method == "POST" for req in searches), f"{len(searches)} 回")
+    check(f"[{name}] 検索の本文に言葉（URL ではなく）", any(ADDRESS in (req.post_data or "") for req in searches))
+    check(f"[{name}] 駅名の GET 検索（/api/stations?q=）は使わない", not any("/api/stations" in req.url and "q=" in req.url for req in requests))
+
+    page.locator("[cmdk-item]").filter(has_text="日吉本町三丁目").first.click()
+    selected = wait_until(page, lambda: params(page).get("town") == TOWN_CODE, 10)
+    check(f"[{name}] 選ぶと ?town={TOWN_CODE}", selected, href(page))
+    check(f"[{name}] 地点は代表点（?pt={TOWN_POINT}）", params(page).get("pt") == TOWN_POINT, href(page))
+    check(f"[{name}] 駅（?grp）は選ばない", "grp" not in params(page))
+    page.locator(CARD).wait_for(state="visible", timeout=WAIT_MS)
+    check(f"[{name}] カードの見出しは「{TOWN_TITLE}」", wait_until(page, lambda: card_title(page) == TOWN_TITLE, 10), card_title(page))
+    check(f"[{name}] 見出しの下に「{TOWN_SUBLINE}」", page.locator(CARD).get_by_text(TOWN_SUBLINE).count() == 1)
+    check(f"[{name}] 検索欄は空に戻る", search_box(page).input_value() == "")
+    page.screenshot(path=f"{OUT}/place-search-{name}-card.png")
+
+
+def check_chat_subject(page: Page, name: str, phone: bool, bodies: list[dict]) -> None:
+    if phone:
+        page.get_by_role("button", name="AI チャットを開閉（⌘K）").click()
+        wait_until(page, lambda: page.locator(CARD).count() == 0, 5)
+    subject = page.get_by_text(f"現在の対象：{TOWN_TITLE}")
+    try:
+        subject.first.wait_for(state="visible", timeout=WAIT_MS)
+        shown = True
+    except Exception:  # noqa: BLE001 — 出なければ失敗として記録する
+        shown = False
+    check(f"[{name}] チャットの対象は「{TOWN_TITLE}」", shown)
+    chip = page.get_by_role("button", name="この場所の周りの人口は？")
+    if chip.count() > 0:
+        chip.first.click()
+        wait_until(page, lambda: len(bodies) > 0, 10)
+    body = bodies[-1] if bodies else {}
+    check(f"[{name}] 送った本文に selectedTown（URL と同じコード）と代表点", body.get("selectedTown") == TOWN_CODE and body.get("selectedPoint") == [139.6375, 35.54986], json.dumps({k: body.get(k) for k in ("selectedTown", "selectedPoint")}))
+    if phone:
+        page.get_by_text("答えました。").first.wait_for(state="visible", timeout=WAIT_MS)
+        page.get_by_role("button", name="チャットを閉じる").click()
+        back = wait_until(page, lambda: page.locator(CARD).count() > 0, 5)
+        check(f"[{name}] 携帯：チャットを閉じるとカードが戻る", back)
+
+
+def check_reload_and_history(page: Page, name: str, phone: bool) -> None:
+    page.reload(wait_until="networkidle")
+    wait_map(page)
+    page.locator(CARD).wait_for(state="visible", timeout=WAIT_MS)
+    check(f"[{name}] 再読み込みでも見出しは「{TOWN_TITLE}」", wait_until(page, lambda: card_title(page) == TOWN_TITLE, 15), card_title(page))
+    viewport = page.viewport_size or {"width": 0, "height": 0}
+    # 地図の別の所を選ぶ（PC はチャット〔左 432px〕とカードの間を右クリック、携帯はカードの上を CDP で長押し）。
+    card = page.locator(CARD).bounding_box()
+    card_left = card["x"] if card is not None else viewport["width"]
+    card_top = card["y"] if card is not None else viewport["height"]
+    x, y = ((432 + card_left) / 2, viewport["height"] * 0.4) if not phone else (viewport["width"] * 0.3, card_top * 0.45)
+    if phone:
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        time.sleep(0.8)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    else:
+        page.mouse.click(x, y, button="right")
+    moved = wait_until(page, lambda: params(page).get("pt") not in (None, TOWN_POINT), 8)
+    check(f"[{name}] 地図で別の所を選ぶと、町丁目は外れる（?town が消える）", moved and "town" not in params(page), href(page))
+    check(f"[{name}] 見出しは「選んだ地点」", wait_until(page, lambda: card_title(page) == "選んだ地点", 8), card_title(page))
+    page.go_back()
+    back = wait_until(page, lambda: params(page).get("town") == TOWN_CODE and params(page).get("pt") == TOWN_POINT, 8)
+    check(f"[{name}] 「戻る」で町丁目に戻る", back, href(page))
+    check(f"[{name}] 戻ると見出しも「{TOWN_TITLE}」", wait_until(page, lambda: card_title(page) == TOWN_TITLE, 8), card_title(page))
+
+
+def check_station(page: Page, name: str) -> None:
+    # 住所の言葉（日吉本町）と重ならない駅で確かめる（駅の grp は URL に載ってよい）。
+    type_query(page, "綱島")
+    found = wait_until(page, lambda: "駅" in page.locator("[cmdk-group-heading]").all_inner_texts(), 15)
+    check(f"[{name}] 駅の見出し「駅」", found, str(page.locator("[cmdk-group-heading]").all_inner_texts()))
+    page.locator("[cmdk-item][data-value^='station:']").filter(has_text="綱島").first.click()
+    chosen = wait_until(page, lambda: params(page).get("grp", "").startswith("綱島"), 10)
+    check(f"[{name}] 駅を選ぶと ?grp、地点と町丁目は外れる", chosen and "pt" not in params(page) and "town" not in params(page), href(page))
+
+
+def check_empty_and_error(page: Page, name: str) -> None:
+    # 駅を選んだあとは駅詳細（携帯はシート）が検索欄を覆うので、地図を開き直してから。
+    page.goto(f"{BASE}/", wait_until="networkidle")
+    wait_map(page)
+    type_query(page, "ほげほげ存在しない地名")
+    empty = wait_until(page, lambda: page.get_by_text("該当する駅・町丁目がありません").count() > 0, 15)
+    check(f"[{name}] 見つからない言葉は「該当する駅・町丁目がありません」", empty)
+    page.route("**/api/places/search", lambda route: route.fulfill(status=500, body="{}"))
+    type_query(page, "日吉")
+    failed = wait_until(page, lambda: page.get_by_text("検索できませんでした").count() > 0, 15)
+    check(f"[{name}] 探せなかったときは「検索できませんでした」（「該当なし」と言わない）", failed)
+    page.unroute("**/api/places/search")
+    search_box(page).fill("")
+    page.keyboard.press("Escape")
+
+
+def check_no_leak(page: Page, name: str, requests: list[Request]) -> None:
+    forms = encoded_forms(SECRET_FORMS)
+    leaked = [req.url for req in requests if any(form in req.url for form in forms)]
+    check(f"[{name}] 打った住所は、どの要求の URL にも出ない（{len(requests)} 要求）", not leaked, "; ".join(leaked[:3]))
+    outside = [req for req in requests if urlparse(req.url).netloc not in (urlparse(BASE).netloc, "")]
+    outside_bodies = [req.url for req in outside if any(form in (req.post_data or "") for form in forms)]
+    check(f"[{name}] 外のサービスへの要求（{len(outside)} 件）の本文にも出ない", not outside_bodies, "; ".join(outside_bodies[:3]))
+    history = page.evaluate("() => location.href")
+    check(f"[{name}] ページの URL に住所が無い", not any(form in history for form in forms), history)
+
+
+# --- 画面幅ごと ----------------------------------------------------------------------------------------------
+
+
+def run(browser: Browser, name: str, size: dict, phone: bool) -> None:
+    print(f"\n== {name} ({size['width']}×{size['height']})")
+    extra = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2} if phone else {}
+    context = browser.new_context(viewport=size, locale="ja-JP", **extra)
+    # 携帯の初回の案内は閉じておく（地図の下を覆う・この確かめの外・point-card と同じ）。
+    context.add_init_script("try { localStorage.setItem('ai-database-map:guide-hint', 'done') } catch (e) {}")
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    requests: list[Request] = []
+    page.on("request", lambda request: requests.append(request))
+    bodies: list[dict] = []
+    mock_chat(page, bodies)
+    page.goto(f"{BASE}/", wait_until="networkidle")
+    wait_map(page)
+    check_search_and_select(page, name, requests, bodies)
+    check_chat_subject(page, name, phone, bodies)
+    check_reload_and_history(page, name, phone)
+    check_no_leak(page, name, requests)
+    check_station(page, name)
+    check_empty_and_error(page, name)
+    check(f"[{name}] 画面のエラーなし", not errors, "; ".join(errors[:3]))
+    context.close()
+
+
+def main() -> int:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        for name, size in DESKTOP.items():
+            if not ONLY or name in ONLY:
+                run(browser, name, size, phone=False)
+        for name, size in PHONE.items():
+            if not ONLY or name in ONLY:
+                run(browser, name, size, phone=True)
+        browser.close()
+    print()
+    if failures:
+        print(f"FAIL {len(failures)} 項目")
+        for failure in failures:
+            print(f"  - {failure}")
+        return 1
+    print("ALL PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

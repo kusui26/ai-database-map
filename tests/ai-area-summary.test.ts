@@ -58,6 +58,7 @@ const db = vi.hoisted(() => ({
   datasetRows: vi.fn(),
   stationByGrp: vi.fn(),
   pointMeshValues: vi.fn(),
+  townsByCodes: vi.fn(),
 }))
 
 vi.mock('@/db/queries', async (importOriginal) => {
@@ -104,6 +105,8 @@ beforeEach(() => {
     const values = valuesFor(key, filter)
     return { stationCount: values.length, values }
   })
+  // 町丁目の無いエリアは空の並びで呼ぶ（本物は DB を引かずに空を返す）
+  db.townsByCodes.mockResolvedValue([])
 })
 
 afterEach(() => {
@@ -544,6 +547,51 @@ describe('地点の周り（アプリのチャットの here・MCP の point・2
     expect(llmOf(forLlm).nameNotes).toEqual([
       `地点からの距離は 100m〜20km なので、${label} にしました。`,
     ])
+  })
+
+  it('町丁目の代表点の回（townCode）は町丁目の円（town:コード@m）。名前は「日吉本町三丁目の代表点から 1km」・出典に位置参照情報（2026-12-09・PR-5）', async () => {
+    db.townsByCodes.mockResolvedValue([
+      {
+        code: '141090030003',
+        prefName: '神奈川県',
+        muniCode: '14109',
+        muniName: '横浜市港北区',
+        name: '日吉本町三丁目',
+        lon: 139.637497,
+        lat: 35.549862,
+      },
+    ])
+    const town: SelectedPoint = {
+      point: { lon: 139.6375, lat: 35.54986 },
+      radiusM: 1000,
+      townCode: '141090030003',
+    }
+    const { effects, forLlm } = await runHere({ areas: [{ here: true, withinM: 2000 }] }, town)
+    expect(db.townsByCodes).toHaveBeenCalledWith(['141090030003'])
+    expect(db.pointMeshValues).toHaveBeenCalledWith(139.6375, 35.54986, 2000)
+    const llm = llmOf(forLlm)
+    expect(llm.areas).toEqual([
+      expect.objectContaining({
+        area: 'town:141090030003@2000',
+        name: '日吉本町三丁目の代表点から 2km',
+      }),
+    ])
+    expect(llm.answerGuide).toBe(
+      `${pointAnswerLeadJa('日吉本町三丁目の代表点から 2km')}${AREA_SUMMARY_ANSWER_GUIDE_JA}`,
+    )
+    const response = areaEffectOf(effects).response
+    expect(response.areas[0]?.ref).toBe('town:141090030003@2000')
+    expect(response.sources.some((each) => each.source.startsWith('位置参照情報 国土交通省'))).toBe(
+      true,
+    )
+  })
+
+  it('町丁目の無い地点の回（townCode が無い・null）は、地点の円のまま', async () => {
+    const { forLlm } = await runHere({ areas: [{ here: true }] }, { ...HERE, townCode: null })
+    expect(llmOf(forLlm).areas).toEqual([
+      expect.objectContaining({ area: 'point:139.642,35.55@1000', name: '選んだ地点から 1km' }),
+    ])
+    expect(db.townsByCodes).not.toHaveBeenCalledWith(['141090030003'])
   })
 
   it('地点を選んでいない回（文脈に地点が無い）の here は、理由を返して集計しない', async () => {

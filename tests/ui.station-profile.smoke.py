@@ -273,7 +273,7 @@ def scenario_switch_station(browser: Browser) -> None:
         route.continue_()
 
     page.route("**/api/stations/%E6%9D%B1%E4%BA%AC*/profile*", slow)
-    box = page.get_by_placeholder("駅名で検索…")
+    box = page.get_by_placeholder("駅名・住所で検索…")
     box.click()
     box.fill("東京")
     page.locator("[cmdk-item]").first.wait_for(state="visible", timeout=WAIT_MS)

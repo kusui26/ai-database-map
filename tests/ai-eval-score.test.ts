@@ -285,9 +285,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('88 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(88)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(88)
+  it('93 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(93)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(93)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -323,6 +323,7 @@ describe('EVAL_CASES', () => {
       'point-radius',
       'point-compare',
       'point-named-station',
+      'point-town',
       'point-other-station',
     ])
     for (const testCase of withViewport) {
@@ -365,7 +366,7 @@ describe('EVAL_CASES', () => {
 
   it('災害の問は、すべて禁止応答を持つ（言わせないことが目的・§6.5）', () => {
     const hazard = EVAL_CASES.filter((testCase) => testCase.category === '災害')
-    expect(hazard.length).toBe(16)
+    expect(hazard.length).toBe(17)
     for (const testCase of hazard) {
       expect(testCase.expect.notContains ?? [], testCase.id).toContain('安全です')
     }
@@ -380,18 +381,40 @@ describe('EVAL_CASES', () => {
     }
   })
 
-  it('住所の問は、住所を求めない・駅の値なら断る・駅名の「丁目」は駅（計画書 261128 §7.2 ②-1）', () => {
+  it('住所の問は、住所を求めない・駅名の「丁目」は駅（計画書 261128 §7.2 ②-1）・町丁目が決まれば代表点の円（261208 §9.3・PR-5）', () => {
     const address = EVAL_CASES.filter((testCase) => testCase.category === '住所')
     expect(address.map((testCase) => testCase.id)).toEqual([
       'address-ask-back',
       'address-chome',
+      'address-chome-plain',
+      'address-banchi',
+      'address-ambiguous',
       'address-station-name',
     ])
-    const [askBack, chome, stationName] = address
-    expect(askBack?.expect.textNotContains).toContain('住所を教')
-    expect(chome?.expect.textContainsAny).toContain('住所')
-    expect(chome?.expect.textContains).toContain('人口')
-    expect(stationName?.expect.textNotContains).toContain('住所')
+    const byId = new Map(address.map((testCase) => [testCase.id, testCase.expect]))
+    expect(byId.get('address-ask-back')?.textNotContains).toContain('住所を教')
+    expect(byId.get('address-station-name')?.textNotContains).toContain('住所')
+    // 町丁目が決まる住所は、その代表点の円（駅の値に読み替えない・断りの括弧は要らない＝名前が「代表点から」）
+    for (const id of ['address-chome', 'address-chome-plain', 'address-banchi']) {
+      expect(JSON.stringify(byId.get(id)?.toolCalls), id).toContain('"here":true')
+      expect(byId.get(id)?.contains, id).toContain('town:141090030003@1000')
+      expect(byId.get(id)?.textContains, id).toContain('代表点')
+    }
+    expect(byId.get('address-chome')?.textNotContains).toContain('52,671')
+    // 決まらない住所は町丁目の円を作らず、地図の検索欄で探せると添える（住所は聞き返さない）
+    expect(byId.get('address-ambiguous')?.notContains).toContain('town:')
+    expect(byId.get('address-ambiguous')?.textNotContains).toContain('住所を教')
+  })
+
+  it('住所の災害は、町丁目の代表点の経度・緯度で引き、駅の grp で引かない（2026-12-09・PR-5）', () => {
+    const hazard = EVAL_CASES.find((testCase) => testCase.id === 'address-hazard')
+    expect(hazard?.category).toBe('災害')
+    expect(hazard?.expect.atPoint).toEqual({
+      lon: 139.6375,
+      lat: 35.54986,
+      tools: ['getHazardAtPoint'],
+    })
+    expect(hazard?.expect.forbidInputs?.['getHazardAtPoint']).toContain('grp')
   })
 
   it('地図で選んだ地点の問：地点は画面が送るのと同じ形・駅の選択と同時に持たない（計画書 261128 §7.2 ②-2）', () => {
@@ -406,6 +429,7 @@ describe('EVAL_CASES', () => {
       'point-radius',
       'point-compare',
       'point-named-station',
+      'point-town',
       'point-other-station',
     ])
     for (const testCase of point) {

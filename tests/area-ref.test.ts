@@ -107,10 +107,10 @@ describe('エリアの文字列を読む・書く', () => {
     ['bbox:139.55,35.40,139.72', '範囲は「西,南,東,北」の 4 つの数'],
     ['bbox:139.55,,139.72,35.53', '範囲は「西,南,東,北」の 4 つの数'],
     ['bbox:200,35,201,36', '範囲は「西,南,東,北」の 4 つの数'],
-    ['JP', '頭は jp・pref・muni・line・near・point・bbox のどれか'],
-    ['city:14100', '頭は jp・pref・muni・line・near・point・bbox のどれか'],
-    ['constructor:x', '頭は jp・pref・muni・line・near・point・bbox のどれか'],
-    ['', '頭は jp・pref・muni・line・near・point・bbox のどれか'],
+    ['JP', '頭は jp・pref・muni・line・near・point・town・bbox のどれか'],
+    ['city:14100', '頭は jp・pref・muni・line・near・point・town・bbox のどれか'],
+    ['constructor:x', '頭は jp・pref・muni・line・near・point・town・bbox のどれか'],
+    ['', '頭は jp・pref・muni・line・near・point・town・bbox のどれか'],
   ])('%s は読まない（%s）', (text, why) => {
     const reason = reasonOf(text)
     expect(reason).toContain(why)
@@ -257,6 +257,61 @@ describe('地点から N m（point:経度,緯度@m・2026-12-09・計画書 2612
       `in_lon between ${west} and ${east} and in_lat between ${south} and ${north}`,
     )
     expect(sql).toContain(`in_radius_m between ${POINT_MIN_RADIUS_M} and ${POINT_MAX_RADIUS_M}`)
+  })
+})
+
+describe('町丁目の代表点から N m（town:大字町丁目コード@m・2026-12-09・計画書 261208 §9・PR-5）', () => {
+  it('読んで書くと同じ（コード 12 桁・半径は地点と同じ 100〜20,000m）', () => {
+    expect(refOf('town:141090030003@1000')).toEqual({
+      type: 'town',
+      code: '141090030003',
+      withinM: 1000,
+    })
+    expect(formatAreaRef(refOf('town:141090030003@1000'))).toBe('town:141090030003@1000')
+    expect(refOf(`town:141090030003@${POINT_MIN_RADIUS_M}`)).toMatchObject({
+      withinM: POINT_MIN_RADIUS_M,
+    })
+    expect(refOf(`town:141090030003@${POINT_MAX_RADIUS_M}`)).toMatchObject({
+      withinM: POINT_MAX_RADIUS_M,
+    })
+    expect(refOf('town:141090030003@800')).toMatchObject({ withinM: 800 })
+  })
+
+  it.each([
+    ['town:14109003000@1000', '町丁目は「大字町丁目コード 12 桁＠m」'],
+    ['town:1410900300031@1000', '町丁目は「大字町丁目コード 12 桁＠m」'],
+    ['town:14109003000a@1000', '町丁目は「大字町丁目コード 12 桁＠m」'],
+    ['town:141090030003', '町丁目は「大字町丁目コード 12 桁＠m」'],
+    ['town:141090030003@1000@2', '町丁目は「大字町丁目コード 12 桁＠m」'],
+    ['town:@1000', '町丁目は「大字町丁目コード 12 桁＠m」'],
+    [`town:141090030003@${POINT_MIN_RADIUS_M - 1}`, '距離は 100〜20000 m'],
+    [`town:141090030003@${POINT_MAX_RADIUS_M + 1}`, '距離は 100〜20000 m'],
+    ['town:141090030003@1000.5', '距離は 100〜20000 m'],
+  ])('%s は読まない（%s）', (text, why) => {
+    const reason = reasonOf(text)
+    expect(reason).toContain(why)
+    expect(reason).toContain(AREA_REF_FORMATS_JA.join('／'))
+  })
+
+  it('書き方の一覧に町丁目がある（例は読める）', () => {
+    const example = AREA_REF_FORMATS_JA.find((format) => format.startsWith('town:'))?.split('（')[0]
+    expect(example).toBe('town:141090030003@1000')
+    expect(example === undefined ? false : parseAreaRef(example).ok).toBe(true)
+  })
+
+  it('同じ町丁目を 2 度書くと断る・半径が違えば別のエリア', () => {
+    expect(parseAreaRefs(['town:141090030003@1000', 'town:141090030003@1000']).ok).toBe(false)
+    expect(parseAreaRefs(['town:141090030003@1000', 'town:141090030003@2000']).ok).toBe(true)
+  })
+
+  it('回数の上限は町丁目にも掛ける（中身は地点の円と同じく、その場で数える）', () => {
+    expect(isPointAreaRef('town:141090030003@1000')).toBe(true)
+    expect(isPointAreaRef('town:141090030003@50')).toBe(false)
+    expect(isPointAreaRef('town:abc@1000')).toBe(false)
+  })
+
+  it('区域の値を DB で引く鍵は無い（地点の円と同じ）', () => {
+    expect(areaKeyOf(refOf('town:141090030003@1000'))).toBeNull()
   })
 })
 

@@ -17,12 +17,17 @@
  * - 広い画面：駅詳細と同じ右の枠（駅と地点は同時に選ばない・`useMapUrlState.ts`）。高さは中身まで
  * - 携帯：地図の下に重ねるカード（地図は触れたまま・選び直せる）。**チャットを開いている間は隠す**——チャットのシートと
  *   下で重なる。地点は選んだままで、チャットは「現在の対象：選んだ地点」として AI に渡す
+ *
+ * **検索欄で住所（町丁目）を選んだとき**（2026-12-09・`docs/261208_PLAN_point_area.md` §9・PR-5）：地点はその町丁目の代表点で、
+ * 見出しを「日吉本町三丁目の代表点」とし、「番地の位置ではありません」と添える（代表点は町丁目の中の 1 点で、中央とは限らない）。
+ * 「このまわり」は町丁目の円（`area=town:コード@半径`・名前は「日吉本町三丁目の代表点から 1km」）。値は地点の円と同じ。
  */
 
 import { type ReactNode } from 'react'
 import { formatAreaRef } from '@/shared/area-ref'
 import { NO_COLORING, PANEL_WIDTH_CSS, type RadiusM } from '@/shared/constants'
 import { MAP_POINT_LABEL_JA, type MapPoint } from '@/shared/map-point'
+import { townPointLabelJa, type Town } from '@/shared/town'
 import { type NearbyStation } from '@/shared/nearby-stations'
 import {
   hazardCardPanel,
@@ -46,6 +51,7 @@ import { useChatStore } from '@/stores/chatStore'
 import { messageJaOf } from '@/lib/fetch-json'
 import { cn } from '@/lib/utils'
 import { useNearbyStations } from './useNearbyStations'
+import { labeledTown, useTown } from './useTown'
 
 /** 近くの駅の段の題と、その添え書き（距離の測り方）。 */
 export const NEARBY_TITLE_JA = '近くの駅'
@@ -64,6 +70,8 @@ export const AROUND_MORE_JA = 'くわしく'
  * AI が同じ地点を引くときの呼び名は「選んだ地点」のまま（チャットの中では、どの地点かを言う必要がある）。
  */
 export const POINT_HAZARD_PLACE_JA = 'この地点'
+/** 町丁目の代表点のカードの添え書き（代表点は町丁目の中の 1 点・番地や建物の位置ではない）。 */
+export const TOWN_POINT_NOTE_JA = '番地の位置ではありません'
 
 function CloseButton({ onClick }: { onClick: () => void }) {
   return (
@@ -179,14 +187,20 @@ function AroundLines({ around, stale }: { around: PointCardAround; stale: boolea
  */
 function AroundSection({
   point,
+  town,
   radiusM,
   onOpenFigure,
 }: {
   point: MapPoint
+  town: Town | null
   radiusM: RadiusM
   onOpenFigure: (ref: string) => void
 }) {
-  const ref = formatAreaRef({ type: 'point', point, withinM: radiusM })
+  // 町丁目の代表点なら町丁目の円（名前が「◯◯の代表点から 1km」になる・値は地点の円と同じ）。
+  const ref =
+    town === null
+      ? formatAreaRef({ type: 'point', point, withinM: radiusM })
+      : formatAreaRef({ type: 'town', code: town.code, withinM: radiusM })
   const { summary, latest, error } = useAreaSummary(
     { areas: [ref], radiusM, colorBy: NO_COLORING },
     true,
@@ -245,15 +259,32 @@ function HazardSection({ point }: { point: MapPoint }) {
   )
 }
 
+/** カードの見出し（町丁目の代表点なら町丁目の名前と、市区町村・番地の位置ではないこと）。 */
+function PointHeading({ town }: { town: Town | null }) {
+  if (town === null) {
+    return <h2 className="text-base font-bold text-slate-900">{MAP_POINT_LABEL_JA}</h2>
+  }
+  return (
+    <div className="min-w-0">
+      <h2 className="truncate text-base font-bold text-slate-900">{townPointLabelJa(town)}</h2>
+      <p className={`text-[11px] text-slate-500 ${PHRASE_WRAP_CLASS}`}>
+        {town.municipalityJa}・{TOWN_POINT_NOTE_JA}
+      </p>
+    </div>
+  )
+}
+
 /** カードの中身（広い画面・携帯で共通）。 */
 function PointBody({
   point,
+  town,
   radiusM,
   onClose,
   onOpenStation,
   onOpenFigure,
 }: {
   point: MapPoint
+  town: Town | null
   radiusM: RadiusM
   onClose: () => void
   onOpenStation: (grp: string) => void
@@ -262,12 +293,12 @@ function PointBody({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-2">
-        <h2 className="text-base font-bold text-slate-900">{MAP_POINT_LABEL_JA}</h2>
+        <PointHeading town={town} />
         <CloseButton onClick={onClose} />
       </header>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
         <NearbySection point={point} onOpen={onOpenStation} />
-        <AroundSection point={point} radiusM={radiusM} onOpenFigure={onOpenFigure} />
+        <AroundSection point={point} town={town} radiusM={radiusM} onOpenFigure={onOpenFigure} />
         <HazardSection point={point} />
       </div>
     </div>
@@ -275,7 +306,9 @@ function PointBody({
 }
 
 export function PointCard() {
-  const { point, setPoint, setGrp, radiusM } = useMapUrlState()
+  const { point, town: townCode, setPoint, setGrp, radiusM } = useMapUrlState()
+  // 町丁目の名前は、地点がその代表点のときだけ付ける（`useTown.ts`）。
+  const town = labeledTown(useTown(townCode), point)
   const { openFigure } = useFigureUrl()
   const isDesktop = useIsDesktop()
   const chatOpen = useChatStore((state) => state.open)
@@ -285,9 +318,10 @@ export function PointCard() {
 
   const body = (
     <PointBody
-      // 地点が替わったら中身を作り直す（前の地点の駅・まわり・災害を、新しい地点の見出しの下に残さない）。
-      key={`${point.lon},${point.lat}`}
+      // 地点か町丁目が替わったら中身を作り直す（前の地点の駅・まわり・災害を、新しい地点の見出しの下に残さない）。
+      key={`${point.lon},${point.lat},${town?.code ?? ''}`}
       point={point}
+      town={town}
       radiusM={radiusM}
       onClose={() => setPoint(null)}
       onOpenStation={(grp) => setGrp(grp)}

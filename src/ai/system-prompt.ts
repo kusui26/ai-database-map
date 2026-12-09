@@ -18,6 +18,7 @@
 import { distanceLabel, RADII_M, radiusLabel } from '@/shared/constants'
 import { MAP_POINT_LABEL_JA, type MapPoint } from '@/shared/map-point'
 import { type NearbyStation } from '@/shared/nearby-stations'
+import { townPointLabelJa, type Town } from '@/shared/town'
 import { type MapView, wardOfView } from './area/map-view'
 import { systemCatalogSummary } from './catalog-digest'
 
@@ -199,6 +200,59 @@ export function pointContextPrompt(
   ].join('\n')
 }
 
+/** 町丁目の代表点の文脈が、どこから来たか（検索欄で選んだ町丁目・問いの住所が決まった町丁目）。 */
+export type TownSource = 'search' | 'question'
+
+/** 災害の行（地点の節と同じ道具・同じ渡し方。町丁目の代表点は、代表点の値だと添える）。 */
+function townHazardLine(point: MapPoint, placeJa: string): string {
+  const { lon, lat } = point
+  return `- 災害（浸水・土砂災害・避難場所・逃げる方向）は、getHazardAtPoint・findEvacuationSites・findEscapeDirection に lon=${lon}・lat=${lat}・placeJa="${placeJa}" を直接渡す（代表点の値で、町丁目の中でも場所で違う）。`
+}
+
+/** 住所の問いの回の、住所の周りの値の 1 行（`POINT_AREA_LINE_JA` と同じ道具・同じ渡し方）。 */
+export const ADDRESS_AREA_LINE_JA =
+  '- 住所の周りの人口・年齢（高齢化率など）・将来の人口は、getAreaSummary に areas:[{here:true}] を渡す（この代表点から地図の半径の円の値。住所の市区町村は here に含まれるので、同じエリアに municipality を書かない。半径を言われたら withinM も）。'
+
+/**
+ * 町丁目の代表点を「選んだ地点」として渡す回の節（2026-12-09・`docs/261208_PLAN_point_area.md` §9・PR-5）。
+ *
+ * - 検索欄で町丁目を選んだ回（`search`）：地点の節（`pointContextPrompt`）と同じ見出し・同じ決まり（「ここ」はこの代表点）。
+ *   地点の周りの値の 1 行は、地点の回と同じく見せる回だけ（`aroundShown`・駅を名前で聞く問いには見せない）
+ * - 問いの住所が町丁目に決まった回（`question`）：住所の節。住所の周りの値の 1 行はいつも（問いがその住所を聞いている）。
+ *   住所の断り方（`addressQuestionPrompt`）は要らない——円の名前が「◯◯の代表点から 1km」と言う
+ *
+ * 代表点は町丁目の中の 1 点で、番地の位置ではない（製品仕様）。災害も代表点で引き、代表点の値だと添える。
+ */
+export function townContextPrompt(
+  town: Pick<Town, 'nameJa' | 'municipalityJa'>,
+  point: MapPoint,
+  stations: readonly NearbyStation[],
+  source: TownSource,
+  aroundShown: boolean,
+): string {
+  const { lon, lat } = point
+  const placeJa = townPointLabelJa(town)
+  const where = `経度 ${lon}・緯度 ${lat}・呼び名「${placeJa}」`
+  if (source === 'question') {
+    return [
+      '',
+      '# 質問の住所（重要）',
+      `この質問の住所は、町丁目「${town.municipalityJa}${town.nameJa}」と分かりました。代表点（${where}）は町丁目の中の 1 点で、番地の位置ではありません。${nearbyStationsText(stations)}`,
+      ADDRESS_AREA_LINE_JA,
+      townHazardLine(point, placeJa),
+      '- 住所を聞き返さない（町丁目まで分かっている）。',
+    ].join('\n')
+  }
+  return [
+    '',
+    '# 現在の地図の状態（重要）',
+    `ユーザーは住所の検索で町丁目「${town.municipalityJa}${town.nameJa}」を選んでいます。地図の地点はその代表点（${where}）で、町丁目の中の 1 点です（番地の位置ではない）。${nearbyStationsText(stations)}`,
+    '- 「ここ」「この場所」「この地点」や、場所を省いた質問は、**この代表点**を指します。ユーザーが別の駅名・地名を言ったらそちらを、一般の質問（都道府県の順位・散布・カタログなど）は地点に縛られずに答えてください。',
+    townHazardLine(point, placeJa),
+    ...(aroundShown ? [POINT_AREA_LINE_JA] : []),
+  ].join('\n')
+}
+
 const M_PER_KM = 1000
 /** 地図の広さを整数の km で書く境（これより狭ければ小数 1 桁）。 */
 const MAP_SIZE_INTEGER_KM = 10
@@ -241,14 +295,18 @@ function mapWardRule(view: MapView): string[] {
  * §7.2 ②-1・判定は `address-question.ts`）。以前は住所の地点を、同じ名前の駅のまわりの値で、断らずに答えていた。
  * 道具の結果にも同じ断り方（`addressNote`・答え方の先頭）を添える（この節だけでは、答え方を持つ道具の回に断らなかった）。
  * 駅名の「丁目」（新宿三丁目）はルートが全駅の索引で先に外すので、この節には条件を書かない。
+ *
+ * **住所の町丁目が 1 つに決まらなかった回だけ**（2026-12-09・`docs/261208_PLAN_point_area.md` §9.3・D-7・PR-5）：決まった回は
+ * 町丁目の代表点の節（`townContextPrompt`）。「住所からは調べられない」はもう正しくない（町丁目までは探せる）ので、決まらなかった
+ * ことを言い、地図の検索欄で市区町村から探せることを添えさせる（チャットで住所を聞き返さない・検索欄の住所は外に送らない）。
  */
 export function addressQuestionPrompt(): string {
   return [
     '',
     '# 住所らしい言い方のある質問（重要）',
-    'この質問には住所の言い方（「◯丁目」「番地」「◯番◯号」）があります。このアプリには、住所の地点のまわりの値はありません（あるのは駅ごと・駅から半径の値と、区域の値だけ）。',
+    'この質問には住所の言い方（「◯丁目」「番地」「◯番◯号」）がありますが、町丁目を 1 つに決められませんでした（同じ名前の町丁目が何か所もある・見つからない）。このアプリが住所から探せるのは町丁目までです。',
     '- 近くの駅のまわりの値でいつもどおりに答え、**値を言う最初の文に**「（住所の地点の値ではなく、◯◯駅から N km の範囲の値です）」と括弧で必ず添える（道具の結果の addressNote のとおり）。地名と同じ名前の駅を、断らずに住所の代わりにしない。',
-    '- 住所を聞き返さない（住所からは調べられない）。駅名を聞くのはよい。',
+    '- 住所を聞き返さない。駅名を聞くのはよい。地図の検索欄（駅名・住所で検索）で市区町村から探すと町丁目の代表点の周りが見られる、と一言添える。',
   ].join('\n')
 }
 

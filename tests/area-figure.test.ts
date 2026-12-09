@@ -23,6 +23,7 @@ import {
 import {
   canAddArea,
   followMapPoint,
+  mapCircleRefOf,
   samePickTarget,
   slotLabels,
   withoutAt,
@@ -238,35 +239,54 @@ describe('選んでいるエリアの並び（areaList）', () => {
   })
 })
 
-describe('図の地点のエリアは、地図で選んだ地点とヘッダの半径に合わせる（followMapPoint・2026-12-09）', () => {
+describe('図の地点のエリアは、地図の円（地図で選んだ地点・検索の町丁目とヘッダの半径）に合わせる（followMapPoint・2026-12-09）', () => {
   const HIYOSHI = { lon: 139.642, lat: 35.55 }
   const MOVED = { lon: 139.6375, lat: 35.54986 }
+  const circle = (
+    point: { lon: number; lat: number } | null,
+    radiusM: number,
+    town: string | null = null,
+  ) => mapCircleRefOf(point, town, radiusM)
 
   it('地点を地図で選び直すと、図の地点もその地点（ほかのエリアと並びはそのまま）', () => {
-    expect(followMapPoint(['muni:14109', 'point:139.642,35.55@1000'], MOVED, 1000)).toEqual([
-      'muni:14109',
-      'point:139.6375,35.54986@1000',
-    ])
+    expect(followMapPoint(['muni:14109', 'point:139.642,35.55@1000'], circle(MOVED, 1000))).toEqual(
+      ['muni:14109', 'point:139.6375,35.54986@1000'],
+    )
   })
 
   it('ヘッダの半径を替えると、地点の円の半径も替わる（6 段のどれでも）', () => {
-    expect(followMapPoint(['point:139.642,35.55@1000'], HIYOSHI, 2000)).toEqual([
+    expect(followMapPoint(['point:139.642,35.55@1000'], circle(HIYOSHI, 2000))).toEqual([
       'point:139.642,35.55@2000',
     ])
   })
 
   it('替わらなければ同じ並び（条件の書き戻しを起こさない）', () => {
     const areas = ['point:139.642,35.55@1000', 'muni:14109']
-    expect(followMapPoint(areas, HIYOSHI, 1000)).toBe(areas)
+    expect(followMapPoint(areas, circle(HIYOSHI, 1000))).toBe(areas)
   })
 
   it('地点を外した・地点のエリアが無い・2 つ以上（どれを替えるか決まらない）なら替えない', () => {
     const one = ['point:139.642,35.55@1000']
-    expect(followMapPoint(one, null, 2000)).toBe(one)
+    expect(followMapPoint(one, circle(null, 2000))).toBe(one)
     const none = ['muni:14109']
-    expect(followMapPoint(none, MOVED, 2000)).toBe(none)
+    expect(followMapPoint(none, circle(MOVED, 2000))).toBe(none)
     const two = ['point:139.642,35.55@1000', 'point:139.6375,35.54986@1000']
-    expect(followMapPoint(two, { lon: 140, lat: 36 }, 1000)).toBe(two)
+    expect(followMapPoint(two, circle({ lon: 140, lat: 36 }, 1000))).toBe(two)
+  })
+
+  it('検索で町丁目を選ぶと、図の地点はその町丁目の円（2026-12-09・PR-5）。地図で選び直すと地点の円に戻る', () => {
+    expect(circle(MOVED, 1000, '141090030003')).toBe('town:141090030003@1000')
+    const town = followMapPoint(['point:139.642,35.55@1000'], circle(MOVED, 1000, '141090030003'))
+    expect(town).toEqual(['town:141090030003@1000'])
+    expect(followMapPoint(town, circle(MOVED, 2000, '141090030003'))).toEqual([
+      'town:141090030003@2000',
+    ])
+    expect(followMapPoint(town, circle(HIYOSHI, 1000))).toEqual(['point:139.642,35.55@1000'])
+  })
+
+  it('町丁目の円と地点の円が 1 つずつ並ぶ（2 つ）ときも、どれを替えるか決まらないので替えない', () => {
+    const two = ['town:141090030003@1000', 'point:139.642,35.55@1000']
+    expect(followMapPoint(two, circle(MOVED, 2000))).toBe(two)
   })
 })
 

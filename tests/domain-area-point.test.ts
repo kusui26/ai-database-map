@@ -1,0 +1,425 @@
+/**
+ * エリアの要約の「地点から N m」（2026-12-09・`docs/261208_PLAN_point_area.md` §5・PR-2）——整数にする決まり（`point-values.ts`）と
+ * 組み立て（`build.ts`・`notes.ts`・`compare.ts`）。
+ *
+ * 見ること：
+ * - 偶数への丸め（numpy の rint と同じ。`Math.round` と違って 2.5 → 2）と、年齢の累積の丸め（和 ＝ 実数の和の丸め・どの区分も 0 以上）
+ * - **本番の関数の返り値（固定データ 8 地点）を、Python の決まり（駅の値と照合した決まり）と 1 人も違わない整数にする**
+ * - 区域の指標が欠けた返り値は、欠けた key を返す（黙って欠けた要約を作らない）
+ * - 要約：名前（題には緯度・経度）・種類・面積・作り方（地点の円の値）・出典・見出し（50,732 人・+8.0%・高齢化率 17.7% → 27.6%）、
+ *   人の住む区画が無い円（羽田空港 300m：事業所・従業者だけ）・どちらも無い円（海の上）
+ * - 注記：地点だけなら地点の注記（「市区町村は公表値」と言わない）、行政区域と比べれば両方。**地点の無い要約の注記は前のまま**
+ * - 比べる：地点と市の比べの年の注記は「駅や地点の円」、地点の無い比べは前の言い方。地点に占める割合は付けない
+ * - 駅の絞り込みは地点の座標と半径・色分けの名前は「選んだ地点から 1km」
+ */
+
+import { describe, expect, it } from 'vitest'
+import { AREA_AGE_BASES, areaCatalog, isAreaAgeBase } from '@/shared/area-catalog'
+import { areaSummaryResponseSchema, type AreaSummary } from '@/shared/area-summary'
+import { type RadiusM } from '@/shared/constants'
+import { defaultColorEntry } from '@/domain/style/color-metric'
+import { coloringAreaLabelJa } from '@/domain/style/rows'
+import { resolveStationStats } from '@/domain/area-summary/stations'
+import {
+  AGE_NOTE_JA,
+  AREA_TOTALS_NOTE_JA,
+  POINT_TOTALS_NOTE_JA,
+  PROJECTION_NOTE_JA,
+  stationsNote,
+  YEAR_GAP_NOTE_JA,
+} from '@/domain/area-summary/notes'
+import {
+  buildAreaSummaryResponse,
+  MESH_UNAVAILABLE_JA,
+  POINT_NO_BUSINESS_JA,
+  POINT_NO_RESIDENTS_JA,
+  POINT_NO_STATIONS_JA,
+  POINT_NOT_COUNTED_JA,
+  pointNamesJa,
+  type AreaSummaryParts,
+} from '@/domain/area-summary/build'
+import {
+  cumulativeRound,
+  pointCircleOf,
+  roundHalfEven,
+  type PointCircle,
+} from '@/domain/area-summary/point-values'
+import { stationFilterOf, type ResolvedArea } from '@/domain/area-summary/resolve'
+import { POINT_MESH_CASES, type PointMeshCase } from './fixtures/point-mesh'
+import { TAKEBASHI, TAKEBASHI_5KM, YOKOHAMA_ROWS } from './fixtures/area-summary'
+
+const RADIUS: RadiusM = 1000
+const STATS = resolveStationStats(RADIUS, defaultColorEntry(RADIUS))
+/** メッシュの按分で作る区域の指標（沿線と同じ 51）。 */
+const MESH_KEYS = areaCatalog.metrics
+  .filter((metric) => metric.sources.line !== null)
+  .map((metric) => metric.key)
+
+function caseOf(name: string): PointMeshCase {
+  const found = POINT_MESH_CASES.find((each) => each.name.startsWith(name))
+  if (found === undefined) throw new Error(`固定データに無い: ${name}`)
+  return found
+}
+
+function circleOf(each: PointMeshCase): PointCircle {
+  const result = pointCircleOf({
+    cells250: each.cells250,
+    cells500: each.cells500,
+    values: new Map(Object.entries(each.values)),
+  })
+  if (!result.ok) throw new Error(`欠けた key: ${result.missingKeys.join(', ')}`)
+  return result.circle
+}
+
+function pointArea(each: PointMeshCase): ResolvedArea {
+  return {
+    type: 'point',
+    ref: `point:${each.lon},${each.lat}@${each.radiusM}`,
+    point: { lon: each.lon, lat: each.lat },
+    withinM: each.radiusM,
+  }
+}
+
+function parts(area: ResolvedArea, overrides: Partial<AreaSummaryParts> = {}): AreaSummaryParts {
+  return {
+    area,
+    stationCount: 0,
+    statRows: [],
+    line: null,
+    circle: null,
+    point: null,
+    ...overrides,
+  }
+}
+
+/** 円の中の駅の数（既定は駅のある円。駅の無い円の言い方は別の試験で見る）。 */
+const POINT_STATIONS = 3
+
+function pointParts(each: PointMeshCase, stationCount = POINT_STATIONS): AreaSummaryParts {
+  return parts(pointArea(each), { point: circleOf(each), stationCount })
+}
+
+function summaryOf(...items: readonly AreaSummaryParts[]) {
+  return areaSummaryResponseSchema.parse(buildAreaSummaryResponse(items, STATS, RADIUS, null))
+}
+
+function totalOf(summary: AreaSummary | undefined, id: string) {
+  return summary?.totals.find((total) => total.id === id)
+}
+
+function yokohama(): ResolvedArea {
+  const row = YOKOHAMA_ROWS[0]
+  if (row === undefined) throw new Error('固定データが空')
+  return { type: 'admin', ref: row.key, row, children: YOKOHAMA_ROWS.slice(1) }
+}
+
+describe('偶数への丸め（numpy の rint と同じ）', () => {
+  it.each([
+    [0.5, 0],
+    [1.5, 2],
+    [2.5, 2],
+    [3.5, 4],
+    [2.4999999999, 2],
+    [2.5000000001, 3],
+    [0, 0],
+    [50731.74319546976, 50732],
+    [12_345_678.5, 12_345_678],
+    [12_345_679.5, 12_345_680],
+  ])('%s → %s', (value, expected) => {
+    expect(roundHalfEven(value)).toBe(expected)
+  })
+
+  it('Math.round（半分は上へ）とは 0.5 の境目で違う', () => {
+    expect(Math.round(2.5)).toBe(3)
+    expect(roundHalfEven(2.5)).toBe(2)
+  })
+})
+
+describe('年齢の累積の丸め（区分の和 ＝ 実数の和の丸め）', () => {
+  it('0.4 人ずつの 4 区分 → 0・1・0・1（和 2 ＝ 1.6 の丸め）', () => {
+    expect(cumulativeRound([0.4, 0.4, 0.4, 0.4])).toEqual([0, 1, 0, 1])
+  })
+
+  it('でたらめな 4 区分 300 組：和は実数の和の丸め・どの区分も 0 以上・元の実数との差は 1 人以下', () => {
+    const random = (seed: number): number => ((seed * 9301 + 49297) % 233280) / 233280
+    const rows = Array.from({ length: 300 }, (_, row) =>
+      [0, 1, 2, 3].map((band) => random(row * 4 + band + 1) * 5000),
+    )
+    for (const values of rows) {
+      const counts = cumulativeRound(values)
+      const sum = values.reduce((total, value) => total + value, 0)
+      expect(counts.reduce((total, count) => total + count, 0)).toBe(roundHalfEven(sum))
+      expect(counts.every((count) => count >= 0)).toBe(true)
+      expect(
+        Math.max(...counts.map((count, index) => Math.abs(count - (values[index] ?? 0)))),
+      ).toBeLessThanOrEqual(1)
+    }
+  })
+})
+
+describe('本番の関数の返り値を、Python の決まりと 1 人も違わない整数にする（固定データ 8 地点）', () => {
+  it.each(POINT_MESH_CASES.map((each) => [each.name, each] as const))('%s', (_name, each) => {
+    const circle = circleOf(each)
+    expect([...circle.values.keys()].sort()).toEqual([...MESH_KEYS].sort())
+    for (const [key, value] of circle.values)
+      expect([key, value]).toEqual([key, each.expected[key]])
+    expect([circle.residentialCells, circle.businessCells]).toEqual([each.cells250, each.cells500])
+  })
+
+  it('年齢の 4 区分の和は人口・推計の総数と同じ（2020 年と 2050 年・どの地点も）', () => {
+    for (const each of POINT_MESH_CASES) {
+      const circle = circleOf(each)
+      const bands = (suffix: string): number =>
+        ['pop0_14', 'pop15_64', 'pop65_74', 'pop75'].reduce(
+          (sum, base) => sum + (circle.values.get(`${base}_${suffix}`) ?? Number.NaN),
+          0,
+        )
+      expect(bands('2020')).toBe(circle.values.get('pop_2020'))
+      expect(bands('pred_2024_2050')).toBe(circle.values.get('pop_pred_2024_2050'))
+    }
+  })
+
+  it('総数のちょうど 0.5 人は偶数の側へ（固定データにちょうどの値は無いので、作り例で）', () => {
+    const values = new Map(Object.entries(caseOf('#225').values))
+    values.set('pop_2020', 50_732.5)
+    values.set('emp_n_2021', 14_183.5)
+    const result = pointCircleOf({ cells250: 1, cells500: 1, values })
+    expect(
+      result.ok && [result.circle.values.get('pop_2020'), result.circle.values.get('emp_n_2021')],
+    ).toEqual([50_732, 14_184])
+  })
+
+  it('年齢は 0〜14 歳から順に積む（逆に積むと整数が変わる作り例：0.6・0.6・0.2・0.2 → 1・0・0・1）', () => {
+    const values = new Map(Object.entries(caseOf('#225').values))
+    const keys = ['pop0_14_2020', 'pop15_64_2020', 'pop65_74_2020', 'pop75_2020']
+    keys.forEach((key, index) => values.set(key, [0.6, 0.6, 0.2, 0.2][index] ?? 0))
+    const result = pointCircleOf({ cells250: 1, cells500: 1, values })
+    expect(result.ok && keys.map((key) => result.circle.values.get(key))).toEqual([1, 0, 0, 1])
+  })
+
+  it('区域の指標が 1 つでも欠けた返り値は、欠けた key を返す（DB と食い違っている）', () => {
+    const each = caseOf('#225')
+    const values = new Map(Object.entries(each.values))
+    values.delete('pop15_64_pred_2024_2050')
+    values.delete('emp_n_2021')
+    expect(pointCircleOf({ cells250: 1, cells500: 1, values })).toEqual({
+      ok: false,
+      missingKeys: ['emp_n_2021', 'pop15_64_pred_2024_2050'].sort(
+        (a, b) => MESH_KEYS.indexOf(a) - MESH_KEYS.indexOf(b),
+      ),
+    })
+  })
+
+  it('年齢不詳（age_unknown_*）は区域の指標ではないので値に入れない（関数は返すが要約は使わない）', () => {
+    const each = caseOf('#225')
+    expect(Object.keys(each.values).filter((key) => key.startsWith('age_unknown'))).toHaveLength(2)
+    const circle = circleOf(each)
+    expect([...circle.values.keys()].filter((key) => key.startsWith('age_unknown'))).toEqual([])
+  })
+
+  it('年齢の 4 区分は年齢の順（0〜14 → 15〜64 → 65〜74 → 75 歳以上）に積む（順を替えると整数が変わりうる）', () => {
+    expect(AREA_AGE_BASES).toEqual(['pop0_14', 'pop15_64', 'pop65_74', 'pop75'])
+    const ageBases = areaCatalog.metrics
+      .filter((metric) => isAreaAgeBase(metric.baseMetric))
+      .map((metric) => metric.baseMetric)
+    expect([...new Set(ageBases)]).toEqual([...AREA_AGE_BASES])
+  })
+})
+
+describe('地点から N m の要約', () => {
+  it('名前・種類・面積・作り方（地点の円の値）と見出し（#225 の評価の地点・1km）', () => {
+    const response = summaryOf(pointParts(caseOf('#225')))
+    const area = response.areas[0]
+    expect(area).toMatchObject({
+      ref: 'point:139.642,35.55@1000',
+      kind: 'point',
+      kindJa: '地点から 1km の円',
+      nameJa: '選んだ地点から 1km',
+      labelJa: '選んだ地点から 1km（北緯 35.55・東経 139.642）',
+      parent: null,
+      areaKm2: 3.14,
+      breakdown: null,
+      unavailableJa: [MESH_UNAVAILABLE_JA],
+    })
+    expect(area?.totals.map((total) => [total.id, total.method, total.methodJa])).toEqual(
+      [
+        'population',
+        'populationFuture',
+        'workingAge',
+        'agingRate',
+        'establishments',
+        'employees',
+      ].map((id) => [id, 'pointRadius', '地点の円の値（メッシュの按分）']),
+    )
+    expect(totalOf(area, 'population')?.headlineJa).toBe('50,732 人（2020年）・2015→2020年で +8.0%')
+    expect(totalOf(area, 'populationFuture')?.headlineJa).toBe(
+      '2050年 54,378 人（推計・2020年比 +8.8%）',
+    )
+    expect(totalOf(area, 'populationFuture')?.peak).toEqual({
+      year: 2045,
+      value: 54500,
+      valueJa: '54,500 人',
+    })
+    expect(totalOf(area, 'populationFuture')?.accuracy).toBeNull()
+    expect(totalOf(area, 'agingRate')?.headlineJa).toBe('17.7%（2020年）→ 27.6%（2050年・推計）')
+    expect(totalOf(area, 'workingAge')?.headlineJa).toBe(
+      '35,479 人（2020年）→ 2050年 33,568 人（推計・2020年比 -5.4%）',
+    )
+    expect(totalOf(area, 'employees')?.lead).toEqual({
+      year: 2021,
+      value: 14184,
+      valueJa: '14,184 人',
+    })
+  })
+
+  it('出典は駅の値と同じメッシュ（国勢調査・R6・経済センサス）', () => {
+    const sources = summaryOf(pointParts(caseOf('#225'))).sources.map((each) => each.source)
+    expect(sources).toEqual(
+      expect.arrayContaining([
+        '総務省 国勢調査 地域メッシュ統計（e-Stat）',
+        '国土数値情報 将来推計人口メッシュ（国土交通省 国土政策局・R6/H30推計）',
+        '経済センサス‑活動調査 地域メッシュ統計（総務省・経済産業省／e-Stat）',
+      ]),
+    )
+  })
+
+  it('6 段でない半径（旭川 800m）も区域の値を出す（地点はその場で数える）', () => {
+    const area = summaryOf(pointParts(caseOf('旭川'))).areas[0]
+    expect(area?.kindJa).toBe('地点から 800m の円')
+    expect(area?.areaKm2).toBe(2.01)
+    expect(totalOf(area, 'population')?.lead.value).toBe(caseOf('旭川').expected['pop_2020'])
+  })
+
+  it('人の住む区画が無い円（羽田空港 300m）：人口・推計・年齢は出さず理由を言い、事業所・従業者は出す', () => {
+    const area = summaryOf(pointParts(caseOf('羽田空港'))).areas[0]
+    expect(area?.totals.map((total) => total.id)).toEqual(['establishments', 'employees'])
+    expect(totalOf(area, 'employees')?.lead.valueJa).toBe('8,358 人')
+    expect(area?.unavailableJa).toEqual([POINT_NO_RESIDENTS_JA])
+  })
+
+  it('区画が無い円（海の上 20km）：区域の値を出さず、0 人と言わずに理由を言う', () => {
+    const response = summaryOf(pointParts(caseOf('潮岬の南の海')))
+    expect(response.areas[0]?.totals).toEqual([])
+    expect(response.areas[0]?.unavailableJa).toEqual([POINT_NO_RESIDENTS_JA, POINT_NO_BUSINESS_JA])
+    expect(response.notesJa).not.toContain(POINT_TOTALS_NOTE_JA)
+  })
+
+  it('円の中に駅が無い地点は、分布が空で、そう言う（地点だけ・行政区域などは前のまま）', () => {
+    const area = summaryOf(pointParts(caseOf('潮岬の南の海'), 0)).areas[0]
+    expect(area?.stations.stats).toEqual([])
+    expect(area?.unavailableJa).toEqual([
+      POINT_NO_RESIDENTS_JA,
+      POINT_NO_BUSINESS_JA,
+      POINT_NO_STATIONS_JA,
+    ])
+    const town = summaryOf(parts(yokohama(), { stationCount: 0 })).areas[0]
+    expect(town?.unavailableJa).not.toContain(POINT_NO_STATIONS_JA)
+  })
+
+  it('人口が 1 人に満たない円（関空 500m）は 1 人（数えた区画があるので 0 人も言える）', () => {
+    const area = summaryOf(pointParts(caseOf('関西国際空港'))).areas[0]
+    expect(totalOf(area, 'population')?.lead.value).toBe(1)
+    expect(area?.unavailableJa).toEqual([MESH_UNAVAILABLE_JA])
+  })
+
+  it('円の値を数えていない材料（point が null）は、値を出さずにそう言う', () => {
+    const area = summaryOf(parts(pointArea(caseOf('#225')), { stationCount: POINT_STATIONS }))
+      .areas[0]
+    expect(area?.totals).toEqual([])
+    expect(area?.unavailableJa).toEqual([POINT_NOT_COUNTED_JA])
+  })
+
+  it('2 つの地点を比べても題が分かれる（緯度・経度つき）', () => {
+    const response = summaryOf(pointParts(caseOf('#225')), pointParts(caseOf('日吉本町三丁目')))
+    expect(response.comparison?.names).toEqual([
+      '選んだ地点から 1km（北緯 35.55・東経 139.642）',
+      '選んだ地点から 1km（北緯 35.54986・東経 139.6375）',
+    ])
+    expect(pointNamesJa({ lon: 139.63750000001, lat: 35.549862 }, 1000).labelJa).toBe(
+      '選んだ地点から 1km（北緯 35.54986・東経 139.6375）',
+    )
+  })
+})
+
+describe('注記（地点の無い要約は前のまま）', () => {
+  it('地点だけ：地点の注記（市区町村の公表値・沿線の年の注記は付けない）', () => {
+    expect(summaryOf(pointParts(caseOf('#225'))).notesJa).toEqual([
+      POINT_TOTALS_NOTE_JA,
+      PROJECTION_NOTE_JA,
+      AGE_NOTE_JA,
+      stationsNote(RADIUS),
+    ])
+  })
+
+  it('地点と市：両方の注記と年の注記', () => {
+    const notes = summaryOf(parts(yokohama()), pointParts(caseOf('#225'))).notesJa
+    expect(notes.slice(0, 4)).toEqual([
+      AREA_TOTALS_NOTE_JA,
+      POINT_TOTALS_NOTE_JA,
+      PROJECTION_NOTE_JA,
+      YEAR_GAP_NOTE_JA,
+    ])
+  })
+
+  it('地点の無い要約（市・駅から N m）は地点の注記を付けず、前と同じ順', () => {
+    const near: ResolvedArea = {
+      type: 'near',
+      ref: 'near:竹橋#0@5000',
+      origin: TAKEBASHI,
+      withinM: 5000,
+    }
+    const circle = new Map(
+      Object.entries(TAKEBASHI_5KM).map(([key, value]): [string, number] => [
+        key.replace('_5km', ''),
+        value,
+      ]),
+    )
+    const notes = summaryOf(parts(yokohama()), parts(near, { circle })).notesJa
+    expect(notes).not.toContain(POINT_TOTALS_NOTE_JA)
+    expect(notes.slice(0, 3)).toEqual([AREA_TOTALS_NOTE_JA, PROJECTION_NOTE_JA, YEAR_GAP_NOTE_JA])
+  })
+})
+
+describe('比べる（地点と市）', () => {
+  it('年をそろえた注記は「駅や地点の円」、地点に占める割合の行は付けない', () => {
+    const comparison = summaryOf(parts(yokohama()), pointParts(caseOf('#225'))).comparison
+    expect(comparison?.notesJa[0]).toBe(
+      '人口は全員にそろう年（2020年まで）で比べた（沿線・駅や地点の円の値は 2020 年まで）。',
+    )
+    expect(comparison?.rows.some((row) => row.labelJa.includes('占める割合'))).toBe(false)
+    expect(comparison?.rows.find((row) => row.labelJa === '人口（2020年）')?.cells[1]).toBe(
+      '50,732 人',
+    )
+    expect(comparison?.rows.find((row) => row.labelJa === '区域の値の作り方')?.cells).toEqual([
+      '公表値',
+      '地点の円の値（メッシュの按分）',
+    ])
+  })
+
+  it('地点の無い比べ（市と駅から N m）は前の言い方', () => {
+    const near: ResolvedArea = {
+      type: 'near',
+      ref: 'near:竹橋#0@5000',
+      origin: TAKEBASHI,
+      withinM: 5000,
+    }
+    const circle = new Map(
+      Object.entries(TAKEBASHI_5KM).map(([key, value]): [string, number] => [
+        key.replace('_5km', ''),
+        value,
+      ]),
+    )
+    const comparison = summaryOf(parts(yokohama()), parts(near, { circle })).comparison
+    expect(comparison?.notesJa[0]).toBe(
+      '人口は全員にそろう年（2020年まで）で比べた（沿線・駅の円の値は 2020 年まで）。',
+    )
+  })
+})
+
+describe('駅の絞り込みと色分けの名前', () => {
+  it('地点の座標と半径で絞る（駅から N m と同じ述語）・色分けの名前は「選んだ地点から 1km」', () => {
+    const area = pointArea(caseOf('#225'))
+    expect(stationFilterOf(area)).toEqual({ near: { lon: 139.642, lat: 35.55, radiusM: 1000 } })
+    expect(coloringAreaLabelJa(area)).toBe('選んだ地点から 1km')
+  })
+})

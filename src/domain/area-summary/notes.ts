@@ -25,6 +25,13 @@ export const YEAR_GAP_NOTE_JA =
 export const AGE_NOTE_JA =
   '年齢（生産年齢人口・高齢化率）は、2020 年までが国勢調査（年齢不詳を補った値）、2025 年からが推計。'
 
+/**
+ * 地点の周りの値の作り方と年（地点から N m の区域の値があるときだけ・2026-12-09）。地点の無い要約の注記は前と 1 文字も
+ * 変えない（AI の答えの材料が変わらないように）ので、`AREA_TOTALS_NOTE_JA`・`YEAR_GAP_NOTE_JA` は書き換えずに 1 つ足す。
+ */
+export const POINT_TOTALS_NOTE_JA =
+  '地点の周りの値は、メッシュ（人口・年齢・将来推計人口は 250m、事業所・従業者は 500m の区画）を地点の円で面積按分した値（駅の周りの値と同じ作り方）。人口の実績は 2020 年まで（2025 年のメッシュは未公表）。'
+
 /** このデータが見ていないこと（年齢は 2026-11-25 に区域の値へ入れた）。 */
 export const AREA_NOT_INCLUDED_JA: readonly string[] = [
   '増えた・減った理由（再開発・転入・住宅の供給など）',
@@ -39,16 +46,22 @@ export function stationsNote(radiusM: number): string {
   return `駅の周りの値（中央値・四分位・上位と下位）は、エリアの駅ごとの ${radiusLabel(radiusM)} の円の値で、エリア全体の値ではない。⚠ の値（母数が小さいなど）は除いて数えた。`
 }
 
-/** 要約全体の注記（ある種類のエリアのときだけ付くものもある）。 */
+/**
+ * 要約全体の注記（ある種類のエリアのときだけ付くものもある）。区域の値と年の注記は、地点の区域の値と、地点でない区域の値で
+ * 分ける（地点だけの要約に「市区町村は公表値」と言わない・地点の無い要約は前と同じ注記）。
+ */
 export function notesFor(summaries: readonly AreaSummary[], radiusM: number): string[] {
-  const hasTotals = summaries.some((summary) => summary.totals.length > 0)
+  const withTotals = summaries.filter((summary) => summary.totals.length > 0)
+  const hasAreaTotals = withTotals.some((summary) => summary.kind !== 'point')
+  const hasPointTotals = withTotals.some((summary) => summary.kind === 'point')
   const hasTotal = (id: AreaSummary['totals'][number]['id']): boolean =>
     summaries.some((summary) => summary.totals.some((total) => total.id === id))
   const hasStations = summaries.some((summary) => summary.stations.stats.length > 0)
   return [
-    hasTotals ? AREA_TOTALS_NOTE_JA : null,
+    hasAreaTotals ? AREA_TOTALS_NOTE_JA : null,
+    hasPointTotals ? POINT_TOTALS_NOTE_JA : null,
     hasTotal('populationFuture') ? PROJECTION_NOTE_JA : null,
-    hasTotals ? YEAR_GAP_NOTE_JA : null,
+    hasAreaTotals ? YEAR_GAP_NOTE_JA : null,
     hasTotal('workingAge') ? AGE_NOTE_JA : null,
     hasStations ? stationsNote(radiusM) : null,
   ].filter((note): note is string => note !== null)

@@ -8,13 +8,20 @@
  * | `muni:14100` | 市区町村・政令市の市全体・政令市の区・東京 23 区（`13100`）（JIS の 5 桁） |
  * | `line:26001@1000` | 沿線（路線コード＠駅からの幅 m：500・1000・2000） |
  * | `near:竹橋#0@5000` | 起点の駅（grp）から N m（100〜100,000） |
+ * | `point:139.6375,35.54986@1000` | 地点（経度,緯度・日本の範囲）から N m（100〜20,000・2026-12-09・`docs/261208_PLAN_point_area.md` §5） |
  * | `bbox:139.55,35.40,139.72,35.53` | 範囲（西,南,東,北） |
  *
  * 言い方（「横浜市」「東横線」「竹橋」）を決めるのは AI の入口・画面の選択肢で、ここは決まった値だけを読み書きする。
  * 初期バンドル（地図の URL）からも読むので zod は持ち込まない（範囲の検証は `viewport.ts`）。
  */
 
-import { NEAR_MAX_RADIUS_M, NEAR_MIN_RADIUS_M } from './constants'
+import {
+  NEAR_MAX_RADIUS_M,
+  NEAR_MIN_RADIUS_M,
+  POINT_MAX_RADIUS_M,
+  POINT_MIN_RADIUS_M,
+} from './constants'
+import { formatMapPoint, parseMapPoint, type MapPoint } from './map-point'
 import { viewportFromTuple, viewportToTuple, type Viewport } from './viewport'
 
 /** 沿線の幅（駅からの距離・m）。既定は 1km（§12-22）。 */
@@ -25,12 +32,19 @@ export const DEFAULT_LINE_WIDTH_M: LineWidthM = 1000
 /** 1 回の要約・色分けで指せるエリアの数（2 つ以上は比較）。 */
 export const MAX_AREAS = 4
 
+/**
+ * 地点から N m を数えられる範囲（日本の範囲・経度緯度）。DB の関数 `point_mesh_values` の入力の確かめと同じ値で、外は
+ * DB に送らずにここで断る（`tests/area-ref.test.ts` が migration の文字と照合する）。
+ */
+export const POINT_AREA_BOUNDS = { west: 122, south: 20, east: 154, north: 46 } as const
+
 export type AreaRef =
   | { readonly type: 'country' }
   | { readonly type: 'prefecture'; readonly code: string }
   | { readonly type: 'municipality'; readonly code: string }
   | { readonly type: 'line'; readonly lineCd: number; readonly widthM: LineWidthM | null }
   | { readonly type: 'near'; readonly grp: string; readonly withinM: number }
+  | { readonly type: 'point'; readonly point: MapPoint; readonly withinM: number }
   | { readonly type: 'bbox'; readonly bbox: Viewport }
 
 export type AreaRefParse =
@@ -43,6 +57,7 @@ export const AREA_REF_FORMATS_JA: readonly string[] = [
   'muni:14100（市区町村・政令市の市全体・区・東京 23 区は muni:13100・JIS の 5 桁）',
   'line:26001@1000（沿線・路線コード＠駅からの幅 500／1000／2000 m）',
   'near:竹橋#0@5000（起点の駅の grp＠m・100〜100,000）',
+  `point:139.6375,35.54986@1000（地点の経度,緯度＠m・小数 5 桁に丸める・日本の範囲・${POINT_MIN_RADIUS_M}〜${POINT_MAX_RADIUS_M.toLocaleString('en-US')}）`,
   'bbox:139.55,35.40,139.72,35.53（範囲・西,南,東,北）',
 ]
 
@@ -86,6 +101,31 @@ function parseNear(text: string, body: string): AreaRefParse {
   return { ok: true, ref: { type: 'near', grp, withinM } }
 }
 
+/** 地点が数えられる範囲（日本の範囲）か。丸めたあとの値で見る（DB に送るのは丸めた値）。 */
+function withinPointBounds(point: MapPoint): boolean {
+  const { west, south, east, north } = POINT_AREA_BOUNDS
+  return point.lon >= west && point.lon <= east && point.lat >= south && point.lat <= north
+}
+
+/** `139.6375,35.54986@1000`。地点は地図の `?pt` と同じ読み方（小数 5 桁に丸める・指数や空白の書き方は受けない）。 */
+function parsePoint(text: string, body: string): AreaRefParse {
+  const at = body.lastIndexOf('@')
+  const point = at > 0 ? parseMapPoint(body.slice(0, at)) : null
+  const within = at > 0 ? body.slice(at + 1) : ''
+  if (point === null || !POSITIVE_INT.test(within)) {
+    return failure(text, '地点は「経度,緯度＠m」')
+  }
+  if (!withinPointBounds(point)) {
+    const { west, south, east, north } = POINT_AREA_BOUNDS
+    return failure(text, `地点は日本の範囲（経度 ${west}〜${east}・緯度 ${south}〜${north}）`)
+  }
+  const withinM = Number(within)
+  if (withinM < POINT_MIN_RADIUS_M || withinM > POINT_MAX_RADIUS_M) {
+    return failure(text, `距離は ${POINT_MIN_RADIUS_M}〜${POINT_MAX_RADIUS_M} m`)
+  }
+  return { ok: true, ref: { type: 'point', point, withinM } }
+}
+
 function parseBox(text: string, body: string): AreaRefParse {
   const parts = body.split(',').map((part) => part.trim())
   const numbers = parts.map(Number)
@@ -113,6 +153,7 @@ const PARSERS: ReadonlyMap<string, (text: string, body: string) => AreaRefParse>
   ['muni', parseMuni],
   ['line', parseLine],
   ['near', parseNear],
+  ['point', parsePoint],
   ['bbox', parseBox],
 ])
 
@@ -122,8 +163,16 @@ export function parseAreaRef(raw: string): AreaRefParse {
   if (text === 'jp') return { ok: true, ref: { type: 'country' } }
   const colon = text.indexOf(':')
   const parser = colon < 0 ? undefined : PARSERS.get(text.slice(0, colon))
-  if (parser === undefined) return failure(text, '頭は jp・pref・muni・line・near・bbox のどれか')
+  if (parser === undefined) {
+    return failure(text, '頭は jp・pref・muni・line・near・point・bbox のどれか')
+  }
   return parser(text, text.slice(colon + 1))
+}
+
+/** 地点から N m のエリアの文字列か（形が正しいものだけ・共通 API の回数の上限を地点の要約にだけ掛ける）。 */
+export function isPointAreaRef(raw: string): boolean {
+  const parsed = parseAreaRef(raw)
+  return parsed.ok && parsed.ref.type === 'point'
 }
 
 /** エリア → 文字列（`parseAreaRef` の逆）。 */
@@ -139,6 +188,8 @@ export function formatAreaRef(ref: AreaRef): string {
       return ref.widthM === null ? `line:${ref.lineCd}` : `line:${ref.lineCd}@${ref.widthM}`
     case 'near':
       return `near:${ref.grp}@${ref.withinM}`
+    case 'point':
+      return `point:${formatMapPoint(ref.point)}@${ref.withinM}`
     case 'bbox':
       return `bbox:${viewportToTuple(ref.bbox).join(',')}`
   }

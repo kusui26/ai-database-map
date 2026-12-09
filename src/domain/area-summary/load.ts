@@ -4,14 +4,16 @@
  * このファイルは非純粋（DB を読む）。共通 API（`/api/areas/summary`）と AI のツール（B5d `getAreaSummary`）はここを 1 回
  * 呼ぶだけでよい——順番と往復を呼び出し側に持たせると、画面とチャットで別の答えになりうる（B4 と同じ）。
  *
- * 往復：区域の行（内訳の子つき）1 回 →（エリアごとに）駅の分布 1 回・沿線なら路線の駅と駅の円の値・駅から N m なら起点の円の値、
- * と色分けの値（エリアごと）を並列に。
+ * 往復：区域の行（内訳の子つき）1 回 →（エリアごとに）駅の分布 1 回・沿線なら路線の駅と駅の円の値・駅から N m なら起点の円の値・
+ * 地点から N m なら地点の円の値（その場で数える・2026-12-09）、と色分けの値（エリアごと）を並列に。
  */
 
+import { DbError } from '@/db/client'
 import {
   areaStationStats,
   datasetRows,
   lineStationsInOrder,
+  pointMeshValues,
   stationAgeProfile,
   type StationStatRow,
 } from '@/db/queries'
@@ -24,6 +26,7 @@ import { colorableEntry, defaultColorEntry, notColorableJa } from '@/domain/styl
 import { lineBreakdownEntries } from './breakdown'
 import { buildAreaSummaryResponse, stationKeyOf, type AreaSummaryParts } from './build'
 import { ageCircleValues } from './near-age'
+import { pointCircleOf } from './point-values'
 import { parseAreaRefs } from './refs'
 import { resolveAreas, stationFilterOf, type ResolvedArea } from './resolve'
 import { resolveStationStats } from './stations'
@@ -97,14 +100,32 @@ async function circleParts(
   return values.length === 0 ? null : new Map([...values, ...ageCircleValues(ageRows, within)])
 }
 
+/**
+ * 地点から N m の円の値（DB の関数で問い合わせのたびに数え、駅の値と同じ決まりで整数にする・`point-values.ts`）。
+ * 関数の返り値に区域の指標が欠けていれば、DB と食い違っている（黙って欠けた要約を作らない）。
+ */
+async function pointParts(
+  area: Extract<ResolvedArea, { type: 'point' }>,
+): Promise<AreaSummaryParts['point']> {
+  const raw = await pointMeshValues(area.point.lon, area.point.lat, area.withinM)
+  const result = pointCircleOf(raw)
+  if (!result.ok) {
+    throw new DbError(
+      `point_mesh_values の返り値に区域の指標が無い: ${result.missingKeys.join(', ')}`,
+    )
+  }
+  return result.circle
+}
+
 async function partsOf(area: ResolvedArea, statKeys: readonly string[]): Promise<AreaSummaryParts> {
-  const [stats, line, circle] = await Promise.all([
+  const [stats, line, circle, point] = await Promise.all([
     areaStationStats(statKeys, stationFilterOf(area)),
     area.type === 'line' ? lineParts(area) : Promise.resolve(null),
     area.type === 'near' ? circleParts(area) : Promise.resolve(null),
+    area.type === 'point' ? pointParts(area) : Promise.resolve(null),
   ])
   const statRows: readonly StationStatRow[] = stats.stats
-  return { area, stationCount: stats.stationCount, statRows, line, circle }
+  return { area, stationCount: stats.stationCount, statRows, line, circle, point }
 }
 
 /** 共通 API のエリア要約：エリアの文字列（1〜4）・半径・色分けの指標 → 要約（知らないエリアなどは理由）。 */

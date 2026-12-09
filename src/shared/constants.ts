@@ -460,6 +460,13 @@ export const MAP_AREA_LABEL_JA = '地図の表示範囲'
 export const NEAR_MIN_RADIUS_M = 100
 export const NEAR_MAX_RADIUS_M = 100_000
 
+/**
+ * 地点から N m の半径（m）の下限・上限（2026-12-09・`docs/261208_PLAN_point_area.md` §5・D-2）。DB の関数
+ * `point_mesh_values` の入力の確かめと同じ値（`tests/area-ref.test.ts` が migration の文字と照合する）。
+ */
+export const POINT_MIN_RADIUS_M = 100
+export const POINT_MAX_RADIUS_M = 20_000
+
 const METERS_PER_KM = 1000
 
 /**

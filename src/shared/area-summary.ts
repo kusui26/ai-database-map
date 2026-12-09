@@ -4,8 +4,9 @@
  *
  * 値・言い方・分け方はすべてドメイン（`src/domain/area-summary/`・`src/domain/style/`）が決め、画面と AI は同じものを読む。
  *
- * - **区域の値**（`totals`）はエリア全体の値。市区町村・都道府県は公表値、沿線はメッシュの按分、駅から N m は駅の円の値。
- *   **駅の値を足したものではない**（駅の円は重なる）。作り方は値ごとに名乗る（`method`）
+ * - **区域の値**（`totals`）はエリア全体の値。市区町村・都道府県は公表値、沿線はメッシュの按分、駅から N m は駅の円の値、
+ *   地点から N m は地点の円の値（メッシュの按分・2026-12-09）。**駅の値を足したものではない**（駅の円は重なる）。作り方は値ごとに
+ *   名乗る（`method`）
  * - **駅の分布**（`stations`）はエリアの駅ごとの円の値の中央値・四分位・上位と下位で、エリア全体の値ではない
  * - 色分けの凡例（`legend`）の色と段はサーバが決める（画面・地図レポート・AI が同じ凡例を描く・説明する）
  */
@@ -129,13 +130,14 @@ export type AreaLocateResponse = z.infer<typeof areaLocateResponseSchema>
 
 // --- エリア要約（GET /api/areas/summary） ---------------------------------------------------
 
-/** 要約のエリアの種類（行政区域・沿線に、駅から N m・範囲を足したもの）。 */
-export const areaSummaryKindSchema = z.enum([...areaKindSchema.options, 'near', 'bbox'])
+/** 要約のエリアの種類（行政区域・沿線に、駅から N m・地点から N m・範囲を足したもの）。 */
+export const areaSummaryKindSchema = z.enum([...areaKindSchema.options, 'near', 'point', 'bbox'])
 export type AreaSummaryKind = z.infer<typeof areaSummaryKindSchema>
 
 /**
- * 区域の値の作り方（駅から N m は、起点の駅の円の値＝メッシュの按分）。`officialAndProjection` は実績（公表値）と推計を
- * 1 つの系列に並べた行政区域の年齢（2020 年までが国勢調査の不詳補完値・2025 年からが推計・2026-11-25）。
+ * 区域の値の作り方（駅から N m は起点の駅の円の値、地点から N m は地点の円の値＝どちらもメッシュの按分。地点は問い合わせの
+ * たびに数える・2026-12-09）。`officialAndProjection` は実績（公表値）と推計を 1 つの系列に並べた行政区域の年齢（2020 年までが
+ * 国勢調査の不詳補完値・2025 年からが推計・2026-11-25）。
  */
 export const areaTotalMethodSchema = z.enum([
   'official',
@@ -143,6 +145,7 @@ export const areaTotalMethodSchema = z.enum([
   'officialAndProjection',
   'mesh',
   'stationRadius',
+  'pointRadius',
 ])
 export type AreaTotalMethod = z.infer<typeof areaTotalMethodSchema>
 
@@ -204,7 +207,7 @@ export const areaTotalSchema = z.object({
   labelJa: z.string(),
   unit: z.string(),
   method: areaTotalMethodSchema,
-  /** 「公表値」「推計（市区町村ごとの合計）」「メッシュの按分」「駅の円の値」。 */
+  /** 「公表値」「推計（市区町村ごとの合計）」「メッシュの按分」「駅の円の値」「地点の円の値」。 */
   methodJa: z.string(),
   sourceJa: z.string(),
   points: z.array(areaPointSchema),
@@ -298,7 +301,7 @@ export const areaSummarySchema = z.object({
   /** エリアの文字列（正規の形）。 */
   ref: z.string(),
   kind: areaSummaryKindSchema,
-  /** 「政令市（市全体）」「沿線」「駅から 5km の円」「地図の範囲」。 */
+  /** 「政令市（市全体）」「沿線」「駅から 5km の円」「地点から 1km の円」「地図の範囲」。 */
   kindJa: z.string(),
   nameJa: z.string(),
   labelJa: z.string(),

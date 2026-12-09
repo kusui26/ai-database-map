@@ -774,6 +774,40 @@ export async function areaCatalogRows(): Promise<AreaCatalogRow[]> {
   }))
 }
 
+// --- 地点から N m の円の値（261208 PR-2・関数は PR-1 の migration `20261208230000_point_mesh_cells.sql`） -----
+const pointMeshSchema = z.object({
+  cells_250: z.number().int().min(0),
+  cells_500: z.number().int().min(0),
+  values: z.record(z.string(), z.number()),
+})
+
+/** 地点の円の値（区画の数と、区域の指標の key → 実数・四捨五入しない）。 */
+export type PointMeshValues = {
+  readonly cells250: number
+  readonly cells500: number
+  readonly values: ReadonlyMap<string, number>
+}
+
+/**
+ * 地点（経度・緯度）から半径 radiusM の円の、メッシュの値の和（`point_mesh_values` RPC・駅の値と同じ按分・jsonb 1 つ）。
+ * 値は実数のまま（関数の中で extra_float_digits = 3 の jsonb にするので、PostgREST を通っても丸まらない）。整数にするのは
+ * ドメイン（`domain/area-summary/point-values.ts`）。範囲の外（日本の外・半径 100〜20,000m の外）は DB が断る（DbError）。
+ */
+export async function pointMeshValues(
+  lon: number,
+  lat: number,
+  radiusM: number,
+): Promise<PointMeshValues> {
+  const raw = pointMeshSchema.parse(
+    await rpc('point_mesh_values', { in_lon: lon, in_lat: lat, in_radius_m: radiusM }),
+  )
+  return {
+    cells250: raw.cells_250,
+    cells500: raw.cells_500,
+    values: new Map(Object.entries(raw.values)),
+  }
+}
+
 const stationValueRowSchema = z.object({ grp: z.string(), label: z.string(), value: z.number() })
 const stationStatRowSchema = z.object({
   key: z.string(),

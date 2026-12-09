@@ -1,7 +1,7 @@
 /**
  * ドメイン：2〜4 つのエリアを**比べる**（純関数・2026-10-10 B5b・`docs/261001_fix_user_feedback_ui.md` §6.12.5）。
  *
- * - 年は**全員にそろう年**で比べる（沿線・駅から N m が入ると、人口の実績は 2020 年まで）
+ * - 年は**全員にそろう年**で比べる（沿線・駅から N m・地点から N m が入ると、人口の実績は 2020 年まで）
  * - 推移は 2020 年を 100 とした指数で重ねる（大きさの違うエリアの伸び方を比べる）。実績は実績の 2020 年、
  *   推計は推計の 2020 年を 100 にする（推計は推計の中で比べる・§12-23）
  * - 種類の違うエリア（横浜市と東横線の沿線）も並べてよいが、作り方（公表値・按分）を行で書く
@@ -254,9 +254,13 @@ function comparisonNotes(
   )
   const trimmed = latestCommon !== undefined && availableYears.some((year) => year > latestCommon)
   const methods = new Set(summaries.map((s) => totalOf(s, 'population')?.method ?? 'none'))
+  // 地点の無い比べは前と同じ言い方（AI の答えの材料を変えない）。地点があるときだけ「地点」も挙げる
+  const meshAreasJa = summaries.some((s) => s.kind === 'point')
+    ? '沿線・駅や地点の円の値'
+    : '沿線・駅の円の値'
   return [
     trimmed
-      ? `人口は全員にそろう年（${latestCommon}年まで）で比べた（沿線・駅の円の値は 2020 年まで）。`
+      ? `人口は全員にそろう年（${latestCommon}年まで）で比べた（${meshAreasJa}は 2020 年まで）。`
       : null,
     `推移は ${INDEX_BASE_YEAR}年を 100 とした指数（実績は実績の ${INDEX_BASE_YEAR}年、推計は推計の ${INDEX_BASE_YEAR}年を 100）。`,
     methods.size > 1 ? '区域の値の作り方がエリアで違う（行の「区域の値の作り方」）。' : null,

@@ -116,7 +116,15 @@ function circleOf(bundle: Readonly<Record<string, number>>, suffix: string): Map
 }
 
 function parts(area: ResolvedArea, overrides: Partial<AreaSummaryParts> = {}): AreaSummaryParts {
-  return { area, stationCount: 0, statRows: [], line: null, circle: null, ...overrides }
+  return {
+    area,
+    stationCount: 0,
+    statRows: [],
+    line: null,
+    circle: null,
+    point: null,
+    ...overrides,
+  }
 }
 
 const YOKOHAMA_PARTS = parts(admin(YOKOHAMA_ROWS), {

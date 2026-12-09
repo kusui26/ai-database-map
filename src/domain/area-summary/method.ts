@@ -13,9 +13,10 @@ export const METHOD_LABELS_JA: Readonly<Record<AreaTotalMethod, string>> = {
   officialAndProjection: '公表値と推計',
   mesh: 'メッシュの按分',
   stationRadius: '駅の円の値（メッシュの按分）',
+  pointRadius: '地点の円の値（メッシュの按分）',
 }
 
-/** 区域の種類ごとの作り方と出典（行政区域・沿線はカタログ、駅から N m は駅の指標の出典）。 */
+/** 区域の種類ごとの作り方と出典（行政区域・沿線はカタログ、駅から N m・地点から N m は駅の指標の出典）。 */
 export type MethodOf = (metric: AreaMetric) => {
   readonly method: AreaTotalMethod
   readonly sourceJa: string

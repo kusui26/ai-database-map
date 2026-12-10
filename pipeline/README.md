@@ -385,6 +385,41 @@ python3 pipeline/golden_point_mesh_test.py             # 入れたあと：抜�
 **生成物**（`data/derived/`・gitignore）：`mesh_cells_250.parquet`（1,211,703 セル × 51 列・約 235MB）・`mesh_cells_500.parquet`
 （351,380 セル × 10 列）・`mesh_grids.csv`（格子 2 行・H は 250m 201.296781m・500m 402.594048m）。
 
+## 中古マンションの取引価格（70㎡換算）— 不動産情報ライブラリ（PR-1・261210）
+
+駅ごとの「中古マンションの取引価格を 70㎡に換算した平均」と、その推移・増減率を作る（計画書 `docs/261210_user_feedback_real_estate.md`
+§2〜§3・決定は §10・記録は §15）。原典は国土交通省「不動産情報ライブラリ」の不動産価格（取引価格・成約価格）情報の CSV
+（公共データ利用規約 第 1.0 版）。**公式サイトの画面を、人と同じ手順で操作して落とす**（D-1。画面の裏の API は直接たたかない＝
+利用規約 第 6 条⑥。API の出力には最寄駅と徒歩の分が無い）。
+
+```bash
+python3 pipeline/fetch_reinfolib.py --check   # 画面で選べるいちばん新しい四半期を見る（落とさない）
+python3 pipeline/fetch_reinfolib.py           # 新しい四半期があれば data/reinfolib/condo_<始め>_<終わり>.zip へ（数十秒・無ければ何もしない）
+python3 pipeline/build_condo_prices.py        # いちばん新しい zip → data/derived/station_condo*.csv ほか（約 15 秒）
+python3 pipeline/validate_condo_prices.py     # 別の読み方（csv モジュール）で全駅を数え直して照合（全 PASS で exit 0・約 40 秒）
+python3 pipeline/condo_prices_test.py         # 部品（通信も本物のデータも使わない・数秒）
+```
+
+取得には Playwright と Chromium（`python3 -m pip install -r pipeline/requirements.txt`・`python3 -m playwright install chromium`）。
+画面の形が変わって部品が見つからなければ止まり、手で落とす手順を出す（落とした zip を `data/reinfolib/condo_20053_<終わり>.zip` に置けば、
+あとは同じ）。更新は**できる限り四半期ごと**（D-10。遅れたら半期・年ごと）。取引価格情報は掲載のあとも古い四半期に足されるので、
+毎回全期間を作り直す。
+
+| ファイル | 役割 |
+|---|---|
+| `condo_rules.py` | 決まりの単一の定義元：画面の部品・21 列の並び・情報の始まり・対象（30〜150㎡・徒歩 15 分以内・住まい・事情なし）・10 件／20 件・8 四半期の窓・増減率の年・駅名の読み替えと会社の略称・公表件数 |
+| `fetch_reinfolib.py` | 画面を開き、「全都道府県」・2 つの情報・「中古マンション等」・2005 年第 3 四半期〜最新を選んでダウンロード。zip の 47 個・列の並びを確かめ、いつ・何を選んだか・sha256 を `.json` に残す |
+| `condo_parse.py` | zip の 47 都道府県の CSV（cp932）を読む。列の並び・種類・価格情報区分・取引時期が違えば止める。駅までの分（帯の文字）・面積（「2,000㎡以上」）・建築年（「戦前」）の読み方 |
+| `condo_stations.py` | 最寄駅の名前 → アプリの駅（grp）：NFKC・字の揺れ（祗 → 祇）・丁目の数・括弧の手がかり（都道府県・市区町村・会社・市営）・取引の都道府県と市区町村・そのままの名前を先に・30km の守り |
+| `condo_aggregate.py` | 今の値（最新の 8 四半期・2 つの情報）・推移（情報ごとに 8 四半期ずつの点）・増減率（取引価格情報の線の 5・10・15 年） |
+| `build_condo_prices.py` | 上の 3 つをつなぎ、書き出す |
+| `validate_condo_prices.py` | 独立検証：原典（件数・公表件数との比べ）・結びつけ（99.5% 以上・例の 17 個）・全駅の今の値・推移の全点・増減率を数え直して一致・計画書の例の 8 駅 |
+| `condo_prices_test.py` | 部品の作り例（境目の値・名前の揺れ・窓の端・取得の画面の読み方） |
+
+**生成物**（`data/derived/`・gitignore）：`station_condo.csv`（駅ごとの今の値〈件数・内訳・70㎡換算の平均と中央値・平均築年数・
+平均面積・⚠〉と増減率）・`station_condo_history.csv`（推移：駅 × 情報 × 年）・`condo_station_match.csv`（結びつけの監査）・
+`condo_meta.json`（原典の sha256・期間・窓・件数・結べた割合・駅の数）。
+
 ## 独立検証（260812）
 
 `data/derived/` の生成は**すべてノートブック 1 回で完結する**（`script/create_dataset_for_AI_Database_Map.ipynb`）。

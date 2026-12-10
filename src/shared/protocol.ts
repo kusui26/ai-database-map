@@ -220,7 +220,15 @@ export const evacuationItemSchema = z.object({
 export type EvacuationItem = z.infer<typeof evacuationItemSchema>
 
 /** 時系列の 1 点（y は欠損で null＝チャートのギャップ）。 */
-export const seriesPointSchema = z.object({ x: z.number(), y: z.number().nullable() })
+export const seriesPointSchema = z.object({
+  x: z.number(),
+  y: z.number().nullable(),
+  /**
+   * 点の補足（「76件・平均築25.3年」・2026-12-10 中古マンション）。ツールチップの値と AI の要約に添える。
+   * 値の読み方が点ごとに違う図（件数と築年数で動く平均）だけが持つ。受け手は無ければ何も足さない。
+   */
+  note: z.string().optional(),
+})
 
 /** トレンドチャートの 1 系列（実線/破線・色はカテゴリ駆動）。 */
 export const trendSeriesSchema = z.object({
@@ -228,6 +236,11 @@ export const trendSeriesSchema = z.object({
   points: z.array(seriesPointSchema),
   color: z.string().optional(),
   dashed: z.boolean().optional(),
+  /**
+   * 線を引かず、点に印（菱形）だけを描く系列（2026-12-10・中古マンションの今の値＝2 つの情報を合わせた値）。線の系列とは
+   * 別の数であることを形で分ける。知らない受け手は 1 点の折れ線として描く（値は消えない）。
+   */
+  marker: z.boolean().optional(),
 })
 export type TrendSeries = z.infer<typeof trendSeriesSchema>
 

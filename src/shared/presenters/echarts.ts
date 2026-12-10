@@ -170,30 +170,59 @@ const projectionPart = (panel: TrendChartPanel): string | null =>
     ? `${panel.projectedFrom}年からは推計（淡い棒）`
     : null
 
+/** 今の値の印（`marker`・菱形）の大きさ（px）。Web・ビューアの印（半径 5px）と同じくらい。 */
+const MARKER_SYMBOL_SIZE = 11
+
+/** 印だけの系列（線を引かない・菱形・面の色の縁）。 */
+function markerSeries(
+  panel: TrendChartPanel,
+  each: TrendChartPanel['series'][number],
+  index: number,
+  categories: readonly number[],
+): JsonObject {
+  return {
+    name: each.label,
+    type: 'scatter',
+    data: alignedValues(each.points, categories),
+    symbol: 'diamond',
+    symbolSize: MARKER_SYMBOL_SIZE,
+    itemStyle: {
+      color: seriesColor(each, index, panel.category),
+      borderColor: '#ffffff',
+      borderWidth: 2,
+    },
+    z: 4,
+  }
+}
+
 /** 推移チャートの option。 */
 function trendOption(panel: TrendChartPanel): EChartsOption {
   const categories = trendXs(panel)
   const stacked = panel.stacked === true
   const series: readonly JsonValue[] = [
-    ...panel.series.map((each, index) => ({
-      name: each.label,
-      type: stacked ? 'bar' : 'line',
-      data: stacked
-        ? stackedValues(panel, each.points, categories)
-        : alignedValues(each.points, categories),
-      itemStyle: { color: seriesColor(each, index, panel.category) },
-      ...(stacked
-        ? { stack: 'total', barMaxWidth: 48 }
+    ...panel.series.map((each, index) =>
+      each.marker === true && !stacked
+        ? markerSeries(panel, each, index, categories)
         : {
-            connectNulls: false,
-            symbol: 'circle',
-            symbolSize: 4,
-            lineStyle: {
-              width: 2,
-              ...(each.dashed === true ? { type: 'dashed' } : {}),
-            },
-          }),
-    })),
+            name: each.label,
+            type: stacked ? 'bar' : 'line',
+            data: stacked
+              ? stackedValues(panel, each.points, categories)
+              : alignedValues(each.points, categories),
+            itemStyle: { color: seriesColor(each, index, panel.category) },
+            ...(stacked
+              ? { stack: 'total', barMaxWidth: 48 }
+              : {
+                  connectNulls: false,
+                  symbol: 'circle',
+                  symbolSize: 4,
+                  lineStyle: {
+                    width: 2,
+                    ...(each.dashed === true ? { type: 'dashed' } : {}),
+                  },
+                }),
+          },
+    ),
     ...totalsSeries(panel, categories),
   ]
   return {

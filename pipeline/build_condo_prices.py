@@ -10,7 +10,8 @@
 - `station_condo.csv`：駅ごとの今の値（件数・内訳・70㎡換算の平均と中央値〈万円〉・平均築年数・平均面積・⚠）と増減率（%）
 - `station_condo_history.csv`：推移（駅 × 情報 × 年。窓の始まりと終わりの四半期・件数・70㎡換算・平均築年数）
 - `condo_station_match.csv`：結びつけの監査（名前・都道府県・市区町村コード → 駅・決め方・取引の件数）
-- `condo_meta.json`：原典（zip の名前と sha256）・期間・窓・件数・結べた割合・駅の数
+- `station_condo_columns.csv`：アプリの全駅 × カタログの列（今の値・増減率・推移・⚠・PR-2）。値の表の右に連結される（`station_columns.py`）
+- `condo_meta.json`：原典（zip の名前と sha256）・期間・窓（とその言い方）・件数・結べた割合・駅の数
 
     python3 pipeline/build_condo_prices.py                     # data/reinfolib/ のいちばん新しい zip から（1〜2 分）
     python3 pipeline/build_condo_prices.py --zip PATH --out DIR
@@ -30,10 +31,14 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from condo_aggregate import current_table, growth_table, history_table, in_definition, window_ending  # noqa: E402
+from condo_aggregate import current_table, growth_table, history_table, history_windows, in_definition, window_ending  # noqa: E402
+from condo_columns import wide_table  # noqa: E402
 from condo_parse import quarter_code, quarter_label, read_zip, tidy  # noqa: E402
 from condo_rules import (  # noqa: E402
+    COLUMNS_CSV,
     DERIVED_DIR,
+    META_JSON,
+    SOURCES,
     FLAG_N,
     GROWTH_SPANS_Y,
     MIN_N,
@@ -43,6 +48,7 @@ from condo_rules import (  # noqa: E402
     STATION_MUNICIPALITY,
     TOWNS,
     WINDOW_QUARTERS,
+    window_ja,
 )
 from condo_stations import UNMATCHED_METHODS, StationIndex, match_table  # noqa: E402
 
@@ -107,7 +113,11 @@ def summary(rows: pd.DataFrame, matches: pd.DataFrame, current: pd.DataFrame, hi
         "firstQuarter": quarter_code(int(rows["qi"].min())),
         "latestQuarter": quarter_code(latest),
         "latestQuarterJa": quarter_label(latest),
-        "currentWindow": {"from": quarter_code(window.start), "to": quarter_code(window.end), "quarters": WINDOW_QUARTERS},
+        "currentWindow": {"from": quarter_code(window.start), "to": quarter_code(window.end), "quarters": WINDOW_QUARTERS,
+                          "ja": window_ja(window.end)},
+        "latestYear": latest // 4,
+        "pointWindowsJa": {str(year): window_ja(point.end) for source in SOURCES.values()
+                           for year, point in history_windows(latest, source).items()},
         "historyYears": {source: sorted(int(year) for year in history.loc[history["source"] == source, "year"].unique()) for source in ("torihiki", "seiyaku")},
         "matchShareOfNamedRows": round(float(named.loc[named["grp"].notna(), "rows"].sum() / named["rows"].sum()), 6),
         "unmatchedRows": {method: int(matches.loc[matches["method"] == method, "rows"].sum()) for method in UNMATCHED_METHODS},
@@ -136,8 +146,10 @@ def build(zip_path: Path, out_dir: Path) -> dict:
     history = history_table(target, latest)
     growth = growth_table(history, latest)
     grps = pd.Index(sorted(set(current.index) | set(history["grp"])), name="grp")
+    app_stations = pd.Index(pd.read_csv(STATION_DATASET, usecols=["grp"])["grp"], name="grp")
     out_dir.mkdir(parents=True, exist_ok=True)
     current_output(current, growth, grps).to_csv(out_dir / "station_condo.csv", index=False)
+    wide_table(current, growth, history, app_stations, latest // 4).to_csv(out_dir / COLUMNS_CSV.name)
     history_output(history).to_csv(out_dir / "station_condo_history.csv", index=False)
     matches.sort_values("rows", ascending=False).to_csv(out_dir / "condo_station_match.csv", index=False)
     meta = {
@@ -146,7 +158,7 @@ def build(zip_path: Path, out_dir: Path) -> dict:
         **summary(rows, matches, current, history, growth, latest),
         "seconds": round(time.time() - started, 1),
     }
-    (out_dir / "condo_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    (out_dir / META_JSON.name).write_text(json.dumps(meta, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return meta
 
 

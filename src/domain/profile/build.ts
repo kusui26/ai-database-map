@@ -13,7 +13,7 @@
 import { type StationProfile, type StationRow } from '@/shared/api'
 import { type CatalogEntry } from '@/shared/catalog'
 import { radiusLabel, type RadiusM } from '@/shared/constants'
-import { formatWithUnit } from '@/shared/format'
+import { formatNumber, formatWithUnit } from '@/shared/format'
 import { type StationHazardSummary } from '@/shared/hazard-summary'
 import { cityOfWard } from '@/shared/municipality'
 import {
@@ -27,6 +27,7 @@ import type { ProfileRankRow } from '@/db/queries'
 import { periodOf } from '@/domain/metrics'
 import { familyCandidates } from '@/domain/metrics/family'
 import { sourcesForKeys } from '@/domain/sources'
+import { CONDO_KEYS, countAgeJa } from '@/domain/stations/condo'
 import { CHARACTER_RADIUS_M, CHARACTER_RULE_JA, classifyArea } from './character'
 import { profileHazardOf } from './hazard'
 import {
@@ -41,7 +42,8 @@ export const PROFILE_NOT_COVERED_JA: readonly string[] = [
   '治安（犯罪の件数）',
   '学校・学区・保育園の空き',
   '買い物・病院などの生活施設',
-  '家賃・物件の価格',
+  // 2026-12-10：中古マンションは駅ごとの取引価格の平均を載せた。個々の物件・売り出し中の価格・家賃は無い（計画書 261210 §8.1）。
+  '家賃・個々の物件や売り出し中の価格',
   '通勤・通学の時間',
   '騒音・街の雰囲気・景観',
 ]
@@ -115,8 +117,24 @@ function substitutionNote(item: ResolvedProfileItem, requested: RadiusM): string
   return `${radiusLabel(requested)}圏は算出対象外のため、${radiusLabel(item.entry.radiusM)}圏の値です。`
 }
 
-/** 指標ごとの読み方の注記（推計・按分・調査の年）。 */
-function readingNote(item: ResolvedProfileItem, cityAverage: boolean): string | null {
+/**
+ * 中古マンションの読み方（件数と平均築年数＝平均は築年数で動く・D-12）。値の無い駅（10 件未満）は出せない理由と件数。
+ */
+function condoNote(values: ReadonlyMap<string, number>): string {
+  const count = values.get(CONDO_KEYS.count) ?? null
+  if (values.get(CONDO_KEYS.price) === undefined) {
+    return `件数が少なく出せません（${formatNumber(count ?? 0, 'int')}件）。`
+  }
+  const basis = countAgeJa(count, values.get(CONDO_KEYS.age) ?? null, false)
+  return basis === undefined ? '' : `${basis}の取引の平均です。`
+}
+
+/** 指標ごとの読み方の注記（推計・按分・調査の年・件数）。 */
+function readingNote(
+  item: ResolvedProfileItem,
+  cityAverage: boolean,
+  values: ReadonlyMap<string, number>,
+): string | null {
   const { entry } = item
   switch (item.spec.id) {
     case 'income':
@@ -131,6 +149,8 @@ function readingNote(item: ResolvedProfileItem, cityAverage: boolean): string | 
       return '国の推計で、実績ではありません。'
     case 'passengers':
       return '駅そのものの値で、半径によりません。'
+    case 'condoPrice':
+      return condoNote(values)
     default:
       return null
   }
@@ -141,7 +161,10 @@ function itemOf(item: ResolvedProfileItem, input: StationProfileInput): ProfileI
   const { entry } = item
   const value = input.values.get(entry.key) ?? null
   const cityAverage = isCityAverageIncome(item, input.values)
-  const notes = [substitutionNote(item, input.radiusM), readingNote(item, cityAverage)]
+  const notes = [
+    substitutionNote(item, input.radiusM),
+    readingNote(item, cityAverage, input.values),
+  ]
   const noteJa = notes.filter((note): note is string => note !== null).join('')
   const signed = entry.kind === 'growth'
   return {

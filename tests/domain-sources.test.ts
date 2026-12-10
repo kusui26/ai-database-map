@@ -22,6 +22,16 @@ describe('dataSources（出典表）', () => {
     }
   })
 
+  it('中古マンション（2026-12-10）：出典は 1 枚（110 指標・分類は中古マンション・トップページの URL・商用制限なし）', () => {
+    const condo = sources.filter((s) => s.source.includes('不動産情報ライブラリ'))
+    expect(condo).toHaveLength(1)
+    expect(condo[0]?.categories).toEqual(['condo'])
+    expect(condo[0]?.categoryLabels).toEqual(['中古マンション'])
+    expect(condo[0]?.metricCount).toBe(entries.filter((e) => e.category === 'condo').length)
+    expect(condo[0]?.source).toContain('https://www.reinfolib.mlit.go.jp/')
+    expect(condo[0]?.nonCommercial).toBe(false)
+  })
+
   it('商用制限のある出典（バス2010 の分母）を nonCommercial=true で示す', () => {
     const nonCommercial = sources.filter((s) => s.nonCommercial)
     expect(nonCommercial.length).toBeGreaterThanOrEqual(1)

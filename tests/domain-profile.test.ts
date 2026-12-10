@@ -52,6 +52,7 @@ import {
 } from '@/domain/profile/build'
 import { profileTitleOf, stationProfilePanel } from '@/domain/profile/panel'
 import { HAZARD, rank, ranksFor, VALUES_1KM, VALUES_500M, YOKOHAMA } from './fixtures/profile'
+import { HIYOSHI_CONDO, KUNUGIYAMA_CONDO, SHUNTOKUMICHI_CONDO } from './fixtures/condo'
 
 function inputFor(overrides: Partial<StationProfileInput> = {}): StationProfileInput {
   const sections = resolveProfileSections(overrides.radiusM ?? 1000)
@@ -76,7 +77,7 @@ function itemOf(profile: ReturnType<typeof buildStationProfile>, id: string) {
 // --- 載せる指標（items.ts） --------------------------------------------------
 
 describe('載せる指標と年（カタログから決める）', () => {
-  it('1km 圏：12 指標・人口の増減は 5 年・将来は 20 年先・高齢化率は 2020 年・地価の増減は 5 年', () => {
+  it('1km 圏：13 指標・人口の増減は 5 年・将来は 20 年先・高齢化率は 2020 年・地価の増減は 5 年・中古マンションは半径なし', () => {
     expect(rankedKeys(resolveProfileSections(1000))).toEqual([
       'pop_2020_1km',
       'pop_gr_2020_2015_1km',
@@ -85,6 +86,7 @@ describe('載せる指標と年（カタログから決める）', () => {
       'inc_pc_2025_1km',
       'lp_med_2026_1km',
       'lp_gr_2026_2021_1km',
+      'condo70',
       'emp_n_2021_1km',
       'estab_n_2021_1km',
       'sales_dest_2021_1km',
@@ -93,7 +95,7 @@ describe('載せる指標と年（カタログから決める）', () => {
     ])
   })
 
-  it('どの半径でも 12 指標が揃う（半径が無い指標は近い半径に替える）', () => {
+  it('どの半径でも 13 指標が揃う（半径が無い指標は近い半径に替える）', () => {
     const items = PROFILE_SECTIONS.flatMap((section) => section.items)
     for (const radius of RADII_M) {
       expect(rankedKeys(resolveProfileSections(radius)), `${radius}`).toHaveLength(items.length)
@@ -139,6 +141,14 @@ describe('載せる指標と年（カタログから決める）', () => {
     expect(periodOf(requireEntry('sales_dest_2021_1km'))).toBe('2021年調査')
     expect(periodOf(requireEntry('bus_n_1km'))).toBe('現行')
     expect(periodOf(requireEntry('pax_2024'))).toBe('2024年')
+  })
+
+  it('年だけで言えない値（中古マンションの 2 年分の取引）はカタログの期間の言い方（2026-12-10）', () => {
+    const condo = requireEntry('condo70')
+    expect(condo.periodJa).not.toBeNull()
+    expect(periodOf(condo)).toBe(condo.periodJa)
+    // 増減率は期間の言い方を持たない（年の組で言う）
+    expect(periodOf(requireEntry('condo70_gr_5y'))).toBe('2021→2026年')
   })
 })
 
@@ -500,5 +510,72 @@ describe('stationProfile パネル', () => {
       inputFor({ station: { ...YOKOHAMA, label: '富山駅' }, radiusM: 2000 }),
     )
     expect(profileTitleOf(profile)).toBe('富山駅の周辺（2km圏）')
+  })
+})
+
+// --- 中古マンション（概要の 1 行・2026-12-10・計画書 261210 §5.5） -----------------------------------
+
+describe('中古マンション（概要の「地価・マンション」の 1 行）', () => {
+  const PERIOD = requireEntry('condo70').periodJa
+  const withCondo = (condo: ReadonlyMap<string, number>) =>
+    buildStationProfile(
+      inputFor({
+        values: new Map([...Object.entries({ ...VALUES_1KM, ...VALUES_500M }), ...condo]),
+      }),
+    )
+
+  it('節の題は「地価・マンション」（節の id は API の値なので変えない）', () => {
+    const section = buildStationProfile(inputFor()).sections.find((each) => each.id === 'landPrice')
+    expect(section?.titleJa).toBe('地価・マンション')
+    expect(section?.items.map((item) => item.id)).toEqual([
+      'landPrice',
+      'landPriceChange',
+      'condoPrice',
+    ])
+  })
+
+  it('値は 10 万円に丸め、期間は 2 年分の言い方、注記に件数と平均築年数（D-12）、位置も出す', () => {
+    const item = itemOf(withCondo(HIYOSHI_CONDO), 'condoPrice')
+    expect(item.key).toBe('condo70')
+    expect(item.labelJa).toBe('中古マンション（70㎡換算）')
+    expect(item.valueJa).toBe('6,060 万円')
+    expect(item.periodJa).toBe(PERIOD)
+    expect(item.radiusM).toBeNull()
+    expect(item.noteJa).toBe('250件・平均築25.7年の取引の平均です。')
+    expect(item.flagged).toBe(false)
+    expect(item.positions.length).toBeGreaterThan(0)
+  })
+
+  it('20 件未満は ⚠（値に付ける。注記には付けない）', () => {
+    const item = itemOf(withCondo(KUNUGIYAMA_CONDO), 'condoPrice')
+    expect(item.valueJa).toBe('1,930 万円')
+    expect(item.flagged).toBe(true)
+    expect(item.noteJa).toBe('13件・平均築21.8年の取引の平均です。')
+  })
+
+  it('10 件未満は値なし：出せない理由と件数（位置は出さない）', () => {
+    const item = itemOf(withCondo(SHUNTOKUMICHI_CONDO), 'condoPrice')
+    expect(item.value).toBeNull()
+    expect(item.valueJa).toBe('—')
+    expect(item.noteJa).toBe('件数が少なく出せません（4件）。')
+    expect(item.positions).toEqual([])
+  })
+
+  it('取引の無い駅は 0 件と言う', () => {
+    expect(itemOf(withCondo(new Map()), 'condoPrice').noteJa).toBe(
+      '件数が少なく出せません（0件）。',
+    )
+  })
+
+  it('見ていないことは「個々の物件や売り出し中の価格」（駅ごとの平均は載せたので「物件の価格」とは言わない）', () => {
+    expect(PROFILE_NOT_COVERED_JA).toContain('家賃・個々の物件や売り出し中の価格')
+    expect(PROFILE_NOT_COVERED_JA).not.toContain('家賃・物件の価格')
+  })
+
+  it('出典に不動産情報ライブラリ（トップページの URL・加工した旨）が入る', () => {
+    const sources = withCondo(HIYOSHI_CONDO).sources.map((source) => source.source)
+    const condo = sources.find((source) => source.includes('不動産情報ライブラリ'))
+    expect(condo).toContain('https://www.reinfolib.mlit.go.jp/')
+    expect(condo).toContain('をもとに AI Database Map が作成')
   })
 })

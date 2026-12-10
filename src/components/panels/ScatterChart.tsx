@@ -6,7 +6,7 @@ import { useMemo } from 'react'
 import { Scatter } from 'react-chartjs-2'
 import { type ChartData, type ChartOptions } from 'chart.js'
 import { type ScatterPanel } from '@/shared/protocol'
-import { formatCompact, formatNumber, formatWithUnit, type MetricFormat } from '@/shared/format'
+import { formatNumber, formatOfUnit, formatTick, formatWithUnit } from '@/shared/format'
 import { clusterColor } from '@/shared/constants'
 import { ensureChartRegistered } from '@/components/charts/chart-setup'
 import { groupPointsByCluster } from './scatterDatasets'
@@ -29,14 +29,6 @@ export const SCATTER_HEIGHT: Readonly<Record<'compact' | 'full', string>> = {
   full: 'clamp(300px, 48vh, 440px)',
 }
 
-/** 単位から整形指定を推定（散布の tooltip/軸用）。 */
-function inferFormat(unit: string | null): MetricFormat {
-  if (unit === '%') return 'percent1'
-  if (unit === '円/㎡') return 'yen'
-  if (unit === null) return 'decimal1'
-  return 'int'
-}
-
 export function ScatterChart({
   panel,
   onSelect,
@@ -45,8 +37,8 @@ export function ScatterChart({
   onSelect?: (grp: string) => void
 }) {
   const compact = panel.size === 'compact'
-  const xFormat = inferFormat(panel.xUnit)
-  const yFormat = inferFormat(panel.yUnit)
+  const xFormat = formatOfUnit(panel.xUnit)
+  const yFormat = formatOfUnit(panel.yUnit)
 
   // クラスタ別に点を保持（Chart.js には {x,y} のみ渡し、駅名/grp はこの配列から index で引く＝as 不要）。
   // 実在するクラスタ番号だけで束ねるため、上流の clusterCount に依存せず点が落ちない。
@@ -78,7 +70,9 @@ export function ScatterChart({
           ticks: {
             maxTicksLimit: 6,
             callback: (v) =>
-              panel.xUnit === '%' ? formatNumber(Number(v), 'percent1') : formatCompact(Number(v)),
+              panel.xUnit === '%'
+                ? formatNumber(Number(v), 'percent1')
+                : formatTick(Number(v), xFormat),
             color: AXIS_COLOR,
             font: { size: 10 },
           },
@@ -90,7 +84,9 @@ export function ScatterChart({
           ticks: {
             maxTicksLimit: 6,
             callback: (v) =>
-              panel.yUnit === '%' ? formatNumber(Number(v), 'percent1') : formatCompact(Number(v)),
+              panel.yUnit === '%'
+                ? formatNumber(Number(v), 'percent1')
+                : formatTick(Number(v), yFormat),
             color: AXIS_COLOR,
             font: { size: 10 },
           },

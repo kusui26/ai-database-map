@@ -20,8 +20,10 @@ const YEAR_SUFFIX: Readonly<Partial<Record<Category, string>>> = {
 /**
  * いつの値か（「2020年」「2015→2020年」「2020→2040年・R6推計」「2025年度」「2021年調査」「現行」）。
  * 駅周辺のプロフィール（B4）とエリア要約の駅の分布（B5b）が同じ言い方で書く。
+ * 年だけで言えない値（中古マンションの 2 年分の取引・2026-12-10）は、カタログの `periodJa`（「2024年7月〜2026年6月」）。
  */
 export function periodOf(entry: CatalogEntry): string {
+  if (entry.periodJa !== null) return entry.periodJa
   const suffix = YEAR_SUFFIX[entry.category] ?? '年'
   const vintage = entry.vintage === null ? '' : `・${vintageLabel(entry.vintage)}`
   if (entry.year === null) return '現行'
@@ -31,6 +33,7 @@ export function periodOf(entry: CatalogEntry): string {
 
 /** 指標の変種ラベル（年・期間・推計時点。**半径は含めない**＝半径は別セレクタ・P6c）。 */
 export function variantLabel(entry: CatalogEntry): string {
+  if (entry.periodJa !== null) return entry.periodJa
   const parts: string[] = []
   if (entry.vintage !== null) parts.push(vintageLabel(entry.vintage))
   if (entry.yearBase !== null && entry.year !== null) parts.push(`${entry.yearBase}→${entry.year}`)
@@ -116,6 +119,26 @@ const BASE_LABELS: Readonly<Record<string, string>> = {
   estab_gr: '事業所数増減率',
   emp_gr: '従業者数増減率',
   estab_gr_lown: '事業所・従業者 低分母フラグ',
+  // 中古マンション（2026-12-10・docs/261210_user_feedback_real_estate.md §8.1）。「取引価格」と書く（売り出し中の価格ではない）。
+  // 括弧の前はファミリごとに違えておく（日本語名での解決・metric-resolver）。推移の線は「推移」と情報の名前で今の値と分ける。
+  condo70: '中古マンションの取引価格（70㎡換算）',
+  condo70_med: '中古マンションの取引価格の中央値（70㎡換算）',
+  condo_n: '中古マンションの取引件数',
+  condo_n_torihiki: '中古マンションの取引件数（取引価格情報）',
+  condo_n_seiyaku: '中古マンションの取引件数（成約価格情報）',
+  condo_age: '中古マンションの平均築年数',
+  condo_area: '中古マンションの平均面積',
+  condo_lown: '中古マンション 件数が少ないフラグ',
+  condo70_gr: '中古マンションの取引価格の増減率（70㎡換算）',
+  condo70_gr_lown: '中古マンションの増減率 件数が少ないフラグ',
+  condo70_t: '中古マンションの取引価格の推移（70㎡換算・取引価格情報）',
+  condo_n_t: '中古マンションの取引件数の推移（取引価格情報）',
+  condo_age_t: '中古マンションの平均築年数の推移（取引価格情報）',
+  condo_lown_t: '中古マンションの推移 件数が少ないフラグ（取引価格情報）',
+  condo70_s: '中古マンションの取引価格の推移（70㎡換算・成約価格情報）',
+  condo_n_s: '中古マンションの取引件数の推移（成約価格情報）',
+  condo_age_s: '中古マンションの平均築年数の推移（成約価格情報）',
+  condo_lown_s: '中古マンションの推移 件数が少ないフラグ（成約価格情報）',
 }
 
 /** baseMetric の基底ラベル（未定義はキーそのもの）。 */
@@ -163,7 +186,10 @@ export type VariantGroup = {
  * 各変種は byRadius で半径→key を持ち、UI は半径セグメントで選ばせる。
  */
 export function rankableVariantGroups(category: Category): readonly VariantGroup[] {
-  const byBase = new Map<string, Map<string, { label: string; byRadius: Map<number | null, string> }>>()
+  const byBase = new Map<
+    string,
+    Map<string, { label: string; byRadius: Map<number | null, string> }>
+  >()
   for (const entry of rankableForCategory(category)) {
     const variants = byBase.get(entry.baseMetric) ?? new Map()
     const token = variantToken(entry)
@@ -189,9 +215,7 @@ export function rankableVariantGroups(category: Category): readonly VariantGroup
 
 /** 変種の利用可能半径（昇順・null＝半径非依存は除外）。 */
 export function radiiOf(variant: MetricVariant): readonly number[] {
-  return [...variant.byRadius.keys()]
-    .filter((r): r is number => r !== null)
-    .sort((a, b) => a - b)
+  return [...variant.byRadius.keys()].filter((r): r is number => r !== null).sort((a, b) => a - b)
 }
 
 /**

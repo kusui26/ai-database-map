@@ -15,6 +15,34 @@ import { LINE_SOURCE } from '@/shared/constants'
 import { TOWN_SOURCE } from '@/shared/town'
 import { cn } from '@/lib/utils'
 
+const LINK_CLASS = 'text-indigo-600 underline underline-offset-2 hover:text-indigo-700'
+
+/** 出典の文の中の URL（全角の括弧・句点の手前まで）。 */
+const URL_IN_TEXT = /(https:\/\/[^\s（）、。]+)/
+
+/**
+ * 出典の文（URL はリンクにする）。不動産情報ライブラリはトップページへのリンクが条件で、出典の文が URL を持つ
+ * （2026-12-10・`docs/261210_user_feedback_real_estate.md` §2.3）。リンクの字は URL そのもの——直前の名前と合わせて、
+ * どこへのリンクかが分かる。
+ */
+function SourceText({ text }: { text: string }) {
+  return text.split(URL_IN_TEXT).map((part, index) =>
+    URL_IN_TEXT.test(part) ? (
+      <a
+        key={`${index}-${part}`}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={LINK_CLASS}
+      >
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  )
+}
+
 export function DataSourceSections() {
   const sources = dataSources()
   const areaSources = areaDataSources()
@@ -47,7 +75,7 @@ export function DataSourceSections() {
               <div className="flex items-start justify-between gap-3">
                 <span className="font-medium text-slate-900">
                   {s.nonCommercial && <span aria-hidden>⚠ </span>}
-                  {s.source}
+                  <SourceText text={s.source} />
                 </span>
                 <span className="shrink-0 text-xs text-slate-500 tabular-nums">
                   {s.metricCount} 指標

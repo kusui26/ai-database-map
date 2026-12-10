@@ -48,6 +48,7 @@ export const profileItemIdSchema = z.enum([
   'income',
   'landPrice',
   'landPriceChange',
+  'condoPrice',
   'employees',
   'establishments',
   'sales',

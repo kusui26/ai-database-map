@@ -6,11 +6,12 @@
  * 既定は折れ線。`panel.stacked === true` のときだけ**積み上げ縦棒**にする
  * （内訳の合計そのものが指標のとき＝売上・年齢別の人口）。軸・凡例・ツールチップの見た目は共通。
  * `panel.projectedFrom` があれば、その年からの棒を淡く描き、実績との境に破線と「推計」を置く（年齢別の人口・261125）。
+ * 折れ線の `marker` の系列は線を引かず菱形の印だけを描き、点の `note` はツールチップの値に添える（中古マンション・261210）。
  */
 
 import { useMemo } from 'react'
 import { Bar, Line } from 'react-chartjs-2'
-import { Chart, type ChartData, type ChartOptions, type Plugin } from 'chart.js'
+import { Chart, type ChartData, type ChartOptions, type LegendItem, type Plugin } from 'chart.js'
 import { type TrendChartPanel } from '@/shared/protocol'
 import {
   ACCENT_COLOR,
@@ -21,7 +22,7 @@ import {
   PROJECTION_RULE_DASH_PX,
   SEGMENT_GAP_PX,
 } from '@/shared/constants'
-import { formatCompact, formatNumber, formatWithUnit } from '@/shared/format'
+import { formatNumber, formatTick, formatWithUnit } from '@/shared/format'
 import { ensureChartRegistered } from '@/components/charts/chart-setup'
 import { cn } from '@/lib/utils'
 import { isProjected, labeledTotalXs, projectedIndex, trendXs } from '@/shared/trend-stack'
@@ -50,9 +51,27 @@ const LABEL_FONT_PX: Record<'compact' | 'full', number> = { compact: 10, full: 1
 const PROJECTION_LABEL_PX = 13
 /** 区分の間のすき間に見せる面の色（パネルの白）。 */
 const SURFACE_COLOR = '#ffffff'
+/** 折れ線の点の半径（px）。チャットの中の小さな図は点を描かない（線だけ）。 */
+const LINE_POINT_RADIUS_PX: Record<'compact' | 'full', number> = { compact: 0, full: 2 }
+/**
+ * 前後の年に値の無い点（線にならない値）の半径（px）。小さな図でも消さない——中古マンションの推移は、件数が 10 件に
+ * 届かない年で線が切れる（ビューアの図が 1 点の区間を点で描くのと同じ考え）。
+ */
+const ISOLATED_POINT_RADIUS_PX = 2.5
+/** 今の値の印（`marker`・菱形）の半径（px）。dataviz の印は 8px 以上＋面の色の 2px の縁。 */
+const MARKER_RADIUS_PX: Record<'compact' | 'full', number> = { compact: 4, full: 5 }
+const MARKER_RING_PX = 2
+/** 凡例の見本（印のある図だけ）：線の長さと菱形の高さ（px）。 */
+const LEGEND_LINE_WIDTH_PX = 12
+const LEGEND_MARKER_HEIGHT_PX = 8
 
 /** ツールチップ 1 項目のうち、折れ線で使うぶんだけ。 */
-type TooltipLike = { dataset: { label?: string }; parsed: { y: number | null } }
+type TooltipLike = {
+  dataset: { label?: string }
+  parsed: { y: number | null }
+  datasetIndex: number
+  dataIndex: number
+}
 
 /** hex 色を rgba（低アルフ塗り）に変換する。 */
 function withAlpha(hex: string, alpha: number): string {
@@ -70,10 +89,11 @@ function withAlpha(hex: string, alpha: number): string {
  * chart.js の `scales` 型は line と bar で同一なので、1 つ作って両方に渡せる。
  */
 function buildScales(
-  compact: boolean,
+  panel: TrendChartPanel,
   isPercent: boolean,
   stacked: boolean,
 ): ChartOptions<'line'>['scales'] {
+  const compact = panel.size === 'compact'
   return {
     x: {
       stacked,
@@ -93,7 +113,9 @@ function buildScales(
       ticks: {
         maxTicksLimit: compact ? 3 : 5,
         callback: (value: string | number) =>
-          isPercent ? formatNumber(Number(value), 'percent1') : formatCompact(Number(value)),
+          isPercent
+            ? formatNumber(Number(value), 'percent1')
+            : formatTick(Number(value), panel.format),
         font: { size: 11 },
         color: AXIS_COLOR,
       },
@@ -103,9 +125,24 @@ function buildScales(
   }
 }
 
-/** ツールチップ 1 行（系列名: 値＋単位）。 */
-function tooltipLabel(item: TooltipLike, panel: TrendChartPanel): string {
-  return `${item.dataset.label ?? ''}: ${formatWithUnit(item.parsed.y, panel.format, panel.unit)}`
+/** その系列のその年の点の補足（無ければ undefined）。 */
+function pointNote(
+  panel: TrendChartPanel,
+  datasetIndex: number,
+  x: number | undefined,
+): string | undefined {
+  return panel.series[datasetIndex]?.points.find((point) => point.x === x)?.note
+}
+
+/** ツールチップ 1 行（系列名: 値＋単位・点の補足があれば括弧で添える）。 */
+function tooltipLabel(
+  item: TooltipLike,
+  panel: TrendChartPanel,
+  labels: readonly number[],
+): string {
+  const value = `${item.dataset.label ?? ''}: ${formatWithUnit(item.parsed.y, panel.format, panel.unit)}`
+  const note = pointNote(panel, item.datasetIndex, labels[item.dataIndex])
+  return note === undefined ? value : `${value}（${note}）`
 }
 
 /** x（年）の一覧を全系列から統合して昇順に並べる（積み上げの規則と同じ並び・`shared/trend-stack.ts`）。 */
@@ -122,33 +159,123 @@ function alignedValues(
   return labels.map((x) => byX.get(x) ?? null)
 }
 
+/** 前後に値の無い点か（線にならない値）。 */
+function isIsolated(values: readonly (number | null)[], index: number): boolean {
+  const before = index === 0 ? null : (values[index - 1] ?? null)
+  const after = values[index + 1] ?? null
+  return values[index] !== null && before === null && after === null
+}
+
+/** 折れ線の点の半径（線にならない点は小さな図でも描く）。 */
+function pointRadii(values: readonly (number | null)[], compact: boolean): number[] {
+  const base = LINE_POINT_RADIUS_PX[compact ? 'compact' : 'full']
+  return values.map((_, index) =>
+    isIsolated(values, index) ? Math.max(base, ISOLATED_POINT_RADIUS_PX) : base,
+  )
+}
+
+type LineSeries = TrendChartPanel['series'][number]
+type LineDataset = ChartData<'line'>['datasets'][number]
+
+/**
+ * 折れ線 1 本。凡例を出す図（系列が別のエリア・中古マンションの 2 つの情報）は塗らない——塗りが重なって濁り、
+ * 実績と推計の重なる年が帯に見える。
+ */
+function lineDataset(
+  series: LineSeries,
+  panel: TrendChartPanel,
+  labels: readonly number[],
+): LineDataset {
+  const color = series.color ?? ACCENT_COLOR
+  const values = alignedValues(series.points, labels)
+  return {
+    label: series.label,
+    data: values,
+    borderColor: color,
+    backgroundColor: withAlpha(color, 0.08),
+    borderWidth: 2,
+    borderDash: series.dashed === true ? [5, 4] : undefined,
+    pointRadius: pointRadii(values, panel.size === 'compact'),
+    pointHoverRadius: 4,
+    tension: 0.25,
+    fill: panel.legend !== true,
+    spanGaps: false,
+  }
+}
+
+/** 印だけの系列（線を引かない・菱形・面の色の縁で線の上でも読める）。 */
+function markerDataset(
+  series: LineSeries,
+  panel: TrendChartPanel,
+  labels: readonly number[],
+): LineDataset {
+  const color = series.color ?? ACCENT_COLOR
+  const radius = MARKER_RADIUS_PX[panel.size === 'compact' ? 'compact' : 'full']
+  return {
+    label: series.label,
+    data: alignedValues(series.points, labels),
+    showLine: false,
+    pointStyle: 'rectRot',
+    pointRadius: radius,
+    pointHoverRadius: radius + 1,
+    pointBackgroundColor: color,
+    pointBorderColor: SURFACE_COLOR,
+    pointBorderWidth: MARKER_RING_PX,
+    borderColor: color,
+    backgroundColor: color,
+    fill: false,
+  }
+}
+
+/** 凡例の見本を、線は線・印は菱形にする（印のある図だけ。ほかの図の凡例は今までどおり細い箱）。 */
+function withLegendShapes(items: LegendItem[], panel: TrendChartPanel): LegendItem[] {
+  return items.map((item) => {
+    const series = panel.series[item.datasetIndex ?? -1]
+    const color = series?.color ?? ACCENT_COLOR
+    return series?.marker === true
+      ? { ...item, pointStyle: 'rectRot', fillStyle: color, strokeStyle: color, lineWidth: 0 }
+      : { ...item, pointStyle: 'line', strokeStyle: color, lineWidth: 2 }
+  })
+}
+
+/** 折れ線の凡例（`panel.legend` の図だけ・下・実線の系列だけ）。印のある図は見本の形で線と印を分ける。 */
+function lineLegend(
+  panel: TrendChartPanel,
+): NonNullable<ChartOptions<'line'>['plugins']>['legend'] {
+  const marked = panel.series.some((series) => series.marker === true)
+  return {
+    display: panel.legend === true,
+    position: 'bottom',
+    labels: {
+      boxWidth: LEGEND_LINE_WIDTH_PX,
+      boxHeight: marked ? LEGEND_MARKER_HEIGHT_PX : 2,
+      padding: 10,
+      font: { size: 11 },
+      usePointStyle: marked,
+      pointStyleWidth: marked ? LEGEND_LINE_WIDTH_PX : undefined,
+      generateLabels: (chart) => {
+        const items = Chart.defaults.plugins.legend.labels.generateLabels(chart)
+        return marked ? withLegendShapes(items, panel) : items
+      },
+      filter: (item) => panel.series[item.datasetIndex ?? -1]?.dashed !== true,
+    },
+  }
+}
+
 /** 折れ線（既定）。 */
 function LineTrend({ panel, labels }: { panel: TrendChartPanel; labels: number[] }) {
-  const compact = panel.size === 'compact'
   const isPercent = panel.format === 'percent1' || panel.format === 'ratio1'
 
   const data: ChartData<'line'> = useMemo(
     () => ({
       labels: labels.map(String),
-      datasets: panel.series.map((series) => {
-        const color = series.color ?? ACCENT_COLOR
-        return {
-          label: series.label,
-          data: alignedValues(series.points, labels),
-          borderColor: color,
-          backgroundColor: withAlpha(color, 0.08),
-          borderWidth: 2,
-          borderDash: series.dashed === true ? [5, 4] : undefined,
-          pointRadius: compact ? 0 : 2,
-          pointHoverRadius: 4,
-          tension: 0.25,
-          // 凡例を出す図（系列が別のエリア）は塗らない——塗りが重なって濁り、実績と推計の重なる年が帯に見える。
-          fill: panel.legend !== true,
-          spanGaps: false,
-        }
-      }),
+      datasets: panel.series.map((series) =>
+        series.marker === true
+          ? markerDataset(series, panel, labels)
+          : lineDataset(series, panel, labels),
+      ),
     }),
-    [labels, panel.series, panel.legend, compact],
+    [labels, panel],
   )
 
   const options: ChartOptions<'line'> = useMemo(
@@ -157,31 +284,21 @@ function LineTrend({ panel, labels }: { panel: TrendChartPanel; labels: number[]
       maintainAspectRatio: false,
       animation: false,
       interaction: { mode: 'index', intersect: false },
-      scales: buildScales(compact, isPercent, false),
+      scales: buildScales(panel, isPercent, false),
       plugins: {
         // 折れ線は**既定で凡例を出さない**（Legend プラグインが未登録だった時代からの見た目を保つ）。
         // 実線/破線と色で区別でき、系列名はツールチップに出る。系列が別のエリアのとき（`panel.legend`・B5b）だけ
         // 下に出す——載せるのは実線の系列だけ（破線の推計は同じ色の実線と組で読む）。
-        legend: {
-          display: panel.legend === true,
-          position: 'bottom',
-          labels: {
-            boxWidth: 12,
-            boxHeight: 2,
-            padding: 10,
-            font: { size: 11 },
-            filter: (item) => panel.series[item.datasetIndex ?? -1]?.dashed !== true,
-          },
-        },
+        legend: lineLegend(panel),
         tooltip: {
           callbacks: {
             title: (items) => (items[0] === undefined ? '' : `${items[0].label}年`),
-            label: (item) => tooltipLabel(item, panel),
+            label: (item) => tooltipLabel(item, panel, labels),
           },
         },
       },
     }),
-    [compact, isPercent, panel],
+    [isPercent, panel, labels],
   )
 
   return <Line data={data} options={options} />
@@ -326,7 +443,7 @@ function stackedOptions(panel: TrendChartPanel, labels: readonly number[]): Char
     animation: false,
     interaction: { mode: 'index', intersect: false },
     layout: { padding: { top } },
-    scales: buildScales(compact, isPercent, true),
+    scales: buildScales(panel, isPercent, true),
     plugins: { legend: stackedLegend(panel), tooltip: stackedTooltip(panel, labels) },
   }
 }

@@ -67,6 +67,7 @@ import { describeMapView, type MapView } from '@/ai/area/map-view'
 import { hidesMapViewOption } from '@/ai/area/ward-question'
 import { addressLikeStationNames, asksAboutAddress } from '@/ai/address-question'
 import { asksAboutApp } from '@/ai/guide/app-question'
+import { asksAboutCondo } from '@/ai/condo-question'
 import { isTooWideForArea } from '@/domain/map/view-scale'
 import { type AreaIndex } from '@/ai/area/place-index'
 import {
@@ -497,6 +498,9 @@ export async function POST(request: Request): Promise<Response> {
   // 案内の道具は、アプリそのものについての問いの回だけモデルに見せる（2026-12・261128 §6.4）。ほかの問いに
   // 見える道具は main と同じ（見せるだけで、関係の無い問いの道具の選び方が変わった）。
   const appQuestion = asksAboutApp(lastUser.text)
+  // 中古マンションのカタログの行は、それを聞く回だけ見せる（毎回見せると「東京駅の人口推移」が駅の詳細を使わなくなった・
+  // 2026-12-10・`condo-question.ts`）。ほかの問いのシステムプロンプトは中古マンションを足す前と同じ。
+  const condoQuestion = asksAboutCondo(lastUser.text)
   // 失敗を記録するとき、提供元の説明に紛れた発話を伏せるために使う（ログには決して出さない）。
   const utterances = conversation.map((message) => message.text)
 
@@ -521,7 +525,8 @@ export async function POST(request: Request): Promise<Response> {
       // この `onError` が呼ばれるのはストリームの失敗（error パート）だけで、ツールの失敗では呼ばれない。
       const result = streamText({
         model: chatModel(),
-        system: buildSystemPrompt() + mapContext + pointText + mapViewText + addressText,
+        system:
+          buildSystemPrompt({ condoQuestion }) + mapContext + pointText + mapViewText + addressText,
         tools,
         activeTools: activeToolNames(tools, appQuestion),
         stopWhen: stepCountIs(MAX_TOOL_STEPS),

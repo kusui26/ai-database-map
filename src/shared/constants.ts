@@ -45,6 +45,7 @@ export type Category =
   | 'sales'
   | 'population_forecast'
   | 'land_price'
+  | 'condo'
   | 'bus'
   | 'establishment'
   | 'employee'
@@ -57,6 +58,7 @@ export const CATEGORIES: readonly Category[] = [
   'sales',
   'population_forecast',
   'land_price',
+  'condo',
   'bus',
   'establishment',
   'employee',
@@ -70,6 +72,7 @@ export const CATEGORY_LABELS_JA: Readonly<Record<Category, string>> = {
   sales: '売上',
   population_forecast: '将来推計人口',
   land_price: '地価',
+  condo: '中古マンション',
   bus: 'バス',
   establishment: '事業所',
   employee: '従業者',
@@ -113,6 +116,7 @@ export const DETAIL_TABS: readonly DetailTab[] = [
   'passenger',
   'population',
   'land_price',
+  'condo',
   'income',
   'sales',
   'bus',
@@ -149,6 +153,12 @@ export const ACCENT_COLOR = '#4f46e5'
 export const WARNING_COLOR = '#f59e0b'
 
 /**
+ * 添える線の灰色（dataviz の emphasis：主の線はカテゴリ色、添える線は灰色）= slate-500。白の上で 4.7:1。
+ * 中古マンションの推移の成約価格情報の線（2023 年からの短い線。増減率は取引価格情報の線で見る・2026-12-10）。
+ */
+export const DEEMPHASIS_COLOR = '#64748b'
+
+/**
  * カテゴリ別のチャート配色。
  * 将来推計（population_forecast）は人口の淡色で、破線運用は各チャート側が担う。
  */
@@ -159,6 +169,8 @@ export const CATEGORY_COLORS: Readonly<Record<Category, string>> = {
   sales: '#ea580c', // orange-600（お金の暖色。地価 amber-600 とは色相・彩度で分かれる）
   population_forecast: '#93c5fd', // blue-300
   land_price: '#d97706', // amber-600
+  // 中古マンション（2026-12-10）。地価（amber）・売上（orange）・従業者（pink）と色相と明るさで分かれる濃いローズ。
+  condo: '#be123c', // rose-700
   bus: '#059669', // emerald-600
   establishment: '#7c3aed', // violet-600
   employee: '#db2777', // pink-600

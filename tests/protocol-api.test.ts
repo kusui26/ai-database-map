@@ -47,6 +47,28 @@ describe('GUI Chat Protocol', () => {
     if (panel.type === 'trendChart') expect(panel.stats?.[0]?.value).toBe('+7.3%')
   })
 
+  it('trendChart の点の補足（note）と印の系列（marker）：任意の項目（2026-12-10 中古マンション）', () => {
+    const panel = panelSchema.parse({
+      type: 'trendChart',
+      title: '70㎡換算の推移（2年ずつの平均）',
+      unit: '万円',
+      format: 'man_yen',
+      category: 'condo',
+      flags: [],
+      series: [
+        { label: '取引価格情報', points: [{ x: 2026, y: 6433.2, note: '76件・平均築25.3年' }] },
+        { label: '今の値（両方の取引の平均）', points: [{ x: 2026, y: 6064.5 }], marker: true },
+      ],
+      legend: true,
+    })
+    if (panel.type !== 'trendChart') throw new Error('trendChart ではない')
+    expect(panel.series[0]?.points[0]?.note).toBe('76件・平均築25.3年')
+    expect(panel.series[1]?.marker).toBe(true)
+    // 持たない系列・点は今までどおり（古い応答も読める）
+    expect(panel.series[1]?.points[0]?.note).toBeUndefined()
+    expect(panel.series[0]?.marker).toBeUndefined()
+  })
+
   it('statTable パネル（増減率ミニ表）をパース', () => {
     const panel = panelSchema.parse({
       type: 'statTable',

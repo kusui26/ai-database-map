@@ -3,6 +3,7 @@ import { panelToVNode, panelsToVNodes } from '@/shared/viewer/panels'
 import { VIEWER_CSS } from '@/shared/viewer/styles'
 import { classNamesOf, vnodeToHtml, type VNode } from '@/shared/viewer/vnode'
 import {
+  CATEGORY_COLORS,
   HAZARD_LEVEL_COLORS,
   HAZARD_LEVEL_ICONS,
   PROJECTED_OPACITY,
@@ -13,6 +14,8 @@ import { buildStationDetail } from '@/domain/stations/presenter'
 import { ageStructurePanel } from '@/domain/stations/age-structure'
 import { PANEL_FIXTURES, PANEL_TYPES, panelFixture, stackedTrendFixture } from './fixtures/panels'
 import { KOSUGI_1KM, KOSUGI_STATION, KOSUGI_VALUES_1KM, ageRowsOf } from './fixtures/age-structure'
+import { KUNUGIYAMA_CONDO, KUNUGIYAMA_STATION } from './fixtures/condo'
+import { condoTrendPanel } from '@/domain/stations/condo'
 
 /**
  * **ビューアのパネル描画**（PR-11・`docs/260912_gui_chat_protocol.md` 決定 11）。
@@ -132,6 +135,22 @@ describe('チャートの規則（読み違えを生む所）', () => {
     const node = panelToVNode(panelFixture('trendChart'))
     const lines = findAll(node, 'polyline')
     expect(lines.length).toBe(2)
+  })
+
+  it('中古マンション（2026-12-10）：今の値は菱形の印（線にしない）・線は値の無い年で切る・目盛りは万円のまま 3 桁区切り', () => {
+    const panel = condoTrendPanel(buildStationDetail(KUNUGIYAMA_STATION, KUNUGIYAMA_CONDO))
+    if (panel === null) throw new Error('推移の図がありません')
+    const node = panelToVNode(panel)
+    const diamonds = findAll(node, 'path')
+    expect(diamonds).toHaveLength(1)
+    expect(diamonds[0]?.attrs.fill).toBe(CATEGORY_COLORS.condo)
+    expect(diamonds[0]?.attrs.stroke).toBe('#ffffff')
+    // 取引価格情報の線：2009–2010・2023–2024 は線、2015・2020 は前後に値が無いので点
+    expect(findAll(node, 'polyline')).toHaveLength(2)
+    expect(findAll(node, 'circle')).toHaveLength(2)
+    const labels = findAll(node, 'text').map((each) => each.text)
+    expect(labels.some((text) => text?.includes('万') === true)).toBe(false)
+    expect(labels).toContain('2,565') // 縦軸の上端（値の最大 2,564.6・「2.6千」「0.3万」にしない）
   })
 
   it('積み上げの合計は、内訳の丸め和ではなく `totals` の値を出す', () => {

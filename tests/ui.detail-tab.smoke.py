@@ -41,8 +41,8 @@ STREAM_HEADERS = {
 }
 WIDE = {"width": 1280, "height": 900}
 PHONE = {"width": 390, "height": 844}
-#: タブの並び（`DETAIL_TABS`・2026-11-11 に地価を人口の右へ、2026-11-13 に災害を末尾へ）。
-EXPECTED_TABS = ["概要", "乗降客数", "人口", "地価", "所得", "売上", "バス", "事業所", "従業者", "災害"]
+#: タブの並び（`DETAIL_TABS`・2026-11-11 に地価を人口の右へ、2026-11-13 に災害を末尾へ、2026-12-10 に中古マンションを地価の右へ）。
+EXPECTED_TABS = ["概要", "乗降客数", "人口", "地価", "中古マンション", "所得", "売上", "バス", "事業所", "従業者", "災害"]
 WAIT_MS = 15_000
 STAGE_DELAY_MS = 3_000
 
@@ -381,7 +381,7 @@ def scenario_hazard_tab(browser: Browser, viewport: dict, name: str) -> None:
     goto(page, "?grp=%E4%BA%80%E6%9C%89%230")  # 亀有（浸水の想定がある駅）
     check("記憶が無ければ概要で開く", wait_for_tab(page, "概要"), f"タブ={active_tab(page)}")
     labels = visible_tab_labels(page)
-    check("並びは 概要・乗降客数・人口・地価・所得・売上・バス・事業所・従業者・災害", labels == EXPECTED_TABS, "・".join(labels))
+    check("並びは 概要・乗降客数・人口・地価・中古マンション・所得・売上・バス・事業所・従業者・災害", labels == EXPECTED_TABS, "・".join(labels))
     check("災害タブは既定では帯の外で、右端のフェードが続きを示す", not tab_visible_in_strip(page, "災害") and fade_shown(page))
     check("ヘッダに災害のバッジが無い（「詳しく見る」も無い・261110 §5）", page.get_by_role("button", name="詳しく見る").count() == 0)
     click_tab(page, "災害")  # Playwright は押す前に帯を送る（利用者が帯を送って押すのと同じ）

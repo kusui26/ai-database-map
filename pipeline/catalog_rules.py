@@ -9,8 +9,11 @@ docs/population_mesh.md §8.10（信頼性フラグの紐付け規則）・各�
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import asdict, dataclass
+from functools import cache
+from pathlib import Path
 
 # --- 半径 ---------------------------------------------------------------
 
@@ -34,6 +37,7 @@ CATEGORY_ORDER: list[str] = [
     "sales",
     "population_forecast",
     "land_price",
+    "condo",
     "bus",
     "establishment",
     "employee",
@@ -45,6 +49,7 @@ CATEGORY_LABELS: dict[str, str] = {
     "sales": "売上",
     "population_forecast": "将来推計人口",
     "land_price": "地価",
+    "condo": "中古マンション",
     "bus": "バス",
     "establishment": "事業所",
     "employee": "従業者",
@@ -92,6 +97,16 @@ SRC: dict[str, tuple[str, str]] = {
         "国土数値情報「地価公示」(L01・国土交通省 土地鑑定委員会)",
         "CC BY 4.0 相当（国土数値情報 利用約款・出典明記で商用可）",
     ),
+    # 中古マンションの取引価格（2026-12-10・docs/261210_user_feedback_real_estate.md §2.3・§8.2）。公共データ利用規約（PDL1.0）と
+    # サイトの利用規約の出典の書き方：出典（国土交通省 不動産情報ライブラリとトップページの URL）＋ 使ったコンテンツの名前 ＋
+    # 加工した旨（国が作ったように見せない）。中古マンションの項目はすべてこの 1 つ（説明用ページの出典の一覧で 1 枚にまとめる。
+    # 増減率と推移の線は片方の情報だけを使う——どちらかは項目の名前が言う）。
+    "condo": (
+        "国土交通省 不動産情報ライブラリ（https://www.reinfolib.mlit.go.jp/）。"
+        "「不動産取引価格情報」「成約価格情報」（国土交通省）をもとに AI Database Map が作成"
+        "（最寄駅ごとに、1㎡あたりの価格の平均を 70㎡に換算）",
+        "公共データ利用規約（第1.0版）",
+    ),
     "bus": (
         "国土数値情報 バス停留所 P11 ＋ 高速バス停留所 P36",
         "CC BY 4.0（オープンデータ）",
@@ -134,8 +149,9 @@ IDENTITY_COLUMNS: list[dict[str, str]] = [
 ]
 
 # 型・語彙（validate と共有する参照。値の妥当性検証に使う）
-UNITS = {"人", "人/日", "円/㎡", "%", "箇所", "事業所", "m", "万円/人", "百万円", "億円", None}
-FORMATS = {"int", "decimal1", "percent1", "ratio1", "yen", None}
+UNITS = {"人", "人/日", "円/㎡", "%", "箇所", "事業所", "m", "万円/人", "百万円", "億円", "万円", "件", "年", "㎡", None}
+#: `man_yen`＝万円の金額を 10 万円に丸めて 3 桁区切り（中古マンションの 70㎡換算・有効数字 2 桁の取引価格の平均・2026-12-10）。
+FORMATS = {"int", "decimal1", "percent1", "ratio1", "yen", "man_yen", None}
 KINDS = {"level", "growth", "flag", "error", "ratio"}
 
 # --- 売上の語彙（docs/sales.md §6） --------------------------------------
@@ -185,6 +201,9 @@ class CatalogEntry:
     higherIsBetter: bool | None  # 用途（鉄道/出店/住宅）で反転するため既定 null
     source: str
     license: str
+    #: いつの値か（年だけで言えない値の言い方・「2024年7月〜2026年6月」）。中古マンション（2026-12-10）だけが持ち、
+    #: ほかの項目では JSON に書かない（`entry_to_dict`・既存の項目の JSON は変わらない）。
+    periodJa: str | None = None
 
 
 def _make(
@@ -204,6 +223,7 @@ def _make(
     notice: str | None = None,
     rankable: bool = True,
     srckey: str | None = None,
+    periodJa: str | None = None,
 ) -> CatalogEntry:
     source, lic = SRC[srckey or category]
     return CatalogEntry(
@@ -226,6 +246,7 @@ def _make(
         higherIsBetter=None,
         source=source,
         license=lic,
+        periodJa=periodJa,
     )
 
 
@@ -287,6 +308,95 @@ def _age_forecast_entry(col: str) -> CatalogEntry | None:
         return _make(col, "pop65_share_pred", "ratio", "population_forecast",
                      f"将来の高齢化率（65歳以上の割合・{y}年・R6推計・{r}圏）", "%", "percent1",
                      radiusM=RADIUS_M[r], year=y, vintage=2024, flag=f"pop_lowbase_2020_{r}")
+    return None
+
+
+# --- 中古マンション（2026-12-10・docs/261210_user_feedback_real_estate.md §3・PR-2） ----------------------------
+#: 中古マンションの列を作った記録（`pipeline/build_condo_prices.py`）。期間の言い方（「2024年7月〜2026年6月」）は
+#: 列の名前に入れない（四半期ごとに変わる）ので、ここから読む。
+CONDO_META_PATH = Path(__file__).resolve().parents[1] / "data" / "derived" / "condo_meta.json"
+#: 推移の列の頭 → 情報の言い方。
+CONDO_LINES: dict[str, str] = {"t": "不動産取引価格情報", "s": "成約価格情報"}
+
+
+@cache
+def condo_meta() -> dict[str, object]:
+    """中古マンションの記録（今の窓・推移の点の窓の言い方・最新の年）。無ければ止める（列だけあって言い方が無いことはない）。"""
+    if not CONDO_META_PATH.exists():
+        raise SystemExit(f"{CONDO_META_PATH.name} がありません（先に python3 pipeline/build_condo_prices.py）")
+    return json.loads(CONDO_META_PATH.read_text(encoding="utf-8"))
+
+
+def _condo_now(col: str) -> CatalogEntry | None:
+    """今の値（最新の 8 四半期・2 つの情報）。"""
+    meta = condo_meta()
+    window = str(meta["currentWindow"]["ja"])  # type: ignore[index]
+    year = int(meta["latestYear"])  # type: ignore[arg-type]
+    common = {"year": year, "periodJa": window}
+    specs: dict[str, tuple[str, str, str | None, str | None, str | None, bool]] = {
+        # key → (ラベル, kind, 単位, format, 除外と注意のフラグ, rankable)
+        "condo70": (f"中古マンションの取引価格（70㎡換算・{window}の平均）", "level", "万円", "man_yen", "condo_lown", True),
+        "condo70_med": (f"中古マンションの取引価格の中央値（70㎡換算・{window}）", "level", "万円", "man_yen", "condo_lown", False),
+        "condo_n": (f"中古マンションの取引件数（{window}）", "level", "件", "int", None, False),
+        "condo_n_torihiki": (f"中古マンションの取引件数（不動産取引価格情報・{window}）", "level", "件", "int", None, False),
+        "condo_n_seiyaku": (f"中古マンションの取引件数（成約価格情報・{window}）", "level", "件", "int", None, False),
+        "condo_age": (f"中古マンションの平均築年数（{window}の取引）", "level", "年", "decimal1", "condo_lown", False),
+        "condo_area": (f"中古マンションの平均専有面積（{window}の取引）", "level", "㎡", "decimal1", "condo_lown", False),
+        "condo_lown": (f"中古マンション 件数が少ないフラグ（{window}・10〜19件＝参考値）", "flag", None, None, None, False),
+    }
+    if col not in specs:
+        return None
+    label, kind, unit, fmt, flag, rankable = specs[col]
+    return _make(col, col, kind, "condo", label, unit, fmt, flag=flag, rankable=rankable, **common)  # type: ignore[arg-type]
+
+
+def _condo_growth(col: str) -> CatalogEntry | None:
+    """増減率（取引価格情報の線の、最新の点と 5・10・15 年前の点の比）と、その ⚠。"""
+    m = re.fullmatch(r"condo70_gr(_lown)?_(\d+)y", col)
+    if m is None:
+        return None
+    year = int(condo_meta()["latestYear"])  # type: ignore[arg-type]
+    base_year = year - int(m[2])
+    if m[1]:
+        return _make(col, "condo70_gr_lown", "flag", "condo",
+                     f"中古マンションの取引価格の増減率 件数が少ないフラグ（{base_year}→{year}年・どちらかの点が20件未満）", None, None,
+                     year=year, yearBase=base_year, rankable=False)
+    return _make(col, "condo70_gr", "growth", "condo",
+                 f"中古マンションの取引価格の増減率（70㎡換算・{base_year}→{year}年・不動産取引価格情報の2年ずつの平均どうし）", "%", "percent1",
+                 year=year, yearBase=base_year, flag=f"condo70_gr_lown_{m[2]}y")
+
+
+def _condo_history(col: str) -> CatalogEntry | None:
+    """推移の点（情報ごと・その年の同じ四半期までの 8 四半期）。"""
+    m = re.fullmatch(r"(condo70|condo_n|condo_age|condo_lown)_([ts])_(\d{4})", col)
+    if m is None:
+        return None
+    family, line, year = m[1], m[2], int(m[3])
+    source_ja = CONDO_LINES[line]
+    window = str(condo_meta()["pointWindowsJa"][str(year)])  # type: ignore[index]
+    flag = f"condo_lown_{line}_{year}"
+    common = {"year": year, "periodJa": window, "rankable": False}
+    if family == "condo70":
+        return _make(col, f"condo70_{line}", "level", "condo", f"中古マンションの取引価格（70㎡換算・{source_ja}・{window}の平均）",
+                     "万円", "man_yen", flag=flag, **common)  # type: ignore[arg-type]
+    if family == "condo_n":
+        return _make(col, f"condo_n_{line}", "level", "condo", f"中古マンションの取引件数（{source_ja}・{window}）",
+                     "件", "int", **common)  # type: ignore[arg-type]
+    if family == "condo_age":
+        return _make(col, f"condo_age_{line}", "level", "condo", f"中古マンションの平均築年数（{source_ja}・{window}の取引）",
+                     "年", "decimal1", flag=flag, **common)  # type: ignore[arg-type]
+    return _make(col, f"condo_lown_{line}", "flag", "condo", f"中古マンション 件数が少ないフラグ（{source_ja}・{window}・10〜19件＝参考値）",
+                 None, None, **common)  # type: ignore[arg-type]
+
+
+def _condo_entry(col: str) -> CatalogEntry | None:
+    """中古マンションの列。該当しなければ None。"""
+    if not col.startswith("condo"):
+        return None
+    for rule in (_condo_now, _condo_growth, _condo_history):
+        entry = rule(col)
+        if entry is not None:
+            return entry
     return None
 
 
@@ -509,6 +619,11 @@ def build_entry(col: str) -> CatalogEntry:
                      f"地価増減率 低分母フラグ（{old}→2026年・{r}圏）", None, None,
                      radiusM=RADIUS_M[r], year=2026, yearBase=old, rankable=False)
 
+    # --- 中古マンション（condo・2026-12-10） ---
+    entry = _condo_entry(col)
+    if entry is not None:
+        return entry
+
     # --- バス（bus） ---
     m = re.fullmatch(rf"bus_n_({RT})", col)
     if m:
@@ -598,4 +713,8 @@ def build_entry(col: str) -> CatalogEntry:
 
 
 def entry_to_dict(entry: CatalogEntry) -> dict[str, object]:
-    return asdict(entry)
+    """JSON の 1 項目。`periodJa` は持つ項目だけに書く（ほかの項目の JSON は前と同じ）。"""
+    data = asdict(entry)
+    if data["periodJa"] is None:
+        del data["periodJa"]
+    return data

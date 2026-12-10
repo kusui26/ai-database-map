@@ -150,6 +150,43 @@ OPERATOR_HINTS: dict[str, str] = {
 #: 市が営む鉄道（「市営」「市電」）の手がかり。会社名が「市」で終わる駅に絞る（札幌市・熊本市・鹿児島市など）。
 MUNICIPAL_HINTS: tuple[str, ...] = ("市営", "市電")
 
+# --- カタログの列（PR-2・計画書 §3.11） ---------------------------------------------------------
+#
+# 列の名前＝カタログの key（`catalog_rules.py`）。**key には四半期を入れない**——四半期ごとに作り直しても key が変わらず、
+# 地図の URL（`?color=condo70`）も DB の行も、値と言い方（期間）を入れ替えるだけで済む。推移の点は年（窓の終わりの年）だけを
+# key に持ち、年が進むと列が増える。増減率は年の幅（5・10・15 年）を key に持つ。`pop_`・`lp_` では始めない
+# （AI の解決器の前方一致で別の指標にならない・261122 §3.6）。
+
+#: 駅ごとの値の表（`build_condo_prices.py` が書く・全駅・値の無い駅は空）。`station_columns.py` が値の表の右に連結する。
+COLUMNS_CSV = DERIVED_DIR / "station_condo_columns.csv"
+META_JSON = DERIVED_DIR / "condo_meta.json"
+#: 今の値の列（並びがカタログの並び）。
+CURRENT_COLUMNS: tuple[str, ...] = (
+    "condo70", "condo70_med", "condo_n", "condo_n_torihiki", "condo_n_seiyaku", "condo_age", "condo_area", "condo_lown",
+)
+#: 推移の列の頭（情報 → 70㎡換算・件数・平均築年数・⚠ の頭）。列は `{頭}_{年}`。
+HISTORY_PREFIXES: dict[str, tuple[str, str, str, str]] = {
+    "torihiki": ("condo70_t", "condo_n_t", "condo_age_t", "condo_lown_t"),
+    "seiyaku": ("condo70_s", "condo_n_s", "condo_age_s", "condo_lown_s"),
+}
+
+
+def growth_column(span: int) -> str:
+    """増減率の列（`condo70_gr_5y`）。"""
+    return f"condo70_gr_{span}y"
+
+
+def growth_flag_column(span: int) -> str:
+    """増減率の ⚠ の列（`condo70_gr_lown_5y`：どちらかの点が 20 件未満）。"""
+    return f"condo70_gr_lown_{span}y"
+
+
+def window_ja(end_index: int) -> str:
+    """窓（終わりの四半期の通し番号 → 8 四半期）の言い方：「2024年7月〜2026年6月」。"""
+    start = end_index - WINDOW_QUARTERS + 1
+    return f"{start // 4}年{start % 4 * 3 + 1}月〜{end_index // 4}年{end_index % 4 * 3 + 3}月"
+
+
 # --- 確かめるときの基準（validate_condo_prices.py） --------------------------------------------
 
 #: 国交省の公表（不動産取引価格情報の提供件数・累計）。中古マンション等は 947,337 件（2026-03-31 時点）。

@@ -25,9 +25,9 @@ const AGE_FAMILIES: ReadonlySet<string> = new Set([
 ])
 
 describe('catalog（Zod ロード）', () => {
-  it('874 エントリ・10 属性・カウント整合', () => {
-    expect(catalog.entryCount).toBe(874)
-    expect(entries.length).toBe(874)
+  it('984 エントリ・10 属性・カウント整合（中古マンション 110 は 2026-12-10）', () => {
+    expect(catalog.entryCount).toBe(984)
+    expect(entries.length).toBe(984)
     expect(catalog.stationAttributes.length).toBe(10)
     expect(catalog.entryCount + catalog.stationAttributeCount).toBe(catalog.columnCount)
   })
@@ -47,9 +47,9 @@ describe('catalog（Zod ロード）', () => {
     expect(() => requireEntry('___missing___')).toThrow()
   })
 
-  it('カテゴリ別エントリ数の合計が 874', () => {
+  it('カテゴリ別エントリ数の合計が 984', () => {
     const total = CATEGORIES.reduce((sum, cat) => sum + entriesForCategory(cat).length, 0)
-    expect(total).toBe(874)
+    expect(total).toBe(984)
   })
 
   it('rankable は flag / hidden_ratio を含まない', () => {
@@ -246,7 +246,9 @@ describe('catalog（Zod ロード）', () => {
       expect(list, base).toHaveLength(6)
       for (const entry of list) {
         expect(entry.category).toBe('employee')
-        expect(entry.reliabilityFlagKey).toBe(`sales_lown_${entry.yearBase}_${radiusToken(entry.key)}`)
+        expect(entry.reliabilityFlagKey).toBe(
+          `sales_lown_${entry.yearBase}_${radiusToken(entry.key)}`,
+        )
       }
     }
   })
@@ -256,3 +258,79 @@ describe('catalog（Zod ロード）', () => {
 function radiusToken(key: string): string {
   return key.slice(key.lastIndexOf('_') + 1)
 }
+
+// --- 中古マンション（2026-12-10・docs/261210_user_feedback_real_estate.md §3.11） --------------------
+
+describe('中古マンションの項目', () => {
+  const condo = entriesForCategory('condo')
+
+  it('110 項目・カタログの末尾にまとまる（入れ替えの投入は末尾の id だけを触る）', () => {
+    expect(condo).toHaveLength(110)
+    const first = entries.findIndex((entry) => entry.category === 'condo')
+    expect(entries.slice(first).every((entry) => entry.category === 'condo')).toBe(true)
+  })
+
+  it('半径に依らない・値の大小に良し悪しをつけない・key は pop_/lp_ で始めない', () => {
+    for (const entry of condo) {
+      expect(entry.radiusM, entry.key).toBeNull()
+      expect(entry.higherIsBetter, entry.key).toBeNull()
+      expect(entry.key, entry.key).toMatch(/^condo/)
+    }
+  })
+
+  it('順位・散布・色分けに使えるのは 70㎡換算と増減率だけ', () => {
+    expect(condo.filter((entry) => entry.rankable).map((entry) => entry.key)).toEqual([
+      'condo70',
+      'condo70_gr_5y',
+      'condo70_gr_10y',
+      'condo70_gr_15y',
+    ])
+  })
+
+  it('期間の言い方（periodJa）は中古マンションの項目だけが持つ（増減率は年の組で言う）', () => {
+    expect(
+      entries.filter((entry) => entry.category !== 'condo' && entry.periodJa !== null),
+    ).toEqual([])
+    for (const entry of condo) {
+      if (entry.kind === 'growth' || entry.baseMetric === 'condo70_gr_lown') {
+        expect(entry.periodJa, entry.key).toBeNull()
+      } else {
+        expect(entry.periodJa, entry.key).toMatch(/^\d{4}年\d{1,2}月〜\d{4}年\d{1,2}月$/)
+      }
+    }
+  })
+
+  it('万円の書式（man_yen）は万円の項目だけ', () => {
+    for (const entry of entries) {
+      expect(entry.format === 'man_yen', entry.key).toBe(entry.unit === '万円')
+    }
+  })
+
+  it('⚠ のフラグは実在する（70㎡換算は condo_lown・推移の点はその年の線の ⚠・増減率はその期間の ⚠）', () => {
+    expect(requireEntry('condo70').noticeFlagKey).toBe('condo_lown')
+    for (const entry of condo.filter((each) => each.noticeFlagKey !== null)) {
+      expect(getEntry(entry.noticeFlagKey ?? '')?.kind, entry.key).toBe('flag')
+    }
+    expect(requireEntry('condo70_t_2026').noticeFlagKey).toBe('condo_lown_t_2026')
+    expect(requireEntry('condo70_gr_10y').noticeFlagKey).toBe('condo70_gr_lown_10y')
+  })
+
+  it('出典は 1 つ（トップページの URL・使ったコンテンツの名前・加工した旨）と公共データ利用規約', () => {
+    const sources = new Set(condo.map((entry) => entry.source))
+    expect(sources.size).toBe(1)
+    const [source = ''] = sources
+    expect(source).toContain('国土交通省 不動産情報ライブラリ（https://www.reinfolib.mlit.go.jp/）')
+    expect(source).toContain(
+      '「不動産取引価格情報」「成約価格情報」（国土交通省）をもとに AI Database Map が作成',
+    )
+    expect(new Set(condo.map((entry) => entry.license))).toEqual(
+      new Set(['公共データ利用規約（第1.0版）']),
+    )
+  })
+
+  it('推移の点は年を key に持ち、増減率は期間（5・10・15 年）を key に持つ（四半期ごとに作り直しても key は変わらない）', () => {
+    expect(getEntry('condo70_t_2026')?.year).toBe(2026)
+    expect(getEntry('condo70_s_2023')?.year).toBe(2023)
+    expect(getEntry('condo70_gr_5y')?.yearBase).toBe((getEntry('condo70_gr_5y')?.year ?? 0) - 5)
+  })
+})

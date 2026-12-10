@@ -27,8 +27,14 @@ function radiiLabel(): string {
   return RADII_M.map((radius) => (radius >= 1000 ? `${radius / 1000}km` : `${radius}m`)).join('/')
 }
 
+/** その回のシステムプロンプトの選び方（関係する回だけ見せる行）。 */
+export type SystemPromptOptions = {
+  /** 中古マンションの値を聞いている回か（`condo-question.ts`）。真の回だけカタログの要約に中古マンションの行を載せる。 */
+  readonly condoQuestion?: boolean
+}
+
 /** チャットのシステムプロンプトを構築する（カタログ要約を注入）。 */
-export function buildSystemPrompt(): string {
+export function buildSystemPrompt(options: SystemPromptOptions = {}): string {
   return [
     'あなたは「AI Database Map」のアシスタントです。日本全国の駅について、',
     // カテゴリの一覧は下の systemCatalogSummary() が正。ここは掴みの 1 文なので、
@@ -92,7 +98,7 @@ export function buildSystemPrompt(): string {
     '  避難場所の一覧（点）とは別の問いなので、**混ぜて答えない**。方向を出せるのは洪水・内水だけ。',
     '',
     '# 利用可能なデータ（カテゴリ(英名)：指標[**ツールに渡すファミリ名**｜対応半径]）',
-    systemCatalogSummary(),
+    systemCatalogSummary(options.condoQuestion === true ? new Set(['condo']) : new Set()),
     `集約半径: ${radiiLabel()}（指標により対応半径は異なる。非対応の半径は最も近い半径に丸められる）。増減率は年ペア、将来推計はR6(2024)/H30(2018)の2系統。`,
     '',
     '# 振る舞いの規約',

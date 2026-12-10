@@ -113,13 +113,24 @@ def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def keep_aside(dest: Path) -> Path:
+    """形の違う zip を `.zip.bad` に移す（中を調べられるように残しつつ、次の取得で「取得済み」と見なさない）。"""
+    aside = dest.with_suffix(".zip.bad")
+    dest.replace(aside)
+    return aside
+
+
 def download(page: Page, first: int, latest: int, dest: Path) -> dict:
-    """選んでダウンロードボタンを押し、`dest` に保存する。記録（.json の中身）を返す。"""
+    """選んでダウンロードボタンを押し、`dest` に保存する。記録（.json の中身）を返す。形が違えば `.zip.bad` に移して止める。"""
     choose(page, first, latest)
     started = datetime.now(JST)
     with page.expect_download(timeout=DOWNLOAD_TIMEOUT_MS) as info:
         page.click(BUTTON_DOWNLOAD)
     info.value.save_as(dest)
+    try:
+        csv_files = check_zip(dest)
+    except (CsvShapeError, zipfile.BadZipFile) as error:
+        raise CsvShapeError(f"{error}（{keep_aside(dest).name} に移した）") from error
     return {
         "downloadedAt": started.isoformat(timespec="seconds"),
         "page": PAGE_URL,
@@ -128,7 +139,7 @@ def download(page: Page, first: int, latest: int, dest: Path) -> dict:
         "suggestedFilename": info.value.suggested_filename,
         "bytes": dest.stat().st_size,
         "sha256": sha256_of(dest),
-        "csvFiles": check_zip(dest),
+        "csvFiles": csv_files,
         "columns": len(HEADER),
     }
 
@@ -163,7 +174,7 @@ def main() -> int:
         print(f"止めました（画面の形が変わったか、つながらない）: {error}\n{MANUAL_STEPS}", file=sys.stderr)
         return 1
     except CsvShapeError as error:
-        print(f"落とした zip の形が想定と違う（zip は残した）: {error}\n{MANUAL_STEPS}", file=sys.stderr)
+        print(f"落とした zip の形が想定と違う: {error}\n{MANUAL_STEPS}", file=sys.stderr)
         return 1
     if record is not None:
         print(f"OK {record['path']}（{record['bytes']:,} bytes・CSV {record['csvFiles']} 個・sha256 {record['sha256'][:12]}…）")

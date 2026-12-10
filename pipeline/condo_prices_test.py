@@ -346,6 +346,8 @@ def fetching(checks: Checks) -> None:
         bad = Path(folder) / "bad.zip"
         bad.write_bytes(zip_bytes([csv_row()], files=10))
         checks.add(fetch.check_zip(good) == 47 and bool(raises(lambda: fetch.check_zip(bad), parse.CsvShapeError)), "取得：落とした zip を確かめる（47 個・21 列）")
+        aside = fetch.keep_aside(bad)
+        checks.add(not bad.exists() and aside.name == "bad.zip.bad" and aside.exists(), "取得：形の違う zip は .zip.bad に移す（次の取得で取得済みと見なさない）")
         for name in ("condo_20053_20254.zip", "condo_20053_20262.zip", "other.zip"):
             (Path(folder) / name).write_bytes(b"PK")
         checks.add(latest_zip(Path(folder)).name == "condo_20053_20262.zip", "作る：いちばん新しい四半期の zip を読む")

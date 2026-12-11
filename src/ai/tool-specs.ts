@@ -94,6 +94,7 @@ import {
 } from '@/db/queries'
 import { loadStationDetail } from '@/domain/stations/load'
 import { AGE_STRUCTURE_READING_JA } from '@/domain/stations/age-structure'
+import { condoReadingJa } from '@/domain/stations/condo'
 import { loadStationProfile } from '@/domain/profile/load'
 import { loadRanking } from '@/domain/ranking/load'
 import { buildGrowth } from '@/domain/growth/presenter'
@@ -810,6 +811,24 @@ function buildDatasetForLlm(args: {
 }
 
 /**
+ * 中古マンションの回は半径を渡さない（2026-12-11）。値は最寄駅ごとの取引で半径に依らないのに、`radius: 1000` を渡すと
+ * 「くぬぎ山駅周辺（半径1km）の中古マンションの平均価格は…」と答えた。ほかのカテゴリの結果は今までどおり。
+ */
+function radiusForLlm(category: Category | undefined, resolved: RadiusM): { radius?: RadiusM } {
+  return category === 'condo' ? {} : { radius: resolved }
+}
+
+/** 読み方（年齢別の人口の図を出した回・中古マンションの回だけ）。ほかの回には添えない。 */
+function readingForLlm(
+  station: StationRow,
+  category: Category | undefined,
+  effect: StationDetailEffect,
+): { reading?: string } {
+  if (category === 'condo') return { reading: condoReadingJa(station.label) }
+  return showsAgeStructure(effect) ? { reading: AGE_STRUCTURE_READING_JA } : {}
+}
+
+/**
  * 駅詳細 → LLM 向けの要約（パネル要約と同じ文字列を通す）。
  * run の返り型を明示するために関数へ切り出してある（分岐と型推論の分離）。
  */
@@ -824,10 +843,10 @@ function stationDetailForLlm(
     name: station.label,
     prefecture: station.prefecture,
     operators: station.operators,
-    radius: resolved,
+    ...radiusForLlm(category, resolved),
     category: category ?? 'passenger',
     summary: summarizePanels(panelsForStationDetail(effect)),
-    ...(showsAgeStructure(effect) ? { reading: AGE_STRUCTURE_READING_JA } : {}),
+    ...readingForLlm(station, category, effect),
   }
 }
 

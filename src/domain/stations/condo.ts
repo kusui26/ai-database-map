@@ -217,6 +217,17 @@ export function condoTrendPanel(
   }
 }
 
+/**
+ * AI に渡す読み方（**画面には出さない**・2026-12-11）。値は最寄駅ごとの取引の平均で、駅の周りの半径では集計していない。
+ * 道具の結果に半径が無くても、AI は自分で渡した半径（`radiusM: 1000`）を「くぬぎ山駅周辺（半径1km）の…」と書いた。
+ * 駅の呼び名に「駅」を足さない（「富山駅」という電停がある）。
+ */
+export function condoReadingJa(stationLabel: string): string {
+  const period = currentPeriodJa()
+  const when = period === null ? '' : `・${period}`
+  return `中古マンションの値は、最寄駅が「${stationLabel}」の取引（徒歩15分以内${when}）の平均。答えでもそう言う。`
+}
+
 /** 期間の言い方（カタログの今の値の項目が持つ・「2024年7月〜2026年6月」）。 */
 function currentPeriodJa(): string | null {
   return getEntry(CONDO_KEYS.price)?.periodJa ?? null

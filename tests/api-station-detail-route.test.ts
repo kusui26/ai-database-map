@@ -23,6 +23,8 @@ import {
   ageRowsOf,
   totalsOf,
 } from './fixtures/age-structure'
+import { HIYOSHI_CONDO, HIYOSHI_STATION } from './fixtures/condo'
+import { condoReadingJa } from '@/domain/stations/condo'
 
 const db = vi.hoisted(() => ({
   stationByGrp: vi.fn(),
@@ -122,6 +124,27 @@ describe('ツール getStationDetail（共通 API と同じ組み立て）', () 
     db.stationAgeProfile.mockResolvedValue([])
     const llm = llmOf(await runTool({ grp: '武蔵小杉#0', category: 'population' }))
     expect(llm.reading).toBeUndefined()
+  })
+
+  it('中古マンションのタブ：半径を渡さない（値は最寄駅ごとの取引で半径に依らない・2026-12-11）。要約は図と同じ数', async () => {
+    db.stationByGrp.mockResolvedValue(HIYOSHI_STATION)
+    db.stationBundle.mockResolvedValue(HIYOSHI_CONDO)
+    const llm = llmOf(await runTool({ grp: '日吉#1', category: 'condo', radiusM: 1000 }))
+    expect(llm.category).toBe('condo')
+    expect('radius' in llm).toBe(false)
+    expect(llm.reading).toBe(condoReadingJa('日吉'))
+    expect(String(llm.reading)).toMatch(
+      /^中古マンションの値は、最寄駅が「日吉」の取引（徒歩15分以内・\d{4}年\d{1,2}月〜\d{4}年\d{1,2}月）の平均。/,
+    )
+    expect(String(llm.summary)).toContain('70㎡換算（平均） 6,060 万円')
+    expect(String(llm.summary)).toContain(
+      '今の値（両方の取引の平均） 2026年 6,060（250件・平均築25.7年）',
+    )
+  })
+
+  it('ほかのタブは今までどおり半径を渡す（人口・乗降）', async () => {
+    expect(llmOf(await runTool({ grp: '武蔵小杉#0', category: 'population' })).radius).toBe(1000)
+    expect(llmOf(await runTool({ grp: '武蔵小杉#0' })).radius).toBe(1000)
   })
 
   it('知らない駅は構造化エラー（副産物なし・年齢を引かない）', async () => {

@@ -92,6 +92,47 @@ get "$BASE/api/ranking" "metric=pop_2020_1km" "order=desc" "limit=5"
 { [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq '.rows | length')" = 5 ] &&
   [ "$(echo "$BODY" | jq -r '.rows[0].rank')" = 1 ]; } && ok "ranking Top5" || ng "ranking"
 
+# 9b) ranking の上限・近い順・距離（2026-12-11・不動産 PR-3・docs/261210_user_feedback_real_estate.md §6）
+#     大手町から 30km・6,000 万円以下を近い順に。数は四半期ごとに入れ替わるので焼き込まず、関係を見る：範囲の中＋外＝範囲なしの
+#     駅の数・行は近い順・どの値も「6,000 万円以下」と出る（6,005 未満）・距離の言い方がある。
+OTEMACHI='大手町#1'
+get "$BASE/api/ranking" "metric=condo70" "nearStation=$OTEMACHI" "withinM=30000" "limit=1"
+ALL_30KM=$(echo "$BODY" | jq -r '.total')
+get "$BASE/api/ranking" "metric=condo70" "nearStation=$OTEMACHI" "withinM=30000" "max=6000" "sort=distance" "limit=100"
+WITHIN_30KM=$(echo "$BODY" | jq -r '.total')
+ABOVE_30KM=$(echo "$BODY" | jq -r '.outOfBoundsCount')
+{ [ "$HTTP" = 200 ] && [ "$WITHIN_30KM" -gt 0 ] && [ "$ABOVE_30KM" -gt 0 ] &&
+  [ $((WITHIN_30KM + ABOVE_30KM)) = "$ALL_30KM" ] &&
+  [ "$(echo "$BODY" | jq -r '[.rows[].distM] | . == sort')" = true ] &&
+  [ "$(echo "$BODY" | jq -r '[.rows[].value] | all(. < 6005)')" = true ] &&
+  [ "$(echo "$BODY" | jq -r '.bounds.labelJa')" = "6,000 万円以下" ] &&
+  [ "$(echo "$BODY" | jq -r '.sort')" = distance ] &&
+  [ "$(echo "$BODY" | jq -r '.rows[0].distanceJa | test("^[0-9.]+k?m$")')" = true ]; } &&
+  ok "ranking：大手町から 30km・6,000 万円以下・近い順（中 ${WITHIN_30KM}・外 ${ABOVE_30KM}・先頭 $(echo "$BODY" | jq -r '.rows[0] | "\(.name) \(.distanceJa)"')）" ||
+  ng "ranking の上限・近い順"
+
+# 9c) 色分けの上限と同心円（同じ PR-3）：段は上限で替えない・上限より高い駅に印・印の数は順位表の範囲の外の数と同じ
+#     （画面に出る値で比べる閾値が、サーバの TypeScript と SQL で食い違わない）・near: のエリアには起点と同心円。
+get "$BASE/api/stations/classes" "metric=condo70" "area=near:$OTEMACHI@30000"
+PLAIN_CLS=$(echo "$BODY" | jq -c '[.stations[].cls]')
+get "$BASE/api/stations/classes" "metric=condo70" "area=near:$OTEMACHI@30000" "max=6000"
+{ [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq -c '[.stations[].cls]')" = "$PLAIN_CLS" ] &&
+  [ "$(echo "$BODY" | jq -r '.limit.withinCount')" = "$WITHIN_30KM" ] &&
+  [ "$(echo "$BODY" | jq -r '.limit.aboveCount')" = "$ABOVE_30KM" ] &&
+  [ "$(echo "$BODY" | jq -r '[.stations[] | select(.aboveMax == true)] | length')" = "$ABOVE_30KM" ] &&
+  [ "$(echo "$BODY" | jq -r '.rings[0].origin.grp')" = "$OTEMACHI" ] &&
+  [ "$(echo "$BODY" | jq -c '.rings[0].radiiM')" = "[10000,20000,30000]" ]; } &&
+  ok "classes：上限より高い ${ABOVE_30KM} 駅に印（順位表と同じ数）・段はそのまま・同心円 $(echo "$BODY" | jq -r '.rings[0].labelsJa | join("・")')" ||
+  ng "classes の上限・同心円"
+
+# 9d) 異常系：近い順は起点と組で・下限＞上限・数でない上限 → 400
+get "$BASE/api/ranking" "metric=condo70" "sort=distance"
+[ "$HTTP" = 400 ] && ok "ranking：起点なしの近い順 → 400" || ng "sort=distance without near should 400"
+get "$BASE/api/ranking" "metric=condo70" "min=6000" "max=3000"
+[ "$HTTP" = 400 ] && ok "ranking：下限＞上限 → 400" || ng "min > max should 400"
+get "$BASE/api/stations/classes" "metric=condo70" "area=near:$OTEMACHI@30000" "max=abc"
+[ "$HTTP" = 400 ] && ok "classes：数でない上限 → 400" || ng "classes max=abc should 400"
+
 # 10) growth
 get "$BASE/api/growth" "x=pop_gr_2020_2015_2km" "y=rate_covid" "prefecture=千葉県"
 { [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq '.points | length')" -gt 0 ] &&

@@ -149,19 +149,60 @@ const boolFlag = z
   .optional()
   .transform((value) => value === 'true' || value === '1')
 
-export const rankingQuerySchema = z.object({
-  metric: z.string(),
-  prefectures: z.array(z.string()).default([]), // 空＝全国（P6c）
-  operators: z.array(z.string()).default([]), // 空＝全社（260801・散布と同じ意味）
-  routes: z.array(z.string()).default([]), // 空＝全路線（260801）
-  routeTypes: z.array(z.number().int()).default([]), // 空＝全種別（routes とは OR）
-  lines: lineCdsQuerySchema, // 空＝絞らない（運行系統・261008 L2）
-  ...areaQueryShape, // 市区町村・範囲・近傍（261008 B2）
-  order: orderSchema.default('desc'),
-  limit: z.coerce.number().int().min(1).max(100).default(50), // P6c: ページサイズ
-  offset: z.coerce.number().int().min(0).default(0), // P6c: ページング
-  excludeLowN: boolFlag, // P6c: ⚠ 除外
-})
+/**
+ * 順位表の並べ方（2026-12-11・不動産 PR-3）：値の順（既定）か、起点の駅からの近い順（`distance`・起点の駅と半径〈nearStation・
+ * withinM〉と組でだけ）。近い順の `rank` は近い順の番号。
+ */
+export const rankSortSchema = z.enum(['value', 'distance'])
+export type RankSort = z.infer<typeof rankSortSchema>
+
+/** 値の範囲の端（指標の単位・万円や % のまま・0 と負も受ける）。 */
+const boundError = (name: string): string =>
+  `${name} は数で指定してください（指標の単位のまま・70㎡換算なら万円、増減率なら %）`
+/**
+ * 空白だけの値は指定しないのと同じ（空の値と同じ扱い）。数に直すと `Number(' ')` は 0 になり、黙って「0 以下」と読んでしまう
+ * ——0 は正しい上限・下限なので、ここで区別する。
+ */
+const blankAsUndefined = (value: unknown): unknown =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value
+const boundQuery = (name: string) =>
+  z.preprocess(blankAsUndefined, z.coerce.number({ error: boundError(name) }).optional())
+
+export const rankingQuerySchema = z
+  .object({
+    metric: z.string(),
+    prefectures: z.array(z.string()).default([]), // 空＝全国（P6c）
+    operators: z.array(z.string()).default([]), // 空＝全社（260801・散布と同じ意味）
+    routes: z.array(z.string()).default([]), // 空＝全路線（260801）
+    routeTypes: z.array(z.number().int()).default([]), // 空＝全種別（routes とは OR）
+    lines: lineCdsQuerySchema, // 空＝絞らない（運行系統・261008 L2）
+    ...areaQueryShape, // 市区町村・範囲・近傍（261008 B2）
+    order: orderSchema.default('desc'),
+    limit: z.coerce.number().int().min(1).max(100).default(50), // P6c: ページサイズ
+    offset: z.coerce.number().int().min(0).default(0), // P6c: ページング
+    excludeLowN: boolFlag, // P6c: ⚠ 除外
+    // 値の範囲（下限以上・上限以下・画面に出る値で比べる）と並べ方（2026-12-11・不動産 PR-3・`domain/metrics/bounds.ts`）
+    min: boundQuery('min'),
+    max: boundQuery('max'),
+    sort: rankSortSchema.default('value'),
+  })
+  .superRefine((query, context) => {
+    if (query.min !== undefined && query.max !== undefined && query.min > query.max) {
+      context.addIssue({
+        code: 'custom',
+        path: ['min'],
+        message: `下限（min=${query.min}）が上限（max=${query.max}）より大きい`,
+      })
+    }
+    if (query.sort === 'distance' && query.nearStation === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['sort'],
+        message:
+          '近い順（sort=distance）は、起点の駅と半径（nearStation と withinM）と組でだけ使えます',
+      })
+    }
+  })
 
 export const growthQuerySchema = z.object({
   x: z.string(),
@@ -320,6 +361,16 @@ export const rankingResponseSchema = z.object({
   rows: z.array(rankingRowSchema),
   /** 行の注意の印（`rows[].noticed`）の意味。印のある行があるときだけ（2026-11-25・`domain/ranking/notice.ts`）。 */
   noticeJa: z.string().optional(),
+  /**
+   * 値の範囲（2026-12-11・不動産 PR-3）。範囲を指定したときだけ。`labelJa` は「6,000 万円以下」。`total` は範囲の中の駅の数で、
+   * `outOfBoundsCount` は範囲の外の駅の数（絞り込みの中で値のある駅のうち・⚠ を除くなら除いたあと）。
+   */
+  bounds: z
+    .object({ min: z.number().nullable(), max: z.number().nullable(), labelJa: z.string() })
+    .optional(),
+  outOfBoundsCount: z.number().optional(),
+  /** 並べ方。近い順のときだけ `distance`（値の順の応答は以前と同じ形）。 */
+  sort: z.literal('distance').optional(),
 })
 export type RankingResponse = z.infer<typeof rankingResponseSchema>
 
@@ -818,10 +869,14 @@ export const areaLocateQuerySchema = z.object({
 })
 export type AreaLocateQuery = z.infer<typeof areaLocateQuerySchema>
 
-/** 駅の色分けの入力：指標（ランキングできる key）とエリア（1〜4・合わせて 1 つの凡例）。 */
+/**
+ * 駅の色分けの入力：指標（ランキングできる key）とエリア（1〜4・合わせて 1 つの凡例）。`max` は上限（2026-12-11・不動産 PR-3）：
+ * 段は上限で替えず、上限より高い駅に印を付ける（指標の単位・画面に出る値で比べる）。
+ */
 export const stationClassesQuerySchema = z.object({
   metric: z.string().trim().min(1).max(80),
   areas: areaListParam,
+  max: boundQuery('max'),
 })
 export type StationClassesQuery = z.infer<typeof stationClassesQuerySchema>
 

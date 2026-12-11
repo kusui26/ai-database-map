@@ -62,8 +62,36 @@ export const stationClassAssignmentSchema = z.object({
   cls: z.number().int().nullable(),
   value: z.number(),
   valueJa: z.string(),
+  /** 上限より高い駅（上限を指定したときの、その駅だけ true・2026-12-11・不動産 PR-3）。段はそのまま（色の意味を変えない）。 */
+  aboveMax: z.literal(true).optional(),
 })
 export type StationClassAssignment = z.infer<typeof stationClassAssignmentSchema>
+
+/** 上限（2026-12-11・不動産 PR-3）：上限と、それ以下・より高い駅の数（値のある駅のうち・⚠ の参考値も数える）。 */
+export const stationLimitSchema = z.object({
+  max: z.number(),
+  /** 「6,000 万円以下」。 */
+  labelJa: z.string(),
+  /** 「6,000 万円より高い」（凡例と地図のホバー）。 */
+  aboveLabelJa: z.string(),
+  withinCount: z.number().int().min(0),
+  aboveCount: z.number().int().min(0),
+})
+export type StationLimit = z.infer<typeof stationLimitSchema>
+
+/**
+ * 起点の駅からの同心円（エリアが `near:` のときの、そのエリアごと・2026-12-11・不動産 PR-3・`domain/style/rings.ts`）。
+ * 半径は小さい順で、いちばん外がエリアの端。距離は直線距離。
+ */
+export const stationRingsSchema = z.object({
+  /** エリアの文字列（`near:<grp>@<m>`）。 */
+  area: z.string(),
+  origin: z.object({ grp: z.string(), labelJa: z.string(), lon: z.number(), lat: z.number() }),
+  radiiM: z.array(z.number()),
+  /** 「10km」「20km」（円の上に書く）。 */
+  labelsJa: z.array(z.string()),
+})
+export type StationRings = z.infer<typeof stationRingsSchema>
 
 export const stationClassesResponseSchema = z.object({
   /** 色分けしたエリア（エリアの文字列・指定の順）。2 つ以上は合わせて 1 つの凡例。 */
@@ -73,13 +101,18 @@ export const stationClassesResponseSchema = z.object({
   legend: stationLegendSchema,
   /** 値のある駅（値の無い駅は入らない・描かない）。 */
   stations: z.array(stationClassAssignmentSchema),
+  /** 上限（指定したときだけ）。 */
+  limit: stationLimitSchema.optional(),
+  /** 起点の駅からの同心円（`near:` のエリアがあるときだけ・そのエリアの順）。 */
+  rings: z.array(stationRingsSchema).optional(),
 })
 export type StationClassesResponse = z.infer<typeof stationClassesResponseSchema>
 
-/** 地図の色分けの条件（地図の操作 `colorStations` と同じもの・B5c）。 */
+/** 地図の色分けの条件（地図の操作 `colorStations` と同じもの・B5c）。`max` は上限（2026-12-11・不動産 PR-3）。 */
 export const stationColoringSchema = z.object({
   metricKey: z.string(),
   areas: z.array(z.string()),
+  max: z.number().optional(),
 })
 export type StationColoring = z.infer<typeof stationColoringSchema>
 

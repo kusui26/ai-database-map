@@ -80,12 +80,15 @@ export const mapActionSchema = z.discriminatedUnion('type', [
    * - `areas`：エリアの文字列（`shared/area-ref.ts`）を 1〜4 つ。2 つ以上は合わせて 1 つの凡例
    * - 書き方（知らない指標・エリア）の検証は共通 API がする。ここで弾くと、1 つの誤りで応答の地図操作を丸ごと捨ててしまう
    * - 回答が色分けを送らなければ、前の色分けは残る（ハザードのレイヤと同じ）。`clearOverlays` は色分けも消す
+   * - `max`：上限（任意・指標の単位・2026-12-11・不動産 PR-3）。段は上限で替えず、上限より高い駅を薄く描く。知らない受け手は
+   *   この欄を捨てて今までどおり描く（開いたままの古い画面）
    */
   z
     .object({
       type: z.literal('colorStations'),
       metricKey: z.string().min(1).nullable(),
       areas: z.array(z.string().min(1)).max(MAX_AREAS),
+      max: z.number().optional(),
     })
     .refine(
       (action) => (action.metricKey === null ? action.areas.length === 0 : action.areas.length > 0),
@@ -275,6 +278,8 @@ export const rankingRowSchema = z.object({
    * 受け手は無ければ出さない（以前の順位表と同じ形のまま読める）。
    */
   distM: z.number().optional(),
+  /** 起点からの直線距離の言い方（「6.3km」「850m」）。`distM` のある行だけ（2026-12-11・不動産 PR-3）。 */
+  distanceJa: z.string().optional(),
   /**
    * 読むときの注意がある行（2026-11-25・年齢不詳が多い駅＝年齢の構成の多くを補った値）。**印のある行だけ** true を持つ。
    * ⚠（`flagged`＝信頼性が低い・除外できる）とは別の印で、除外はしない。意味は順位表の `noticeJa`。

@@ -314,8 +314,14 @@ const rankRowSchema = z.object({
   value: z.number(),
   flag_value: z.number().nullable(),
   rank: z.number(),
-  total: z.number(),
   dist_m: z.number().nullable().optional(), // 起点からの距離（近傍のときだけ・261008 B2）
+})
+
+/** `rank_by_column_page` の返り（jsonb 1 つ・ページが空でも数を返す・2026-12-11）。 */
+const rankPageSchema = z.object({
+  total: z.number(),
+  out_of_bounds: z.number(),
+  rows: z.array(rankRowSchema),
 })
 
 /** buildRanking の入力（RankRawRow）と構造一致。 */
@@ -337,17 +343,32 @@ export type RankPage = {
   readonly offset: number
   /** 信頼性の低い値（⚠）の駅を除く。 */
   readonly excludeLowN: boolean
+  /**
+   * 値の範囲（DB に渡す閾値＝`valueMin` 以上・`valueBelow` より小さい。表示の丸めで比べた値は `domain/metrics/bounds.ts` が作る・
+   * 2026-12-11）。省略＝絞らない。
+   */
+  readonly bounds?: { readonly valueMin: number | null; readonly valueBelow: number | null }
+  /** 並べ方（省略＝値の順）。`distance` は起点からの近い順（近傍で絞ったときだけ意味がある）。 */
+  readonly sort?: 'value' | 'distance'
+}
+
+/** ランキングの 1 ページ（行・範囲の中の駅の数・範囲の外の駅の数）。 */
+export type RankPageResult = {
+  readonly rows: RankRow[]
+  readonly total: number
+  readonly outOfBounds: number
 }
 
 /**
- * rank_by_column の 1 ページ（rows＋絞り込み後の総件数）。絞り込みは散布・一覧と同じ述語を DB 側で共有している
- * （ランキングは total とページングを SQL で数えるので、絞り込みを SQL に渡さないと件数が狂う）。
+ * `rank_by_column_page` の 1 ページ（rows＋絞り込み後の総件数＋範囲の外の駅の数）。絞り込みは散布・一覧と同じ述語を DB 側で
+ * 共有している（ランキングは total とページングを SQL で数えるので、絞り込みを SQL に渡さないと件数が狂う）。
+ * 2026-12-11 に rank_by_column から替えた（値の範囲・近い順・同じ値の並びを grp で決める）。
  */
 export async function rankByColumn(
   columnKey: string,
   filter: StationFilter,
   page: RankPage,
-): Promise<{ rows: RankRow[]; total: number }> {
+): Promise<RankPageResult> {
   const args = {
     column_key: columnKey,
     dir: page.order,
@@ -356,11 +377,15 @@ export async function rankByColumn(
     exclude_lown: page.excludeLowN,
     ...filterArgs(filter),
     routes: arrayOrNull(filter.routes),
+    value_min: page.bounds?.valueMin ?? null,
+    value_below: page.bounds?.valueBelow ?? null,
+    sort_by: page.sort ?? 'value',
   }
-  const raw = await rpcRows('rank_by_column', args, rankRowSchema)
+  const raw = rankPageSchema.parse(await rpc('rank_by_column_page', args))
   return {
-    total: raw[0]?.total ?? 0,
-    rows: raw.map((r) => ({
+    total: raw.total,
+    outOfBounds: raw.out_of_bounds,
+    rows: raw.rows.map((r) => ({
       grp: r.grp,
       stationName: r.station_name,
       prefecture: r.prefecture,

@@ -443,6 +443,22 @@ python3 pipeline/load_condo_prices.py --remove    # 戻すとき（中古マン�
 `validate_catalog.py`（期間の言い方が変わる・年が進むと推移の列が増える）→ `load_condo_prices.py`（了承のあと）→ `golden_condo_test.py --rest`
 → `catalog.json` の差分を PR にする（列が増えたら `tests/catalog*.test.ts` の数も）。DB を先に替えても、いまのアプリは知らない key を読まない。
 
+### 順位表の上限・下限・近い順（PR-3・261210）
+
+データの投入は無い（migration `20261211190000_rank_by_column_page.sql` だけ）。順位表の新しい関数 `rank_by_column_page` は、
+`rank_by_column` に値の範囲（`value_min` 以上・`value_below` より小さい）と近い順（`sort_by = 'distance'`）を足し、
+`{total, out_of_bounds, rows}` の jsonb 1 つで返す（範囲の中の駅が 0 でも、範囲の外の駅の数を返す）。同じ値の駅の並びは grp で決める。
+閾値はアプリが作る（画面に出る値で比べる・`src/domain/metrics/bounds.ts`）。`rank_by_column` は、それを呼ぶ前のアプリのために残してある。
+
+```bash
+python3 pipeline/golden_rank_page_test.py --dsn "<手元の DB>"   # 当てる前：全 migration を当てた手元の DB で
+python3 pipeline/golden_rank_page_test.py --rest                # 当てたあと：本番（読むだけ）と REST（anon）
+```
+
+| ファイル | 役割 |
+|---|---|
+| `golden_rank_page_test.py` | 範囲も近い順も無いとき `rank_by_column` と同じ順位表（17 通り・違ってよいのは同じ値の駅の並びだけ）・範囲と近い順の数と並びを Python で絞って並べた答えと照合（大手町から 30km・6,000 万円以下＝範囲の中 424・外 324 など 8 通り・0 駅も）・DB にある値ちょうどの境目（以上は入れ・より小さいは外す）・ページをつないで重ならず抜けない・速さ・REST（anon） |
+
 ## 独立検証（260812）
 
 `data/derived/` の生成は**すべてノートブック 1 回で完結する**（`script/create_dataset_for_AI_Database_Map.ipynb`）。

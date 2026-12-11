@@ -7,17 +7,28 @@
  * 注意のフラグを 1 回（`dataset_rows`）。
  */
 
-import {
-  datasetRows,
-  rankByColumn,
-  type RankPage,
-  type RankRow,
-  type StationFilter,
-} from '@/db/queries'
-import { type RankingResponse } from '@/shared/api'
+import { datasetRows, rankByColumn, type RankRow, type StationFilter } from '@/db/queries'
+import { type Order, type RankingResponse, type RankSort } from '@/shared/api'
 import { requireEntry } from '@/shared/catalog'
+import { storedBoundsOf, type ValueBounds } from '@/domain/metrics/bounds'
 import { rankingNoticeOf } from './notice'
 import { buildRanking, type RankingOptions } from './presenter'
+
+/**
+ * 順位表の 1 ページの取り方。範囲（`bounds`）は指標の単位の、利用者の言う値（2026-12-11・不動産 PR-3）——画面に出る値で比べる
+ * 閾値（`domain/metrics/bounds.ts`）にするのはここ。並べ方の省略は値の順。
+ */
+export type RankingPage = {
+  readonly order: Order
+  readonly limit: number
+  readonly offset: number
+  readonly excludeLowN: boolean
+  readonly bounds?: ValueBounds
+  readonly sort?: RankSort
+}
+
+/** 範囲の無い取り方（値の順・範囲なし）。 */
+const NO_BOUNDS: ValueBounds = { min: null, max: null }
 
 /** 並んだ駅のうち、注意のフラグが立っている駅（と印の意味）。印を出さない指標・駅が無いときは undefined。 */
 async function noticeOf(
@@ -37,13 +48,23 @@ export async function loadRanking(
   metricKey: string,
   prefectures: readonly string[],
   filter: StationFilter,
-  page: RankPage,
+  page: RankingPage,
   options: RankingOptions = {},
 ): Promise<RankingResponse> {
-  const { rows, total } = await rankByColumn(metricKey, filter, page)
+  const bounds = page.bounds ?? NO_BOUNDS
+  const sort = page.sort ?? 'value'
+  const stored = storedBoundsOf(bounds, requireEntry(metricKey).format)
+  const { rows, total, outOfBounds } = await rankByColumn(metricKey, filter, {
+    ...page,
+    bounds: stored,
+    sort,
+  })
   const notice = await noticeOf(metricKey, rows)
   return buildRanking(metricKey, prefectures, page.order, rows, total, page.offset, {
     ...options,
     ...(notice === undefined ? {} : { notice }),
+    bounds,
+    sort,
+    outOfBounds,
   })
 }

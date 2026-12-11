@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { mapActionSchema, mapResponseSchema, panelSchema } from '@/shared/protocol'
 import {
   errorEnvelopeSchema,
@@ -245,6 +246,34 @@ describe('GUI Chat Protocol: 駅の色分け colorStations（2026-10-11 B5c・§
       metricKey: 'pop_gr_2020_2015_1km',
       areas: ['muni:14100', 'muni:14130', 'line:26001', 'near:竹橋#0@5000'],
     })
+  })
+
+  it('上限（max・任意・2026-12-11 不動産 PR-3）を運ぶ。持たない操作は以前と同じ形', () => {
+    const action = {
+      type: 'colorStations',
+      metricKey: 'condo70',
+      areas: ['near:大手町#1@30000'],
+      max: 6000,
+    }
+    expect(mapActionSchema.parse(action)).toEqual(action)
+    expect(
+      mapActionSchema.parse({ type: 'colorStations', metricKey: 'condo70', areas: ['jp'] }),
+    ).not.toHaveProperty('max')
+    expect(
+      mapActionSchema.safeParse({ ...action, max: '6000' }).success,
+      '上限は数（文字は通さない）',
+    ).toBe(false)
+  })
+
+  it('上限を知らない受け手（開いたままの古い画面）は、その欄を捨てて今までどおり読む', () => {
+    const oldSchema = z.object({
+      type: z.literal('colorStations'),
+      metricKey: z.string().min(1).nullable(),
+      areas: z.array(z.string().min(1)).max(4),
+    })
+    expect(
+      oldSchema.parse({ type: 'colorStations', metricKey: 'condo70', areas: ['jp'], max: 6000 }),
+    ).toEqual({ type: 'colorStations', metricKey: 'condo70', areas: ['jp'] })
   })
 
   it('metricKey: null と空の areas は「色分けを消す」', () => {

@@ -1,15 +1,17 @@
 /**
  * ドメイン：ランキング整形（純関数）。
- * rank_by_column RPC の生行を、カタログの format/label で整形した RankingResponse にする。
+ * rank_by_column_page RPC の生行を、カタログの format/label で整形した RankingResponse にする。
  */
 
-import { requireEntry } from '@/shared/catalog'
-import { type LineRef, type Order, type RankingResponse } from '@/shared/api'
+import { type CatalogEntry, requireEntry } from '@/shared/catalog'
+import { type LineRef, type Order, type RankingResponse, type RankSort } from '@/shared/api'
+import { distanceLabel } from '@/shared/constants'
 import { formatNumber } from '@/shared/format'
 import { type AreaEcho, areaEchoOf } from '@/domain/area'
 import { displayOperators } from '@/domain/scope'
+import { boundsLabelJa, hasBounds, type ValueBounds } from '@/domain/metrics/bounds'
 
-/** rank_by_column RPC の1行（生）。 */
+/** rank_by_column_page RPC の1行（生）。 */
 export type RankRawRow = {
   readonly grp: string
   readonly stationName: string
@@ -34,6 +36,12 @@ export type RankingOptions = {
   readonly area?: AreaEcho
   /** 行の注意の印：印のある駅（grp）と印の意味（`load.ts` が引く・2026-11-25・`notice.ts`）。 */
   readonly notice?: { readonly noticeJa: string; readonly grps: ReadonlySet<string> }
+  /** 値の範囲（指標の単位・2026-12-11）。範囲があるときだけ応答に載せる。 */
+  readonly bounds?: ValueBounds
+  /** 範囲の外の駅の数（DB が数える）。 */
+  readonly outOfBounds?: number
+  /** 並べ方。近い順のときだけ応答に載せる（値の順の応答は以前と同じ形）。 */
+  readonly sort?: RankSort
 }
 
 /** 注意の印（印のある行があるときだけ、応答に印の意味を載せる）。 */
@@ -41,6 +49,24 @@ function noticeJaOf(rows: readonly RankRawRow[], options: RankingOptions): { not
   const notice = options.notice
   if (notice === undefined || !rows.some((row) => notice.grps.has(row.grp))) return {}
   return { noticeJa: notice.noticeJa }
+}
+
+/** 範囲と、範囲の外の駅の数（範囲を指定したときだけ）。 */
+function boundsOf(
+  options: RankingOptions,
+  entry: CatalogEntry,
+): Pick<RankingResponse, 'bounds' | 'outOfBoundsCount'> {
+  const bounds = options.bounds
+  if (bounds === undefined || !hasBounds(bounds)) return {}
+  return {
+    bounds: { min: bounds.min, max: bounds.max, labelJa: boundsLabelJa(bounds, entry) ?? '' },
+    outOfBoundsCount: options.outOfBounds ?? 0,
+  }
+}
+
+/** 起点からの距離（m と言い方・近傍で絞ったときだけ）。 */
+function distanceOf(distM: number | undefined): { distM?: number; distanceJa?: string } {
+  return distM === undefined ? {} : { distM, distanceJa: distanceLabel(distM) }
 }
 
 export function buildRanking(
@@ -74,9 +100,11 @@ export function buildRanking(
       value: row.value,
       formatted: formatNumber(row.value, entry.format, { signed }),
       flagged: row.flagValue === 1,
-      ...(row.distM === undefined ? {} : { distM: row.distM }),
+      ...distanceOf(row.distM),
       ...(options.notice?.grps.has(row.grp) === true ? { noticed: true as const } : {}),
     })),
     ...noticeJaOf(rows, options),
+    ...boundsOf(options, entry),
+    ...(options.sort === 'distance' ? { sort: 'distance' as const } : {}),
   }
 }

@@ -57,15 +57,15 @@ afterEach(() => {
 })
 
 describe('絞り込み → RPC の引数', () => {
-  it('ランキング：述語の引数と、ページ・法令上の路線（routes）', async () => {
-    client.rpc.mockResolvedValue({ data: [], error: null })
+  it('ランキング：述語の引数と、ページ・法令上の路線（routes）・範囲と並べ方の既定（2026-12-11 から rank_by_column_page）', async () => {
+    client.rpc.mockResolvedValue({ data: rankPage([]), error: null })
     await rankByColumn('pax_2024', FILTER, {
       order: 'desc',
       limit: 50,
       offset: 0,
       excludeLowN: true,
     })
-    expect(client.rpc.mock.calls[0]?.[0]).toBe('rank_by_column')
+    expect(client.rpc.mock.calls[0]?.[0]).toBe('rank_by_column_page')
     expect(lastArgs()).toEqual({
       column_key: 'pax_2024',
       dir: 'desc',
@@ -74,7 +74,27 @@ describe('絞り込み → RPC の引数', () => {
       exclude_lown: true,
       routes: ['5号線東西線'],
       ...FILTER_ARGS,
+      value_min: null,
+      value_below: null,
+      sort_by: 'value',
     })
+  })
+
+  it('ランキング：範囲（DB に渡す閾値）と近い順をそのまま渡し、数を読む', async () => {
+    client.rpc.mockResolvedValue({
+      data: { ...rankPage([]), total: 424, out_of_bounds: 324 },
+      error: null,
+    })
+    const result = await rankByColumn('condo70', FILTER, {
+      order: 'desc',
+      limit: 50,
+      offset: 0,
+      excludeLowN: false,
+      bounds: { valueMin: null, valueBelow: 6005 },
+      sort: 'distance',
+    })
+    expect(lastArgs()).toMatchObject({ value_min: null, value_below: 6005, sort_by: 'distance' })
+    expect(result).toEqual({ rows: [], total: 424, outOfBounds: 324 })
   })
 
   it('散布：同じ述語の引数', async () => {
@@ -118,11 +138,11 @@ describe('絞り込み → RPC の引数', () => {
 describe('起点からの距離（dist_m）', () => {
   it('ランキング・一覧は整数の m で返す。近傍でなければ載せない', async () => {
     client.rpc.mockResolvedValueOnce({
-      data: [
+      data: rankPage([
         rankRow('新宿三丁目#0', 4881.62),
         { ...rankRow('竹橋#0', null), rank: 2 },
         { ...rankRow('九段下#0', undefined), rank: 3 },
-      ],
+      ]),
       error: null,
     })
     const { rows } = await rankByColumn('pax_2024', FILTER, {
@@ -188,9 +208,13 @@ function rankRow(grp: string, distM: number | null | undefined): Record<string, 
     value: 1,
     flag_value: 0,
     rank: 1,
-    total: 3,
     ...(distM === undefined ? {} : { dist_m: distM }),
   }
+}
+
+/** `rank_by_column_page` の返り（jsonb 1 つ）。 */
+function rankPage(rows: readonly Record<string, unknown>[]): Record<string, unknown> {
+  return { total: rows.length, out_of_bounds: 0, rows }
 }
 
 function listRow(distM: number): Record<string, unknown> {

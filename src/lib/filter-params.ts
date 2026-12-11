@@ -11,7 +11,7 @@ export function listParam(value: string | null): string[] | undefined {
 }
 
 /** 未指定・空の値は undefined（スキーマの optional に任せる。空の「prefecture=」と同じく絞らない）。 */
-function optionalParam(params: URLSearchParams, name: string): string | undefined {
+export function optionalParam(params: URLSearchParams, name: string): string | undefined {
   const value = params.get(name)
   return value === null || value === '' ? undefined : value
 }

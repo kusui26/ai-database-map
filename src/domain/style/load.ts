@@ -14,6 +14,8 @@ import { parseAreaRefs } from '@/domain/area-summary/refs'
 import { resolveAreas, stationFilterOf, type ResolvedArea } from '@/domain/area-summary/resolve'
 import { classifyStations, type Classification, type StyleInput } from './classify'
 import { colorableEntry, notColorableJa } from './color-metric'
+import { markAboveMax, stationLimitOf } from './limit'
+import { ringsOfAreas } from './rings'
 import { classRows, coloringAreaLabelJa } from './rows'
 
 /** エリアの駅の値（値のある駅だけ）と、エリアの駅の数（値の無い駅も数える）。 */
@@ -51,10 +53,17 @@ export type StationClassesResult =
   | { readonly ok: true; readonly response: StationClassesResponse }
   | { readonly ok: false; readonly messageJa: string }
 
-/** 共通 API の色分け：指標とエリア → 凡例と駅ごとの段。 */
+/** 色分けの選び方（2026-12-11・不動産 PR-3）。`max` は上限（指標の単位・null＝無し）。 */
+export type StationClassesOptions = { readonly max: number | null }
+
+/**
+ * 共通 API の色分け：指標とエリア → 凡例と駅ごとの段。上限は段を替えずに印と数だけを足し、`near:` のエリアには同心円を足す
+ * ——どちらも、使わない呼び出しの応答は以前と同じ形。
+ */
 export async function loadStationClasses(
   metric: string,
   areaTexts: readonly string[],
+  options: StationClassesOptions = { max: null },
 ): Promise<StationClassesResult> {
   const entry = colorableEntry(metric)
   if (entry === null) return { ok: false, messageJa: notColorableJa(metric) }
@@ -64,13 +73,18 @@ export async function loadStationClasses(
   if (!resolved.ok) return resolved
   const { inputs, stationCount } = await areaStationValues(entry, resolved.areas)
   const { legend, assignments } = classifyStations(inputs, entry, stationCount)
+  const stations = markAboveMax(classRows(inputs, assignments, entry), entry, options.max)
+  const limit = stationLimitOf(stations, entry, options.max)
+  const rings = ringsOfAreas(resolved.areas)
   return {
     ok: true,
     response: {
       areas: parsed.refs.map(formatAreaRef),
       areaLabelsJa: resolved.areas.map(coloringAreaLabelJa),
       legend,
-      stations: classRows(inputs, assignments, entry),
+      stations,
+      ...(limit === null ? {} : { limit }),
+      ...(rings.length === 0 ? {} : { rings }),
     },
   }
 }

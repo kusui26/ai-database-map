@@ -207,6 +207,22 @@ describe('アプリの案内のあとの候補（data-suggestions）', () => {
   })
 })
 
+describe('中古マンションのカタログの行（システムプロンプト・2026-12-10）', () => {
+  it('中古マンションを聞く回だけ、カタログの要約に中古マンションの行を載せる', async () => {
+    current.model = modelAnswering([textStep('表示しました。')])
+    await ask('日吉駅の中古マンションの価格は？')
+    expect(systemPrompt()).toBe(buildSystemPrompt({ condoQuestion: true }))
+    expect(systemPrompt()).toContain('中古マンション(condo)')
+  })
+
+  it('ほかの問いのプロンプトには載せない（中古マンションを足す前と同じ）', async () => {
+    current.model = modelAnswering([textStep('表示しました。')])
+    await ask('東京駅の人口推移を教えて')
+    expect(systemPrompt()).toBe(buildSystemPrompt())
+    expect(systemPrompt()).not.toContain('中古マンション')
+  })
+})
+
 describe('住所の問いの断り方（システムプロンプト）', () => {
   it('住所らしい問いの回だけ、いつものプロンプトのあとに節を足す', async () => {
     current.model = modelAnswering([textStep('住所の地点の値はありません。')])

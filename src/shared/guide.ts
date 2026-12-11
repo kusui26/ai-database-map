@@ -180,8 +180,10 @@ const SCENES: readonly GuideScene[] = [
 
 const LIMITS: readonly GuideLimit[] = [
   {
-    titleJa: '物件・家賃、個々のお店、治安・学校などの情報',
-    detailJa: '入っていません。駅のまわりの公的なデータだけです（地価は地価公示）。',
+    // 2026-12-10：中古マンションの取引価格（駅ごとの平均）を足した（`docs/261210_user_feedback_real_estate.md` §8.1）。
+    // 「個々の」が物件・売り出し価格・家賃・お店のすべてに掛かる。MCP の instructions の先頭（512 字）に題が入るので短く書く。
+    titleJa: '個々の物件・売り出し価格・家賃・お店、治安・学校など',
+    detailJa: '入っていません。地価は地価公示、マンションは駅ごとの取引価格の平均です。',
   },
   {
     titleJa: '番地・建物の位置',

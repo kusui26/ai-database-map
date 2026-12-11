@@ -42,8 +42,8 @@ describe('RADII_M', () => {
 })
 
 describe('CATEGORIES', () => {
-  it('9 カテゴリを重複なく保持する', () => {
-    expect(CATEGORIES).toHaveLength(9)
+  it('10 カテゴリを重複なく保持する（中古マンションは 2026-12-10）', () => {
+    expect(CATEGORIES).toHaveLength(10)
     expect(new Set(CATEGORIES).size).toBe(CATEGORIES.length)
   })
 

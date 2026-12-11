@@ -152,7 +152,9 @@ export default function AboutPage() {
       <Section title="データ">
         <p className="text-sm text-slate-600">{data.leadJa}</p>
         <p className="text-sm text-slate-600">
-          <span className="font-medium text-slate-900">駅のまわりの指標</span>
+          {/* 見出しは「指標」だけ（2026-12-10）：中古マンションを足して並びが携帯で 3 行になり、2 画面（1,688px）を 4px 越えた。
+              何の指標かは上の 1 文（全国の駅から半径〜の範囲ごとに集計）が言う。 */}
+          <span className="font-medium text-slate-900">指標</span>
           {'：'}
           {data.topicsJa.join('・')}
         </p>

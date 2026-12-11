@@ -17,6 +17,7 @@ export const categorySchema = z.enum([
   'sales',
   'population_forecast',
   'land_price',
+  'condo',
   'bus',
   'establishment',
   'employee',
@@ -24,9 +25,28 @@ export const categorySchema = z.enum([
 
 export const kindSchema = z.enum(['level', 'growth', 'flag', 'error', 'ratio'])
 export const unitSchema = z
-  .enum(['人', '人/日', '円/㎡', '%', '箇所', '事業所', 'm', '万円/人', '百万円', '億円'])
+  .enum([
+    '人',
+    '人/日',
+    '円/㎡',
+    '%',
+    '箇所',
+    '事業所',
+    'm',
+    '万円/人',
+    '百万円',
+    '億円',
+    // 中古マンション（2026-12-10・docs/261210_user_feedback_real_estate.md §3.11）
+    '万円',
+    '件',
+    '年',
+    '㎡',
+  ])
   .nullable()
-export const formatSchema = z.enum(['int', 'decimal1', 'percent1', 'ratio1', 'yen']).nullable()
+/** `man_yen`＝万円の金額を 10 万円に丸めて 3 桁区切り（中古マンションの 70㎡換算・2026-12-10）。 */
+export const formatSchema = z
+  .enum(['int', 'decimal1', 'percent1', 'ratio1', 'yen', 'man_yen'])
+  .nullable()
 
 export const catalogEntrySchema = z.object({
   key: z.string(),
@@ -53,6 +73,11 @@ export const catalogEntrySchema = z.object({
   higherIsBetter: z.boolean().nullable(),
   source: z.string(),
   license: z.string(),
+  /**
+   * いつの値か（年だけで言えない値の言い方・「2024年7月〜2026年6月」）。中古マンション（2026-12-10）だけが持つ。
+   * ほかの項目の JSON には書かない（既定 null＝年から言う・`domain/metrics` の `periodOf`）。
+   */
+  periodJa: z.string().nullable().default(null),
 })
 export type CatalogEntry = z.infer<typeof catalogEntrySchema>
 

@@ -7,7 +7,7 @@
  * そのまま使える**ようにするため——チャート・ライブラリの選択は消費側に残す。
  *
  * 単位・年次・⚠ の意味づけは **パネル（protocol）が持っている**ので、ここは座標と色だけを扱う。
- * 軸ラベルの整形は Web UI と同じ `formatCompact`（万・億で桁を抑える）を使う。
+ * 軸ラベルの整形は Web UI と同じ `formatTick`（万・億で桁を抑える・万円の金額は 3 桁区切りのまま）を使う。
  */
 
 import {
@@ -20,7 +20,7 @@ import {
   PROJECTION_RULE_DASH_PX,
   SEGMENT_GAP_PX,
 } from '@/shared/constants'
-import { formatCompact } from '@/shared/format'
+import { formatCompact, formatOfUnit, formatTick } from '@/shared/format'
 import { type ScatterPanel, type TrendChartPanel, type TrendSeries } from '@/shared/protocol'
 import {
   isProjected,
@@ -205,6 +205,28 @@ function lineNodes(
   })
 }
 
+/** 今の値の印（菱形）の半径と、面の色の縁（Web の図と同じ・dataviz の印は 8px 以上）。 */
+const MARKER_RADIUS = 5
+const MARKER_RING = 2
+const SURFACE = '#ffffff'
+
+/** 印だけの系列（`marker`）：線を引かず、値のある点に菱形を描く。 */
+function markerNodes(
+  series: TrendSeries,
+  color: string,
+  x: (value: number) => number,
+  y: (value: number) => number,
+): readonly VNode[] {
+  return series.points.flatMap((point) => {
+    if (point.y === null) return []
+    const cx = x(point.x)
+    const cy = y(point.y)
+    const r = MARKER_RADIUS
+    const d = `M${round(cx)},${round(cy - r)} L${round(cx + r)},${round(cy)} L${round(cx)},${round(cy + r)} L${round(cx - r)},${round(cy)} Z`
+    return [el('path', { attrs: { d, fill: color, stroke: SURFACE, 'stroke-width': MARKER_RING } })]
+  })
+}
+
 /** 積み上げの区分の箱（viewBox の座標）。 */
 type SegmentBox = {
   readonly left: number
@@ -315,9 +337,16 @@ function trendBodyNodes(
   rule: number | null,
 ): readonly VNode[] {
   if (panel.stacked !== true) {
-    return panel.series.flatMap((series, index) =>
-      lineNodes(series, seriesColor(series, index, panel.category), scales.x, scales.y),
+    // 印（今の値）は線の上に重ねる（後に描く）。
+    const ordered = [...panel.series.entries()].sort(
+      ([, a], [, b]) => Number(a.marker === true) - Number(b.marker === true),
     )
+    return ordered.flatMap(([index, series]) => {
+      const color = seriesColor(series, index, panel.category)
+      return series.marker === true
+        ? markerNodes(series, color, scales.x, scales.y)
+        : lineNodes(series, color, scales.x, scales.y)
+    })
   }
   const projection = rule === null ? [] : [projectionRuleNode(rule), projectionLabelNode(rule)]
   return [...projection, ...stackedNodes(panel, xs, scales.x, scales.y)]
@@ -337,7 +366,7 @@ export function trendChartSvg(panel: TrendChartPanel): VNode {
   return svgRoot(TREND_HEIGHT, panel.title, [
     ...axisLines(TREND_HEIGHT),
     ...[yExtent[0], (yExtent[0] + yExtent[1]) / 2, yExtent[1]].map((value) =>
-      tick(PAD - 6, y(value) + 3, formatCompact(value), 'end'),
+      tick(PAD - 6, y(value) + 3, formatTick(value, panel.format), 'end'),
     ),
     ...xTickNodes(xs, x),
     ...trendBodyNodes(panel, xs, { x, y }, rule),
@@ -350,12 +379,12 @@ export function scatterSvg(panel: ScatterPanel): VNode {
   const yExtent = extentOf(panel.points.map((point) => point.y))
   const x = xScaleOf(xExtent)
   const y = yScaleOf(yExtent, SCATTER_HEIGHT)
+  const xText = (value: number): string => formatTick(value, formatOfUnit(panel.xUnit))
+  const yText = (value: number): string => formatTick(value, formatOfUnit(panel.yUnit))
   return svgRoot(SCATTER_HEIGHT, `${panel.xLabel} × ${panel.yLabel}`, [
     ...axisLines(SCATTER_HEIGHT),
-    ...xExtent.map((value) =>
-      tick(x(value), SCATTER_HEIGHT - PAD + 14, formatCompact(value), 'middle'),
-    ),
-    ...yExtent.map((value) => tick(PAD - 6, y(value) + 3, formatCompact(value), 'end')),
+    ...xExtent.map((value) => tick(x(value), SCATTER_HEIGHT - PAD + 14, xText(value), 'middle')),
+    ...yExtent.map((value) => tick(PAD - 6, y(value) + 3, yText(value), 'end')),
     ...panel.points.map((point) =>
       el('circle', {
         attrs: {
@@ -368,7 +397,7 @@ export function scatterSvg(panel: ScatterPanel): VNode {
         // ホバーで駅名が読める（`<title>` は SVG の標準のツールチップ）。
         children: [
           el('title', {
-            text: `${point.name}（${formatCompact(point.x)}, ${formatCompact(point.y)}）`,
+            text: `${point.name}（${xText(point.x)}, ${yText(point.y)}）`,
           }),
         ],
       }),

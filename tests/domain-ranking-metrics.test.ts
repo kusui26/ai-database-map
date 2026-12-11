@@ -42,7 +42,16 @@ describe('buildRanking', () => {
       'pop_2020_1km',
       [],
       'desc',
-      [{ grp: 'a', stationName: 'A', prefecture: '東京都', value: 91013, flagValue: null, rank: 1 }],
+      [
+        {
+          grp: 'a',
+          stationName: 'A',
+          prefecture: '東京都',
+          value: 91013,
+          flagValue: null,
+          rank: 1,
+        },
+      ],
       1,
       0,
     )
@@ -73,6 +82,23 @@ describe('domain/metrics', () => {
     expect(variantLabel(requireEntry('pop_gr_2020_2015_1km'))).toBe('2015→2020')
     expect(variantLabel(requireEntry('pop_2020_1km'))).toBe('2020年')
     expect(variantLabel(requireEntry('pop_pred_2024_2030_1km'))).toBe('R6推計・2030年')
+    // 中古マンション（2026-12-10）：2 年分の取引なので期間で言う（「2026年」と書かない）・増減率は年の組
+    expect(variantLabel(requireEntry('condo70'))).toBe(requireEntry('condo70').periodJa)
+    expect(variantLabel(requireEntry('condo70_gr_10y'))).toBe('2016→2026')
+  })
+
+  it('中古マンションの選び方（2026-12-10）：70㎡換算と増減率の 2 つのファミリ・半径なし', () => {
+    const groups = rankableVariantGroups('condo')
+    expect(groups.map((group) => [group.baseMetric, group.labelJa])).toEqual([
+      ['condo70', '中古マンションの取引価格（70㎡換算）'],
+      ['condo70_gr', '中古マンションの取引価格の増減率（70㎡換算）'],
+    ])
+    expect(groups[1]?.variants.map((variant) => variant.labelJa)).toEqual([
+      '2021→2026',
+      '2016→2026',
+      '2011→2026',
+    ])
+    expect([...(groups[0]?.variants[0]?.byRadius.keys() ?? [])]).toEqual([null])
   })
 
   it('variantTokenOf：同一変種の別半径は同トークン・別期間は別トークン', () => {

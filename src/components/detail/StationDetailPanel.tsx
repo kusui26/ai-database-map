@@ -39,6 +39,7 @@ import {
   salesPanels,
   stationCardPanel,
 } from '@/domain/stations/panels'
+import { condoPanels } from '@/domain/stations/condo'
 import { isRadiusDependentCategory } from '@/domain/metrics'
 import { useMapUrlState } from '@/components/map/useMapUrlState'
 import { useStationDetail } from '@/components/detail/useStationDetail'
@@ -73,6 +74,8 @@ function tabPanels(detail: StationDetail, tab: Category, radiusM: number): Panel
       return salesPanels(detail, radiusM)
     case 'land_price':
       return landPricePanels(detail, radiusM)
+    case 'condo':
+      return condoPanels(detail)
     case 'bus':
       return busPanels(detail, radiusM)
     case 'establishment':

@@ -40,6 +40,7 @@ import {
   stationCardPanel,
   stationCardPanelOf,
 } from '@/domain/stations/panels'
+import { condoPanels } from '@/domain/stations/condo'
 import { stationProfilePanel } from '@/domain/profile/panel'
 import { areaSummaryPanels } from '@/domain/area-summary/panel'
 import { rankingPanel } from '@/domain/ranking/panel'
@@ -92,6 +93,8 @@ function categoryPanels(effect: StationDetailEffect): Panel[] {
       return salesPanels(detail, radiusM, 'compact')
     case 'land_price':
       return landPricePanels(detail, radiusM, 'compact')
+    case 'condo':
+      return condoPanels(detail, 'compact')
     case 'bus':
       return busPanels(detail, radiusM, 'compact')
     case 'establishment':
@@ -471,24 +474,42 @@ export function assemble(effects: readonly ToolEffect[], text: string): MapRespo
 
 // --- LLM 向けの要約（パネルと同じ数値を投影＝文章とパネルがズレない） ------
 
+type LinePoint = { readonly x: number; readonly y: number | null; readonly note?: string }
+type ValuedPoint = { readonly x: number; readonly y: number; readonly note?: string }
+
+/** 端点 1 つ（「2026年 6,430」・点の補足があれば「（76件・平均築25.3年）」を添える）。 */
+function endpointText(point: ValuedPoint, format: MetricFormat | null): string {
+  const value = `${point.x}年 ${formatNumber(point.y, format)}`
+  return point.note === undefined ? value : `${value}（${point.note}）`
+}
+
 /** 折れ線の端点（最初と最後の有効値）を「年 値」に整形。 */
-function endpoints(
-  points: readonly { x: number; y: number | null }[],
-  format: MetricFormat | null,
-): string {
-  const valid = points.filter((point): point is { x: number; y: number } => point.y !== null)
+function endpoints(points: readonly LinePoint[], format: MetricFormat | null): string {
+  const valid = points.filter((point): point is ValuedPoint => point.y !== null)
   const first = valid[0]
   const last = valid.at(-1)
   if (first === undefined || last === undefined) return '—'
-  const head = `${first.x}年 ${formatNumber(first.y, format)}`
+  const head = endpointText(first, format)
   if (last.x === first.x) return head
-  return `${head} → ${last.x}年 ${formatNumber(last.y, format)}`
+  return `${head} → ${endpointText(last, format)}`
 }
 
 const nonEmpty = (part: string): boolean => part.length > 0
 
-/** 折れ線の要約（最初の系列の端点）。 */
+/** 点に補足（`note`）のある図か（中古マンション・2026-12-10）。 */
+const hasPointNotes = (panel: TrendChartPanel): boolean =>
+  panel.series.some((series) => series.points.some((point) => point.note !== undefined))
+
+/**
+ * 折れ線の要約（最初の系列の端点）。点に補足のある図は、**系列ごとに名前・端点・補足**を書く——中古マンションは 2 つの情報の
+ * 線と今の値（両方の取引の平均）が別の数で、最初の線だけでは今の値と取り違える。件数と平均築年数も点ごとに違う。
+ */
 function lineBody(panel: TrendChartPanel): string {
+  if (hasPointNotes(panel)) {
+    return panel.series
+      .map((series) => `${series.label} ${endpoints(series.points, panel.format)}`)
+      .join('・')
+  }
   const series = panel.series[0]
   return series === undefined ? '—' : endpoints(series.points, panel.format)
 }

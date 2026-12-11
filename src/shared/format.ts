@@ -6,7 +6,14 @@
  */
 
 /** カタログの format 語彙（catalog.json の `format`）。 */
-export type MetricFormat = 'int' | 'decimal1' | 'percent1' | 'ratio1' | 'yen'
+export type MetricFormat = 'int' | 'decimal1' | 'percent1' | 'ratio1' | 'yen' | 'man_yen'
+
+/**
+ * `man_yen`（万円の金額）を丸める単位（万円）。中古マンションの 70㎡換算は、有効数字 2 桁の取引価格の平均なので
+ * 10 万円より細かい桁に意味が無い（`docs/261210_user_feedback_real_estate.md` §3.1）。1 億円以上も「11,400」のまま書く
+ * ——表は単位（万円）を見出しに出すので、「1億1,400」と書くと「1億（万円）」と読み違えられる。
+ */
+const MAN_YEN_STEP = 10
 
 /** 欠損値の表示（em dash）。 */
 export const MISSING = '—'
@@ -43,6 +50,8 @@ export function formatNumber(
     case 'int':
     case 'yen':
       return fixedGrouped(value, 0)
+    case 'man_yen':
+      return fixedGrouped(Math.round(value / MAN_YEN_STEP) * MAN_YEN_STEP, 0)
     case 'decimal1':
       return fixedGrouped(value, 1)
     case 'percent1':
@@ -64,6 +73,27 @@ export function formatCompact(value: number | null | undefined): string {
   if (abs >= 1e8) return `${fixedGrouped(value / 1e8, 1)}億`
   if (abs >= 1e4) return `${fixedGrouped(value / 1e4, 1)}万`
   return fixedGrouped(value, 0)
+}
+
+/**
+ * 軸の目盛と点の数（`formatCompact`）。ただし万円の金額（`man_yen`）は 3 桁区切りのまま——単位（万円）を図の外に書くので、
+ * 12,000 を「1.2万」と書くと「1.2万 万円」と読める（2026-12-10 中古マンション）。
+ */
+export function formatTick(value: number | null | undefined, format: MetricFormat | null): string {
+  if (format !== 'man_yen' || isMissing(value)) return formatCompact(value)
+  return fixedGrouped(value, 0)
+}
+
+/**
+ * 単位から書式を決める（書式を持たないパネル＝散布の軸だけが使う。ほかはカタログの `format`）。
+ * 万円は中古マンションの 70㎡換算（`man_yen`・10 万円に丸める）——カタログで「万円」の項目はそれだけ。
+ */
+export function formatOfUnit(unit: string | null): MetricFormat {
+  if (unit === '%') return 'percent1'
+  if (unit === '円/㎡') return 'yen'
+  if (unit === '万円') return 'man_yen'
+  if (unit === null) return 'decimal1'
+  return 'int'
 }
 
 /** 数値＋単位で文字列化する（欠損は単位を付けず「—」）。円/㎡ などはカタログ単位を後置。 */

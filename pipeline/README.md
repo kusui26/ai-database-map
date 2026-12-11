@@ -418,7 +418,30 @@ python3 pipeline/condo_prices_test.py         # 部品（通信も本物のデ�
 
 **生成物**（`data/derived/`・gitignore）：`station_condo.csv`（駅ごとの今の値〈件数・内訳・70㎡換算の平均と中央値・平均築年数・
 平均面積・⚠〉と増減率）・`station_condo_history.csv`（推移：駅 × 情報 × 年）・`condo_station_match.csv`（結びつけの監査）・
-`condo_meta.json`（原典の sha256・期間・窓・件数・結べた割合・駅の数）。
+`condo_meta.json`（原典の sha256・期間・窓・件数・結べた割合・駅の数・期間の言い方）・`station_condo_columns.csv`（下のカタログの列）。
+
+### カタログと DB（PR-2・261210）
+
+`build_condo_prices.py` は、カタログの key を列の名前にした横長の表 `station_condo_columns.csv`（アプリの全駅 × 110 列）も書く
+（`condo_columns.py`）。`station_columns.py` がこの表を値の表の右に連結し、カタログ（`build_catalog.py`・分類 `condo`）・投入・照合が
+同じ表を読む。key は期間を持たない（今の値 `condo70`・推移の点 `condo70_t_<年>`／`condo70_s_<年>`・増減率 `condo70_gr_<5|10|15>y`）ので、
+四半期ごとに作り直しても URL の `?color=` は切れない。期間の言い方（「2024年7月〜2026年6月」）はカタログの `periodJa` に入る。
+
+DB へは**中古マンションの列だけを入れ替える**（`load_condo_prices.py`）。全体の入れ直し（`load_to_supabase.py`）は重く、`station_hazard` も
+空にするので使わない。一時の表へ送ってから 1 回のトランザクションで行を消して入れ（表は空にしない・待つのは 10 秒まで）、確定の前に
+列ごとの行数と値の和を照合する。**本番は毎回、了承をいただいてから**。
+
+```bash
+python3 pipeline/build_catalog.py && python3 pipeline/validate_catalog.py   # カタログ（中古マンションの 110 項目は末尾）
+python3 pipeline/load_condo_prices.py --dry-run   # 送る数と DB のいまの状態だけ（読むだけ）
+python3 pipeline/load_condo_prices.py             # 入れる・入れ替える（本番。了承のあと）
+python3 pipeline/golden_condo_test.py --rest      # 全 197,000 セル・駅の束・順位・県内の位置・REST を CSV と照合
+python3 pipeline/load_condo_prices.py --remove    # 戻すとき（中古マンションの列を外す。了承のあと）
+```
+
+**四半期ごとの更新**：`fetch_reinfolib.py` → `build_condo_prices.py` → `validate_condo_prices.py` → `build_catalog.py` と
+`validate_catalog.py`（期間の言い方が変わる・年が進むと推移の列が増える）→ `load_condo_prices.py`（了承のあと）→ `golden_condo_test.py --rest`
+→ `catalog.json` の差分を PR にする（列が増えたら `tests/catalog*.test.ts` の数も）。DB を先に替えても、いまのアプリは知らない key を読まない。
 
 ## 独立検証（260812）
 

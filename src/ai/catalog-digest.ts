@@ -209,14 +209,22 @@ function familyToken(baseMetric: string, radii: readonly number[]): string {
 }
 
 /**
+ * 関係する回だけシステムプロンプトに見せるカテゴリ（2026-12-10・中古マンション）。毎回見せると、関係の無い問いの道具の
+ * 選び方が変わった（`condo-question.ts`）。見せない回も、getMetricsCatalog と道具の category では選べる。
+ */
+export const ON_DEMAND_CATEGORIES: ReadonlySet<Category> = new Set(['condo'])
+
+/**
  * system-prompt に埋め込むカタログ要約（カテゴリ→**ツールに渡す指標トークン**・対応半径）。
  *
  * ツールにはファミリ名（`pop_gr` 等）をそのまま渡せるため、キー文字列ではなく
  * **ファミリ名を見せる**（LLM がキーを組み立てずに済む）。カタログ駆動で自動更新。
+ * `ON_DEMAND_CATEGORIES` のカテゴリは、`shown` に入っている回だけ載せる。
  */
-export function systemCatalogSummary(): string {
+export function systemCatalogSummary(shown: ReadonlySet<Category> = new Set()): string {
   const lines: string[] = []
   for (const category of categoryDigests()) {
+    if (ON_DEMAND_CATEGORIES.has(category.category) && !shown.has(category.category)) continue
     const bases = category.baseMetrics
       .map(
         (base) =>

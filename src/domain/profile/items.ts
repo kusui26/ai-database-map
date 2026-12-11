@@ -58,10 +58,13 @@ export const PROFILE_SECTIONS: readonly ProfileSectionSpec[] = [
   },
   {
     id: 'landPrice',
-    titleJa: '地価',
+    // 2026-12-10：中古マンションの取引価格を足した（計画書 261210 §5.5）。節の id は変えない（API の値）。
+    titleJa: '地価・マンション',
     items: [
       { id: 'landPrice', family: 'lp_med', labelJa: '地価（中央値）' },
       { id: 'landPriceChange', family: 'lp_gr', labelJa: '地価の増減', spanYears: 5 },
+      // 半径に依らない（最寄駅ごとの取引）。件数と平均築年数を注記に添える（D-12・`build.ts`）。
+      { id: 'condoPrice', family: 'condo70', labelJa: '中古マンション（70㎡換算）' },
     ],
   },
   {

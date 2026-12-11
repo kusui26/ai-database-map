@@ -7,6 +7,8 @@ import { buildStationDetail } from '@/domain/stations/presenter'
 import { ageStructurePanel } from '@/domain/stations/age-structure'
 import { PANEL_FIXTURES, PANEL_TYPES, panelFixture, stackedTrendFixture } from './fixtures/panels'
 import { KOSUGI_1KM, KOSUGI_STATION, KOSUGI_VALUES_1KM, ageRowsOf } from './fixtures/age-structure'
+import { HIYOSHI_CONDO, HIYOSHI_STATION } from './fixtures/condo'
+import { condoTrendPanel } from '@/domain/stations/condo'
 
 /**
  * **パネル → ECharts の option**（PR-12・`docs/260912_gui_chat_protocol.md` §4.3(a)）。
@@ -311,5 +313,22 @@ describe('値の丸め（float4 由来の見せかけの桁を消す）', () => 
     // 反転して渡すので small が先。
     expect(pick(option, 'series', 0, 'data', 0, 'value')).toBe(0.0012345)
     expect(pick(option, 'series', 0, 'data', 1, 'value')).toBe(393_622)
+  })
+})
+
+describe('中古マンションの推移（2026-12-10）', () => {
+  it('今の値（印の系列）は線を引かない菱形・線の系列は今までどおり折れ線', () => {
+    const panel = condoTrendPanel(buildStationDetail(HIYOSHI_STATION, HIYOSHI_CONDO))
+    if (panel === null) throw new Error('推移の図がありません')
+    const option = optionOf(panel)
+    expect(pick(option, 'series', 0, 'type')).toBe('line')
+    expect(pick(option, 'series', 1, 'type')).toBe('line')
+    expect(pick(option, 'series', 2, 'type')).toBe('scatter')
+    expect(pick(option, 'series', 2, 'symbol')).toBe('diamond')
+    expect(pick(option, 'series', 2, 'name')).toBe('今の値（両方の取引の平均）')
+    // 印は最新の年（目盛りの最後）にだけ値がある
+    const data = pick(option, 'series', 2, 'data')
+    expect(Array.isArray(data) ? data.filter((value) => value !== null) : []).toEqual([6064.5])
+    expect(hasFunction(documentOf(panel))).toBe(false)
   })
 })

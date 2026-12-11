@@ -350,6 +350,43 @@ describe('resolveMetricKey：人口の年齢（2026-11-24・計画書 261122 §7
   })
 })
 
+describe('resolveMetricKey：中古マンション（2026-12-10・計画書 261210 §3.11）', () => {
+  it('70㎡換算は半径に依らない 1 つのキー（半径を渡しても同じ）', () => {
+    expect(resolvedKey({ metric: 'condo70' })).toBe('condo70')
+    expect(resolvedKey({ metric: 'condo70', radiusM: 1000 })).toBe('condo70')
+  })
+
+  it('増減率は既定 5 年（最新の点と 5 年前の点）・基準の年で 10・15 年', () => {
+    const growth = resolveMetricKey({ metric: 'condo70_gr' })
+    expect(growth.ok).toBe(true)
+    if (!growth.ok) return
+    expect(growth.key).toBe('condo70_gr_5y')
+    expect(growth.note).toContain('（既定）')
+    expect(resolvedKey({ metric: 'condo70_gr', yearBase: 2016 })).toBe('condo70_gr_10y')
+    expect(resolvedKey({ metric: 'condo70_gr', yearBase: 2011 })).toBe('condo70_gr_15y')
+  })
+
+  it('日本語名で解く（取引価格・その増減率）。「中古マンション」「マンション価格」は 2 つの候補を返す', () => {
+    expect(resolvedKey({ metric: '中古マンションの取引価格' })).toBe('condo70')
+    expect(resolvedKey({ metric: '中古マンションの取引価格の増減率' })).toBe('condo70_gr_5y')
+    for (const word of ['中古マンション', 'マンション価格', '70㎡換算']) {
+      const resolution = resolveMetricKey({ metric: word })
+      expect(resolution.ok, word).toBe(false)
+      if (resolution.ok) continue
+      expect(resolution.didYouMean, word).toEqual(['condo70', 'condo70_gr'])
+    }
+  })
+
+  it('推移の点・中央値・件数は順位に使えない（候補に 70㎡換算と増減率を返す）', () => {
+    for (const metric of ['condo70_t_2020', 'condo70_med', 'condo_n']) {
+      const resolution = resolveMetricKey({ metric })
+      expect(resolution.ok, metric).toBe(false)
+      if (resolution.ok) continue
+      expect(resolution.didYouMean, metric).toContain('condo70')
+    }
+  })
+})
+
 describe('resolveMetricKey：不変条件', () => {
   it('成功時のキーは必ずカタログに実在し rankable', () => {
     const specs: Parameters<typeof resolveMetricKey>[0][] = [

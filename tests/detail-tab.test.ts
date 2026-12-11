@@ -53,8 +53,8 @@ const throwingStorage: KeyValueStorage = {
 }
 
 describe('タブの値（DETAIL_TABS・DetailTab）', () => {
-  it('10 タブ・重複なし・概要が先頭・乗降客数が 2 番目・地価は人口の右・災害は末尾', () => {
-    expect(DETAIL_TABS).toHaveLength(10)
+  it('11 タブ・重複なし・概要が先頭・乗降客数が 2 番目・地価は人口の右・中古マンションは地価の右・災害は末尾', () => {
+    expect(DETAIL_TABS).toHaveLength(11)
     expect(new Set(DETAIL_TABS).size).toBe(DETAIL_TABS.length)
     expect(DETAIL_TABS[0]).toBe('overview')
     expect(DETAIL_TABS[1]).toBe('passenger')
@@ -64,6 +64,8 @@ describe('タブの値（DETAIL_TABS・DetailTab）', () => {
     expect(DETAIL_TABS.at(-1)).toBe('hazard')
     // 所得（そこに住む人の稼ぎ）と売上（そこで落ちるお金）は隣のまま。
     expect(DETAIL_TABS.indexOf('sales')).toBe(DETAIL_TABS.indexOf('income') + 1)
+    // 2026-12-10：中古マンションは地価の右（同じ「土地・住まいの値段」・概要の節も「地価・マンション」）。
+    expect(DETAIL_TABS.indexOf('condo')).toBe(DETAIL_TABS.indexOf('land_price') + 1)
   })
 
   it('概要は指標のカテゴリではない（カテゴリからは写らない＝チャットは tab で開く）', () => {

@@ -61,7 +61,10 @@ function ItemRow({ item }: { item: ProfileItem }) {
       <div className="flex items-baseline justify-between gap-3">
         <p className="min-w-0 text-sm text-slate-700">
           {item.labelJa}
-          <span className="ml-1.5 text-[11px] text-slate-400">{item.periodJa}</span>
+          {/* 期間は途中で折り返さない（「2024年7月〜｜2026年6月」と割れていた・中古マンション 2026-12-10）。 */}
+          <span className="ml-1.5 text-[11px] whitespace-nowrap text-slate-400">
+            {item.periodJa}
+          </span>
         </p>
         <p
           className={cn(

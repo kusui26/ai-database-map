@@ -30,12 +30,14 @@ EXPECTED_CATEGORY_COUNTS = {
     # 推計114 + 推計増減率60 + 誤差6 ＋ 年齢（261124）：15〜64 歳の将来18 + 65 歳以上の将来6 + 高齢化率 2050年6
     "population_forecast": 210,
     "land_price": 153,  # lp_med(年次20×5=100) + lp_n5 + lp_lown5 + lp_gr20 + lp_gr_lown20 + lp_near3
+    # 中古マンション（261210）：今の値 8 ＋ 増減率と ⚠ 6 ＋ 推移（取引価格情報 20 年 × 4・成約価格情報 4 年 × 4）
+    "condo": 110,
     "bus": 36,
     "establishment": 36,  # estab_n18 + estab_gr12 + estab_gr_lown6
     "employee": 90,  # emp_n18 + emp_gr12 ＋ 産業別 emp_{trade,food,life}_n36 + _gr18 + emp_dest_gr6
 }
-EXPECTED_ENTRY_TOTAL = 874
-EXPECTED_COLUMN_TOTAL = 884
+EXPECTED_ENTRY_TOTAL = 984
+EXPECTED_COLUMN_TOTAL = 994
 # 人口の年齢（docs/261122_PLAN_population_improvement.md §3.3・§3.4）：ファミリ → (除外フラグの頭, 注意フラグの頭)。
 # 除外は母数（割合・将来＝2020 年の総数・増減率＝分母の 2015 年・65 歳以上の将来＝2020 年の 65 歳以上）、
 # 注意は 2020 年の年齢不詳（2050 年の高齢化率は R6 だけで作るので除外と同じ）。半径は key の末尾と同じ。
@@ -55,12 +57,33 @@ EXPECTED_AGE_COUNTS = {
     "pop15_64": 6, "pop15_64_share": 6, "pop65_share": 6, "pop75_share": 6, "pop0_14_share": 6, "pop15_64_gr": 6,
     "pop15_64_gr_pred": 18, "pop65_gr_pred": 6, "pop65_share_pred": 6, "pop65_lowbase": 6, "pop_ageunk": 6,
 }
+# 中古マンション（docs/261210_user_feedback_real_estate.md §3.11）：今の値の列 → (単位, format, 除外と注意のフラグ, rankable)。
+# 推移の点の年は `build_condo_prices.py` の記録（condo_meta.json の historyYears）から決まる。
+CONDO_META = ROOT / "data" / "derived" / "condo_meta.json"
+EXPECTED_CONDO_NOW: dict[str, tuple[str | None, str | None, str | None, bool]] = {
+    "condo70": ("万円", "man_yen", "condo_lown", True),
+    "condo70_med": ("万円", "man_yen", "condo_lown", False),
+    "condo_n": ("件", "int", None, False),
+    "condo_n_torihiki": ("件", "int", None, False),
+    "condo_n_seiyaku": ("件", "int", None, False),
+    "condo_age": ("年", "decimal1", "condo_lown", False),
+    "condo_area": ("㎡", "decimal1", "condo_lown", False),
+    "condo_lown": (None, None, None, False),
+}
+#: 推移の列の頭 → (単位, format, ⚠ の頭（None＝フラグそのもの・件数はフラグを持たない）)。
+EXPECTED_CONDO_POINTS: dict[str, tuple[str | None, str | None, str | None]] = {
+    "condo70": ("万円", "man_yen", "condo_lown"),
+    "condo_n": ("件", "int", None),
+    "condo_age": ("年", "decimal1", "condo_lown"),
+    "condo_lown": (None, None, None),
+}
+CONDO_GROWTH_SPANS = (5, 10, 15)
 IDENTITY = {
     "grp", "station_name", "label", "search_label", "prefecture",
     "lon", "lat", "n_op", "operators", "level_complete",
 }
-ALLOWED_UNITS = {"人", "人/日", "円/㎡", "%", "箇所", "事業所", "m", "万円/人", "百万円", "億円", None}
-ALLOWED_FORMATS = {"int", "decimal1", "percent1", "ratio1", "yen", None}
+ALLOWED_UNITS = {"人", "人/日", "円/㎡", "%", "箇所", "事業所", "m", "万円/人", "百万円", "億円", "万円", "件", "年", "㎡", None}
+ALLOWED_FORMATS = {"int", "decimal1", "percent1", "ratio1", "yen", "man_yen", None}
 ALLOWED_KINDS = {"level", "growth", "flag", "error", "ratio"}
 ALLOWED_CATEGORIES = set(EXPECTED_CATEGORY_COUNTS)
 RADIUS_MAP = {"500m": 500, "1km": 1000, "2km": 2000, "5km": 5000, "10km": 10000, "20km": 20000}
@@ -90,6 +113,49 @@ def age_problems(entries: list[dict[str, object]]) -> list[str]:
                 problems.append(f"{e['key']}: フラグ {got}（{want} のはず）")
     if counts != EXPECTED_AGE_COUNTS:
         problems.append(f"ファミリごとの列の数 {counts}")
+    return problems
+
+
+def condo_expected_keys(meta: dict[str, object]) -> list[str]:
+    """中古マンションの列（カタログの並び）：今の値 → 増減率と ⚠ → 推移（情報ごとに頭 × 年）。"""
+    keys = list(EXPECTED_CONDO_NOW)
+    for span in CONDO_GROWTH_SPANS:
+        keys += [f"condo70_gr_{span}y", f"condo70_gr_lown_{span}y"]
+    years = meta["historyYears"]
+    for line, source in (("t", "torihiki"), ("s", "seiyaku")):
+        for head in EXPECTED_CONDO_POINTS:
+            keys += [f"{head}_{line}_{year}" for year in years[source]]  # type: ignore[index]
+    return keys
+
+
+def condo_problems(entries: list[dict[str, object]], meta: dict[str, object]) -> list[str]:
+    """中古マンションの項目：並び・単位と format・除外と注意のフラグ・順位に使えるか・期間の言い方（今と推移だけ）。"""
+    condo = [e for e in entries if e["category"] == "condo"]
+    problems = []
+    if [e["key"] for e in condo] != condo_expected_keys(meta):
+        problems.append("列の並びが期待と違う")
+    window = str(meta["currentWindow"]["ja"])  # type: ignore[index]
+    windows = meta["pointWindowsJa"]
+    for e in condo:
+        key = str(e["key"])
+        point = re.fullmatch(r"(condo70|condo_n|condo_age|condo_lown)_([ts])_(\d{4})", key)
+        growth = re.fullmatch(r"condo70_gr(_lown)?_(\d+)y", key)
+        if key in EXPECTED_CONDO_NOW:
+            unit, fmt, flag, rankable = EXPECTED_CONDO_NOW[key]
+            want = (unit, fmt, flag, flag, rankable, window)
+        elif point is not None:
+            unit, fmt, flag_head = EXPECTED_CONDO_POINTS[point[1]]
+            flag = None if flag_head is None else f"{flag_head}_{point[2]}_{point[3]}"
+            want = (unit, fmt, flag, flag, False, windows[point[3]])  # type: ignore[index]
+        elif growth is not None:
+            flag = None if growth[1] else f"condo70_gr_lown_{growth[2]}y"
+            want = (None, None, None, None, False, None) if growth[1] else ("%", "percent1", flag, flag, True, None)
+        else:
+            problems.append(f"{key}: 知らない列")
+            continue
+        got = (e["unit"], e["format"], e["reliabilityFlagKey"], e.get("noticeFlagKey"), e["rankable"], e.get("periodJa"))
+        if got != want:
+            problems.append(f"{key}: {got}（{want} のはず）")
     return problems
 
 
@@ -184,9 +250,21 @@ def main() -> int:
     age = age_problems(entries)
     check(not age, "人口の年齢：ファミリごとの列の数と、除外・注意のフラグ", f"{age[:3]}")
     first_age = next((i for i, e in enumerate(entries) if e["baseMetric"] in EXPECTED_AGE_COUNTS), len(entries))
-    tail_only = all(e["baseMetric"] in EXPECTED_AGE_COUNTS for e in entries[first_age:])
-    check(tail_only and first_age == EXPECTED_ENTRY_TOTAL - sum(EXPECTED_AGE_COUNTS.values()),
-          "人口の年齢の列はカタログの末尾（既存の id が動かない）", f"先頭 {first_age}")
+    age_count = sum(EXPECTED_AGE_COUNTS.values())
+    age_block = all(e["baseMetric"] in EXPECTED_AGE_COUNTS for e in entries[first_age:first_age + age_count])
+    check(age_block and first_age == EXPECTED_ENTRY_TOTAL - EXPECTED_CATEGORY_COUNTS["condo"] - age_count,
+          "人口の年齢の列は既存の列の後ろ・中古マンションの前（既存の id が動かない）", f"先頭 {first_age}")
+
+    # 12. 中古マンション（261210）：列の並び・単位と format・フラグ・順位・期間の言い方。カタログの末尾（年齢の後ろ）
+    meta = json.loads(CONDO_META.read_text(encoding="utf-8"))
+    condo = condo_problems(entries, meta)
+    check(not condo, "中古マンション：並び・単位と format・除外と注意のフラグ・順位・期間の言い方", f"{condo[:3]}")
+    first_condo = next((i for i, e in enumerate(entries) if e["category"] == "condo"), len(entries))
+    check(first_condo == EXPECTED_ENTRY_TOTAL - EXPECTED_CATEGORY_COUNTS["condo"]
+          and all(e["category"] == "condo" for e in entries[first_condo:]),
+          "中古マンションの列はカタログの末尾（ほかの id が動かない）", f"先頭 {first_condo}")
+    no_period = [e["key"] for e in entries if e["category"] != "condo" and "periodJa" in e]
+    check(not no_period, "期間の言い方（periodJa）は中古マンションの項目だけ", f"{no_period[:3]}")
 
     # --- 出力 ---
     passed = sum(1 for ok, _, _ in results if ok)

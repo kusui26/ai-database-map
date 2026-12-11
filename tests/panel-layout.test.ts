@@ -30,12 +30,15 @@ import { TAB_FADE_WIDTH_PX, tabStripScrollLeft } from '@/lib/tab-strip'
  *           幅は変わらず 628px。隠れるのは後ろのタブ（広い画面では売上から右）で、条件は同じ。
  *  災害を末尾へ（2026-11-13・依頼・261110 §6 の追記）: 概要・乗降客数・人口・地価・所得・売上・バス・事業所・
  *           従業者・災害。幅は変わらず 628px。災害は既定では帯の外に戻り、選ばれたら帯を送って見せる（9 タブと同じ）。
+ *  11 タブ（2026-12-10・中古マンション・`docs/261210_user_feedback_real_estate.md` §5.5）: 地価の右に「中古マンション」
+ *           （122px・`tests/ui.condo.smoke.py` の実測）。帯は 754px。条件は 9 タブと同じ（後ろのタブは帯の外・フェードで示す）。
  */
 const TAB_WIDTHS_PX: Readonly<Record<string, number>> = {
   概要: 52,
   乗降客数: 80,
   人口: 52,
   地価: 52,
+  中古マンション: 122,
   所得: 52,
   売上: 52,
   バス: 52,
@@ -45,7 +48,7 @@ const TAB_WIDTHS_PX: Readonly<Record<string, number>> = {
 }
 const TAB_GAP_PX = 4
 const STRIP_PADDING_PX = 16
-const TAB_STRIP_WIDTH_PX = 628
+const TAB_STRIP_WIDTH_PX = 754
 
 /** ラベルのタブの左端（帯の左パディング＋前のタブの幅と間）。実測の offsetLeft と同じ算出。 */
 function tabLeftPx(label: string): number {
@@ -76,7 +79,7 @@ const tabWidths = Object.values(TAB_WIDTHS_PX)
 const contentWidth = tabWidths.reduce((sum, w) => sum + w, 0) + TAB_GAP_PX * (tabWidths.length - 1)
 
 describe('併設パネルの幅（260804・所得タブ追加 260813）', () => {
-  it('タブ帯の実測内訳が 628px になる（幅を判断した根拠）', () => {
+  it('タブ帯の実測内訳が 754px になる（幅を判断した根拠）', () => {
     expect(contentWidth + STRIP_PADDING_PX).toBe(TAB_STRIP_WIDTH_PX)
   })
 
@@ -138,20 +141,20 @@ describe('併設パネルの幅（260804・所得タブ追加 260813）', () => 
 /**
  * 帯を送って「選んだタブ」を見せる（`src/lib/tab-strip.ts`・実測 2026-08-28）。
  *
- * 数字はすべて 1440px の Chromium で測ったもの——末尾の災害タブは `offsetLeft=568`・幅 52px
- * （災害を末尾へ移した 2026-11-13 に測り直した。11-11〜13 の末尾は従業者タブで 554・66px）、帯の可視幅は 420px（PC）／
- * 390px（モバイル）、`scrollWidth` は 628px。覚えていたタブや AI の焦点（`?tab`）で後ろのタブが選ばれたのに帯が動かないと、
- * **選んだタブが見えず、壊れて見える**。
+ * 数字はすべて 1440px の Chromium で測ったもの——末尾の災害タブは `offsetLeft=694`・幅 52px
+ * （中古マンションのタブを足した 2026-12-10 に測り直した。11-13〜12-10 は 568、11-11〜13 の末尾は従業者タブで 554・66px）、
+ * 帯の可視幅は 420px（PC）／390px（モバイル）、`scrollWidth` は 754px（12-10 まで 628px）。覚えていたタブや AI の焦点（`?tab`）で
+ * 後ろのタブが選ばれたのに帯が動かないと、**選んだタブが見えず、壊れて見える**。
  */
 describe('タブ帯のスクロール位置（260828）', () => {
-  const LAST_TAB = { offsetLeft: 568, offsetWidth: 52 }
+  const LAST_TAB = { offsetLeft: 694, offsetWidth: 52 }
   const FIRST_TAB = { offsetLeft: STRIP_PADDING_PX / 2, offsetWidth: 80 }
   const VISIBLE_WIDTH_PX = PANEL_WIDTH_PX // 帯はパネル幅いっぱいに広がる
 
   it('末尾のタブ（災害）を選ぶと、右端まで送って見せる', () => {
     expect(LAST_TAB.offsetLeft).toBe(tabLeftPx('災害')) // 幅の表と実測が合っている
     const left = tabStripScrollLeft({ scrollLeft: 0, clientWidth: VISIBLE_WIDTH_PX }, LAST_TAB)
-    // 右端が見える位置＋フェードに隠れない余白。ブラウザ側で最大値（628−420＝208）に丸まる。
+    // 右端が見える位置＋フェードに隠れない余白。ブラウザ側で最大値（754−420＝334）に丸まる。
     expect(left).toBe(
       LAST_TAB.offsetLeft + LAST_TAB.offsetWidth + TAB_FADE_WIDTH_PX - VISIBLE_WIDTH_PX,
     )

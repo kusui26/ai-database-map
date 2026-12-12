@@ -63,11 +63,20 @@ function headLines(): readonly string[] {
   ]
 }
 
-/** 先頭のあと（使われ方・英語の 1 文）。 */
+/**
+ * 中古マンションと距離の答え方（先頭のあと・2026-12-12・不動産 PR-5・計画 §7.1）。先頭の字数（512）は使い切っているので、ここに置く。
+ * 道具の返り値にも同じ読み方がある（`rank_stations` の reading・distanceNote）。
+ */
+export const CONDO_DISTANCE_ANSWER_JA =
+  '答え方（中古マンション・距離）：70㎡換算は駅ごとの取引の平均で、個々の物件の価格ではない——件数と平均築年数を添える。' +
+  '距離は直線距離で、所要時間のデータは無い（分を km に読み替えない）。'
+
+/** 先頭のあと（使われ方・中古マンションと距離の答え方・英語の 1 文）。 */
 function tailLines(): readonly string[] {
   const scenesJa = appGuide.scenes.map((scene) => `${scene.nameJa}（${scene.detailJa}）`)
   return [
     `使われ方：${scenesJa.join('・')}。`,
+    CONDO_DISTANCE_ANSWER_JA,
     'EN: Read-only API of AI Database Map: public statistics aggregated around every station in Japan, plus hazard zones. ' +
       'No property listings, rents, individual shops, crime or school data, and no address lookup — ' +
       `for population, age and projections around a spot, pass its coordinates as point to ${mcpNamesJa([POINT_AREA_TOOL])}.`,

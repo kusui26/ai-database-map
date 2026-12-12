@@ -31,7 +31,30 @@ function radiiLabel(): string {
 export type SystemPromptOptions = {
   /** 中古マンションの値を聞いている回か（`condo-question.ts`）。真の回だけカタログの要約に中古マンションの行を載せる。 */
   readonly condoQuestion?: boolean
+  /**
+   * ランキングの値の範囲と近い順を見せる回か（よく行く場所・予算・中古マンション・`origin-question.ts`・2026-12-12・PR-5）。真の回だけ、
+   * その使い方の行（`RANK_RANGE_LINES_JA`）を「場所で絞る」の項目に載せる（道具の型も同じ回だけ引数を見せる・`tools.ts`）。
+   */
+  readonly rankRangeQuestion?: boolean
+  /** 電車の所要時間を聞いている回か（`origin-question.ts`）。真の回だけ、所要時間の行（`TRAVEL_TIME_LINE_JA`）を載せる。 */
+  readonly travelTimeQuestion?: boolean
 }
+
+/**
+ * ランキングの値の範囲と近い順の使い方（見せる回だけ・2026-12-12・不動産 PR-5・計画 §7.1）。引数を型に足すだけでは、モデルはその
+ * 引数を使わない（12/09 の教訓）——どの道具に何を渡すかだけを書く。「会社（よく行く場所）」は起点の駅（near）で、距離は直線距離。
+ */
+export const RANK_RANGE_LINES_JA: readonly string[] = [
+  '  - **値の範囲と近い順**：「6,000 万円以下」「予算 5,000 万円まで」は maxValue（「以上」は minValue。指標の単位のまま・70㎡換算は万円で 6000）、',
+  '    「近い順に」は sortBy:"distance"（near と一緒に）。「会社（よく行く場所）は大手町」の起点も near の station。距離は直線距離で、所要時間ではない。',
+]
+
+/**
+ * 電車の所要時間を聞かれたときの答え方（その回だけ・2026-12-12・PR-5・計画 §7.1）。所要時間のデータは無い（C6）。「電車で 30 分」を
+ * 直線距離に読み替えて答えると、データに無い所要時間を作ったことになる——持っていないと言い、直線距離で見るかを聞く。
+ */
+export const TRAVEL_TIME_LINE_JA =
+  '- **電車の所要時間（「電車で 30 分」「通勤 40 分以内」）のデータは無い**。分を距離（km）に読み替えて near に入れない。持っていないと伝え、起点の駅からの直線距離で見るかを聞く。'
 
 /** チャットのシステムプロンプトを構築する（カタログ要約を注入）。 */
 export function buildSystemPrompt(options: SystemPromptOptions = {}): string {
@@ -60,6 +83,7 @@ export function buildSystemPrompt(options: SystemPromptOptions = {}): string {
     '    **radiusM（各駅の周りを何 km で集計するか）とは別物**——「5km 範囲」を radiusM に入れない。',
     '  - near で絞ると、返却の各駅に起点からの距離（distance）が付く。距離はそれを使い、**自分で計算・推測しない**',
     '    （「圏内ではありません」のように、根拠なく距離を書かない）。返却の place が、どこで絞ったか（「竹橋から 5km」）を表す。',
+    ...(options.rankRangeQuestion === true ? RANK_RANGE_LINES_JA : []),
     '  - 同じ名前の市区町村・駅が複数あると、候補（problems の candidates）が返る。扱いは路線と同じ（次の項目の「candidates が返ったら」）。',
     '- **会社・路線は利用者の言い方のまま渡してよい**（「山手線」「東急東横線」「丸ノ内線」「中央線快速」「京浜東北線」「JR東日本」）。',
     '  路線は利用者の呼ぶ路線（運行系統）で、山手線は環状の 30 駅。サーバが解決し、返却の nameNotes に読み替えを書く。',
@@ -111,6 +135,7 @@ export function buildSystemPrompt(options: SystemPromptOptions = {}): string {
     '- ⚠（信頼性フラグ：母数が小さい・一部の社のみ・参照年が非理想など）が付く値は「参考値」である旨を一言添える。欠損は「—」。',
     '- **収録データ外**（天気・経路検索・営業情報・個人情報など）や**将来の予測・助言の断定**（例「来年の地価は上がる」）は、',
     '  **数値を作らず**、できない旨を1文で伝え、代わりに扱える実績データを1つ提案する（例「将来予測はできませんが、地価の推移の実績なら表示できます」）。',
+    ...(options.travelTimeQuestion === true ? [TRAVEL_TIME_LINE_JA] : []),
     // 2026-12（`docs/261128_fix_PLAN_app_description.md` §2.2・§7.2）：「家を買う予定の場所の周りがどんな所か知りたい」に、
     // 扱えない住所を求めていた（「駅名（または市区町村名・住所など）を教えて」）。
     '- 場所を聞き返すときは**駅名**（または市区町村名）を聞く。**住所・番地は求めない**（値は駅ごと・駅から半径で、住所からは調べられない）。',

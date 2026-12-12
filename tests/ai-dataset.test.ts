@@ -76,6 +76,49 @@ describe('resolveDatasetColumns（列解決＝カタログが単一の真実）'
     expect(result.error).toContain('フラグ列')
   })
 
+  it('70㎡換算には件数と平均築年数の列を、そのすぐ後に添えて notes に書く（2026-12-12・不動産 PR-5・D-12）', () => {
+    const result = resolveDatasetColumns(['pax', 'condo70', 'pop'], undefined, undefined)
+    if (!result.ok) throw new Error(result.error)
+    const [pax, pop] = result.valueKeys.filter((key) => !key.startsWith('condo'))
+    expect(result.valueKeys).toEqual([pax, 'condo70', 'condo_n', 'condo_age', pop])
+    expect(result.notes).toContain(
+      'condo70: 件数と平均築年数の列（condo_n・condo_age）を添えた——値は築年数で動くので一緒に見る',
+    )
+    // 件数が少ない（⚠）フラグ列は 1 回だけ（70㎡換算と平均築年数で同じ列）
+    expect(result.flagKeys.filter((key) => key === 'condo_lown')).toHaveLength(1)
+    expect(result.columns.find((column) => column.key === 'condo_age')?.role).toBe('value')
+  })
+
+  it('頼まれた列は重ねず、頼まれた列には「添えた」と書かない（順は頼まれた順のまま）', () => {
+    const result = resolveDatasetColumns(['condo_age', 'condo70'], undefined, undefined)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.valueKeys).toEqual(['condo_age', 'condo70', 'condo_n'])
+    expect(result.notes).toEqual([
+      'condo70: 件数と平均築年数の列（condo_n）を添えた——値は築年数で動くので一緒に見る',
+    ])
+    const both = resolveDatasetColumns(['condo70', 'condo_n', 'condo_age'], undefined, undefined)
+    if (!both.ok) throw new Error(both.error)
+    expect(both.valueKeys).toEqual(['condo70', 'condo_n', 'condo_age'])
+    expect(both.notes).toEqual([])
+  })
+
+  it('添える列の無い指標（増減率・人口）は以前と同じ列', () => {
+    const result = resolveDatasetColumns(['condo70_gr_10y', 'pop_2020_1km'], undefined, undefined)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.valueKeys).toEqual(['condo70_gr_10y', 'pop_2020_1km'])
+    expect(result.notes).toEqual([])
+  })
+
+  it(`上限（${DATASET_MAX_VALUE_COLUMNS}）は頼まれた列で数える（添える列のせいで断らない）`, () => {
+    const others = entries
+      .filter((entry) => entry.kind !== 'flag' && entry.category !== 'condo')
+      .slice(0, DATASET_MAX_VALUE_COLUMNS - 1)
+      .map((entry) => entry.key)
+    const result = resolveDatasetColumns([...others, 'condo70'], undefined, undefined)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.valueKeys).toHaveLength(DATASET_MAX_VALUE_COLUMNS + 2)
+  })
+
   it(`値列が上限（${DATASET_MAX_VALUE_COLUMNS}）を超えたら確定させない`, () => {
     const keys = entries
       .filter((entry) => entry.kind !== 'flag')

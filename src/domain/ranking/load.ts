@@ -3,14 +3,15 @@
  *
  * このファイルだけが非純粋（DB を読む）。共通 API（`/api/ranking`）と AI のツール（`rankStations`・MCP の `rank_stations`）は
  * ここを 1 回呼ぶだけでよい——往復の順番と回数を呼び出し側に持たせると、画面とチャットで別の答えになりうる（駅詳細の
- * `stations/load.ts` と同じ作法）。往復は順位の 1 回と、注意の印を出す指標（`notice.ts`）だけ、並んだ駅（50 駅まで）の
- * 注意のフラグを 1 回（`dataset_rows`）。
+ * `stations/load.ts` と同じ作法）。往復は順位の 1 回と、注意の印を出す指標（`notice.ts`）か値に添え書きのある指標
+ * （`metrics/companions.ts`・70㎡換算の件数と平均築年数・2026-12-12）だけ、並んだ駅（100 駅まで）の値を 1 回（`dataset_rows`）。
  */
 
 import { datasetRows, rankByColumn, type RankRow, type StationFilter } from '@/db/queries'
 import { type Order, type RankingResponse, type RankSort } from '@/shared/api'
 import { requireEntry } from '@/shared/catalog'
 import { storedBoundsOf, type ValueBounds } from '@/domain/metrics/bounds'
+import { companionNotes, companionOf } from '@/domain/metrics/companions'
 import { rankingNoticeOf } from './notice'
 import { buildRanking, type RankingOptions } from './presenter'
 
@@ -30,17 +31,28 @@ export type RankingPage = {
 /** 範囲の無い取り方（値の順・範囲なし）。 */
 const NO_BOUNDS: ValueBounds = { min: null, max: null }
 
-/** 並んだ駅のうち、注意のフラグが立っている駅（と印の意味）。印を出さない指標・駅が無いときは undefined。 */
-async function noticeOf(
+/**
+ * 並んだ駅の注意の印（フラグが立っている駅と印の意味）と、値の添え書き（件数と平均築年数）。どちらも使わない指標・駅が
+ * 無いときは引かない。使うときも値は 1 回で引く。
+ */
+async function rowExtrasOf(
   metricKey: string,
   rows: readonly RankRow[],
-): Promise<RankingOptions['notice']> {
+): Promise<Pick<RankingOptions, 'notice' | 'notes'>> {
   const notice = rankingNoticeOf(requireEntry(metricKey))
-  if (notice === null || rows.length === 0) return undefined
+  const companion = companionOf(metricKey)
+  const keys = [...(notice === null ? [] : [notice.flagKey]), ...(companion?.keys ?? [])]
+  if (keys.length === 0 || rows.length === 0) return {}
   const grps = rows.map((row) => row.grp)
-  const values = await datasetRows(grps, [notice.flagKey])
-  const noticed = grps.filter((grp) => values[grp]?.[notice.flagKey] === 1)
-  return { noticeJa: notice.noticeJa, grps: new Set(noticed) }
+  const values = await datasetRows(grps, keys)
+  const noticed = (flagKey: string): Set<string> =>
+    new Set(grps.filter((grp) => values[grp]?.[flagKey] === 1))
+  return {
+    ...(notice === null
+      ? {}
+      : { notice: { noticeJa: notice.noticeJa, grps: noticed(notice.flagKey) } }),
+    ...(companion === null ? {} : { notes: companionNotes(companion, values) }),
+  }
 }
 
 /** 指標・絞り込み・ページ → 順位表（題に使う絞り込みの名前は `options`）。 */
@@ -59,10 +71,10 @@ export async function loadRanking(
     bounds: stored,
     sort,
   })
-  const notice = await noticeOf(metricKey, rows)
+  const extras = await rowExtrasOf(metricKey, rows)
   return buildRanking(metricKey, prefectures, page.order, rows, total, page.offset, {
     ...options,
-    ...(notice === undefined ? {} : { notice }),
+    ...extras,
     bounds,
     sort,
     outOfBounds,

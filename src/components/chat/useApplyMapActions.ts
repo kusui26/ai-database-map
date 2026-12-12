@@ -11,6 +11,7 @@
  * - `highlightPoints` … **行き先**の印（避難先・§8.5）。起点（`showPoint`）とは別の印にする
  *
  * 駅の色分け（`colorStations`・2026-10-11 B5c）は **`?color&colorIn` に書く**＝凡例の ✕ と同じ経路で、共有リンクにも残る。
+ * 上限（`max`・2026-12-12・不動産 PR-4）があれば `?colorMax` にも書く。
  * 回答が色分けを送らなければ前の色分けは残り（ハザードと同じ）、`clearOverlays` は色分けも消す。
  *
  * URL を書く操作の履歴は、その回答の約束に従う（`answerHistory.ts`）——最初に書くなら push、
@@ -21,7 +22,8 @@
  */
 
 import { useCallback } from 'react'
-import { type MapAction, type MapResponse } from '@/shared/protocol'
+import { type ColorStationsAction, type MapAction, type MapResponse } from '@/shared/protocol'
+import { type StationColoring } from '@/shared/area-summary'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useHazardUrlState } from '@/components/map/useHazardUrlState'
 import { useColoringUrlState } from '@/components/map/useColoringUrlState'
@@ -32,6 +34,13 @@ import { type AnswerHistory } from './answerHistory'
 
 /** 地点を指したときのズーム（250m メッシュ 1 枚が画面に収まるくらい）。 */
 const POINT_ZOOM = 15
+
+/** 色分けの操作 → 色分けの条件（指標が null＝消す。上限は送られたときだけ・2026-12-12・不動産 PR-4）。 */
+export function coloringOfAction(action: ColorStationsAction): StationColoring | null {
+  if (action.metricKey === null) return null
+  const base = { metricKey: action.metricKey, areas: action.areas }
+  return action.max === undefined ? base : { ...base, max: action.max }
+}
 
 /** URL を書く操作（ほかは地図ストアだけを動かす）。 */
 const URL_ACTION_TYPES: ReadonlySet<MapAction['type']> = new Set([
@@ -96,12 +105,7 @@ export function useApplyMapActions(): MapActionsApplier {
             break
           case 'colorStations':
             if (history === null) break
-            setColoring(
-              action.metricKey === null
-                ? null
-                : { metricKey: action.metricKey, areas: action.areas },
-              history,
-            )
+            setColoring(coloringOfAction(action), history)
             break
           case 'clearOverlays':
             if (history !== null) {

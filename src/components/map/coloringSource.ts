@@ -8,13 +8,19 @@
  * 浸水の面に沈まない）。色分けしている間は、ほかの駅とクラスタを薄くする（色の付いた駅が主役）。
  *
  * 何色で描くか・ホバーに何を出すかはドメイン（`domain/style/coloring.ts`）が決める。ここは「どこに・どう重ねるか」だけ。
+ *
+ * **上限より高い駅**（2026-12-12・不動産 PR-4・`docs/261210_user_feedback_real_estate.md` §5.4）は、段の色ではなく、白い小さな輪で描く
+ * （水準の色は淡いほど小さい値なので、段の色を薄くすると「安い駅」に見える。灰色の点は参考値〈⚠〉と見分けられない・
+ * `domain/style/coloring.ts` の `ABOVE_MAX_FILL`）。上限以下の色の点の下に描き、ホバーには出す（値と「6,000 万円より高い」）。
  */
 
 import type maplibregl from 'maplibre-gl'
 import type { Feature, FeatureCollection, Point } from 'geojson'
 import {
+  ABOVE_MAX_FILL,
+  ABOVE_MAX_STROKE,
   COLORED_STROKE_COLOR,
-  coloredStationDetailJa,
+  coloredStationLinesJa,
   type ColoredStation,
 } from '@/domain/style/coloring'
 
@@ -22,31 +28,35 @@ export const COLORING_SOURCE_ID = 'coloring'
 export const COLORING_LAYER_ID = 'stations-coloring'
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] }
 
-/** 印の半径（px・ズームで少しだけ大きく）。 */
-const RADIUS_BY_ZOOM: maplibregl.ExpressionSpecification = [
-  'interpolate',
-  ['linear'],
-  ['zoom'],
-  5,
-  3.5,
-  9,
-  4.5,
-  12,
-  6,
-  15,
-  8,
-]
+/** 上限より高い駅か（印の属性）。 */
+const IS_ABOVE: maplibregl.ExpressionSpecification = ['==', ['get', 'aboveMax'], true]
 
-/** 縁の太さ（px）。低いズームで太すぎると色が縁に負ける。 */
-const STROKE_BY_ZOOM: maplibregl.ExpressionSpecification = [
-  'interpolate',
-  ['linear'],
-  ['zoom'],
-  5,
-  0.75,
-  12,
-  1.25,
-]
+/** ズームの段ごとに、上限以下の値と上限より高い値を切り替える（ズームの式はいちばん外に置く決まり）。 */
+function byZoom(
+  stops: readonly (readonly [number, number, number])[],
+): maplibregl.ExpressionSpecification {
+  const flat = stops.flatMap(
+    ([zoom, colored, above]): (number | maplibregl.ExpressionSpecification)[] => [
+      zoom,
+      ['case', IS_ABOVE, above, colored],
+    ],
+  )
+  return ['interpolate', ['linear'], ['zoom'], ...flat]
+}
+
+/** 印の半径（px・ズームで少しだけ大きく。上限より高い駅はひと回り小さく）。 */
+const RADIUS_BY_ZOOM = byZoom([
+  [5, 3.5, 2],
+  [9, 4.5, 2.5],
+  [12, 6, 3.5],
+  [15, 8, 4.5],
+])
+
+/** 縁の太さ（px）。低いズームで太すぎると色が縁に負ける。上限より高い駅の輪は細い線のまま。 */
+const STROKE_BY_ZOOM = byZoom([
+  [5, 0.75, 1],
+  [12, 1.25, 1],
+])
 
 /**
  * 色分けしている間に薄くする、ほかの駅の描画（レイヤ・属性・ふだんの値・薄くした値）。
@@ -71,10 +81,12 @@ export function addColoringLayer(map: maplibregl.Map): void {
     id: COLORING_LAYER_ID,
     type: 'circle',
     source: COLORING_SOURCE_ID,
+    // 上限より高い駅（白い輪）を下に、上限以下の色の点を上に。
+    layout: { 'circle-sort-key': ['case', IS_ABOVE, 0, 1] },
     paint: {
-      'circle-color': ['get', 'color'],
+      'circle-color': ['case', IS_ABOVE, ABOVE_MAX_FILL, ['get', 'color']],
       'circle-radius': RADIUS_BY_ZOOM,
-      'circle-stroke-color': COLORED_STROKE_COLOR,
+      'circle-stroke-color': ['case', IS_ABOVE, ABOVE_MAX_STROKE, COLORED_STROKE_COLOR],
       'circle-stroke-width': STROKE_BY_ZOOM,
     },
   })
@@ -102,7 +114,7 @@ function extend(box: LonLatBox | null, lon: number, lat: number): LonLatBox {
   ]
 }
 
-/** 駅 1 つの印（ホバーは駅名と「値・段」を出す）。 */
+/** 駅 1 つの印（ホバーは駅名と「値・段」・添え書き・起点からの距離を行に分けて出す）。 */
 function featureOf(station: ColoredStation, coord: StationCoord): Feature<Point> {
   return {
     type: 'Feature',
@@ -112,7 +124,8 @@ function featureOf(station: ColoredStation, coord: StationCoord): Feature<Point>
       name: coord.name,
       color: station.color,
       kind: station.kind,
-      detailJa: coloredStationDetailJa(station),
+      aboveMax: station.aboveLabelJa !== undefined,
+      detailJa: coloredStationLinesJa(station).join('\n'),
     },
   }
 }

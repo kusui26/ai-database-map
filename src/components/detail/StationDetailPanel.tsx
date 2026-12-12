@@ -7,8 +7,9 @@
  * 従業者・**災害**の 10 個（並びは `DETAIL_TABS`）。
  * 半径依存タブは集計半径セレクタを表示。
  *
- * ヘッダは駅カードだけにする。以前は災害のバッジ（「もし起きたら」の 1 行と限界の 1 文）を添え、災害タブへの
- * 入口にしていたが、外した（2026-11-11・`docs/261110_fix_PLAN.md` §5）。災害は末尾のタブで見る。
+ * ヘッダは駅カードと「よく行く場所にする」（2026-12-12・不動産 PR-4・`docs/261210_user_feedback_real_estate.md` §5.1）。
+ * 以前は災害のバッジ（「もし起きたら」の 1 行と限界の 1 文）を添え、災害タブへの入口にしていたが、外した（2026-11-11・
+ * `docs/261110_fix_PLAN.md` §5）。災害は末尾のタブで見る。
  *
  * 選んだタブは URL（`?tab`）とこの端末に覚え、**駅を替えても、閉じて開き直しても保つ**
  * （`useDetailTab.ts`・`docs/261001_fix_user_feedback_ui.md` §2）。
@@ -49,6 +50,7 @@ import { PanelRenderer, PanelStack } from '@/components/panels/PanelRenderer'
 import { StationHazardTab } from '@/components/hazard/StationHazardTab'
 import { StationOverviewTab } from '@/components/detail/StationOverviewTab'
 import { type HazardTarget } from '@/components/hazard/useHazardPoint'
+import { OriginButton } from '@/components/coloring/OriginButton'
 import { TAB_FADE_WIDTH_PX, tabStripScrollLeft } from '@/lib/tab-strip'
 import { cn } from '@/lib/utils'
 import { messageJaOf } from '@/lib/fetch-json'
@@ -294,7 +296,10 @@ function DetailBody({
           {/* ⚠ ヘッダには伸びるもの・その場で開くものを置かない——スクロールしないので、伸ばすと下が切れる
               （`tests/panel-layout.test.ts`）。 */}
           {detail !== undefined ? (
-            <PanelRenderer panel={stationCardPanel(detail)} />
+            <>
+              <PanelRenderer panel={stationCardPanel(detail)} />
+              <OriginButton grp={detail.station.grp} className="mt-2" />
+            </>
           ) : (
             <p className="py-2 text-sm text-slate-400">{isLoading ? '読み込み中…' : '駅を選択'}</p>
           )}

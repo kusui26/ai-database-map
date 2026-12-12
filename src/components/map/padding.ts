@@ -22,6 +22,24 @@ export const BASE_PAD_PX = 64
  */
 export const POINT_SHEET_HEIGHT_RATIO = 0.45
 
+/**
+ * よく行く場所（2026-12-12・不動産 PR-4・`docs/261210_user_feedback_real_estate.md` §5.2・§5.3）の札の大きさ。寄せるときに避ける幅・
+ * 高さと、札そのものの大きさを同じ値から決める（`components/coloring/OriginFrames.tsx`）。
+ *
+ * - 広い画面の札の幅（20rem）：地図の右下に置くので、円を寄せるときは右をこの幅だけ空ける
+ * - 携帯の引き出しの畳んだ高さ：中身（題・条件・近い順の 2 駅）で約 290px。高さを決めておく（中身が届く前と後で高さが
+ *   変わらない＝寄せた円が引き出しの裏に入らない）。小さい画面は地図の高さの 45% まで（地点のカードと同じ割合）
+ */
+export const ORIGIN_CARD_WIDTH_PX = 320
+export const ORIGIN_SHEET_PEEK_MAX_PX = 300
+/** 携帯で円を寄せるときの、画面の左右と、ヘッダ・引き出しからの余白（円は画面の幅いっぱいに描く）。 */
+export const ORIGIN_SHEET_EDGE_PX = 12
+
+/** 携帯の引き出しの畳んだ高さ（px）。 */
+export function originSheetPeekPx(mapHeightPx: number): number {
+  return Math.min(ORIGIN_SHEET_PEEK_MAX_PX, Math.round(mapHeightPx * POINT_SHEET_HEIGHT_RATIO))
+}
+
 /** 開いているパネル。 */
 export type OpenPanels = {
   readonly isDesktop: boolean
@@ -32,6 +50,10 @@ export type OpenPanels = {
   readonly areaColumnOpen: boolean
   /** 携帯で、地図の下に地点のカードを重ねている（2026-12・②-2）。 */
   readonly bottomSheetOpen?: boolean
+  /** よく行く場所の札（広い画面の右下の札・携帯の下の引き出し・2026-12-12）。 */
+  readonly origin?: 'panel' | 'sheet'
+  /** 携帯のヘッダ（検索と半径の 2 段）の下端（px）。引き出しのとき、円を寄せる上の端にする。 */
+  readonly headerBottomPx?: number
 }
 
 /** 寄せる余白（px・MapLibre の `PaddingOptions` にそのまま渡せる形）。 */
@@ -42,10 +64,33 @@ export type FlyPadding = {
   readonly right: number
 }
 
-/** 開いているパネル幅を避けて、見えている部分の真ん中へ寄せる余白。携帯の地点のカードは、地図の高さから下を避ける。 */
+/**
+ * 携帯のよく行く場所の引き出しを出しているときの余白：円を画面の幅いっぱいに、ヘッダの下と引き出しの上の間に置く
+ * （ふだんの 64px の余白だと、390px の画面で 60km の円が 262px になり、引き出しとの間が空く・2026-12-12 実測）。
+ */
+function originSheetPadding(open: OpenPanels, mapHeightPx: number): FlyPadding {
+  const top = (open.headerBottomPx ?? BASE_PAD_PX) + ORIGIN_SHEET_EDGE_PX
+  const bottom = originSheetPeekPx(mapHeightPx) + ORIGIN_SHEET_EDGE_PX
+  return { top, bottom, left: ORIGIN_SHEET_EDGE_PX, right: ORIGIN_SHEET_EDGE_PX }
+}
+
+/** 広い画面の右下の札の幅（札を出していて、避けても見える幅が残るときだけ）。 */
+function originCardWidth(open: OpenPanels, room: number): number {
+  const width = ORIGIN_CARD_WIDTH_PX + PANEL_GAP_PX
+  return open.isDesktop && open.origin === 'panel' && room - width >= MIN_VISIBLE_WIDTH_PX
+    ? width
+    : 0
+}
+
+/**
+ * 開いているパネル幅を避けて、見えている部分の真ん中へ寄せる余白。携帯の地点のカードは、地図の高さから下を避ける。
+ * よく行く場所の札は、広い画面では右の札の幅を、携帯では引き出しとヘッダを避ける（2026-12-12）。
+ */
 export function flyPadding(open: OpenPanels, mapWidthPx: number, mapHeightPx = 0): FlyPadding {
+  if (!open.isDesktop && open.origin === 'sheet') return originSheetPadding(open, mapHeightPx)
   const left = BASE_PAD_PX + (open.isDesktop && open.chatOpen ? PANEL_WIDTH_PX : 0)
-  const right = BASE_PAD_PX + (open.isDesktop && open.drawerOpen ? PANEL_WIDTH_PX : 0)
+  const drawer = BASE_PAD_PX + (open.isDesktop && open.drawerOpen ? PANEL_WIDTH_PX : 0)
+  const right = drawer + originCardWidth(open, mapWidthPx - left - drawer)
   const column = open.areaColumnOpen ? PANEL_GAP_PX + AREA_COLUMN_WIDTH_PX : 0
   const roomy = mapWidthPx - left - column - right >= MIN_VISIBLE_WIDTH_PX
   const sheet =

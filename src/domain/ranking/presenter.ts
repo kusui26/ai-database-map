@@ -36,6 +36,11 @@ export type RankingOptions = {
   readonly area?: AreaEcho
   /** 行の注意の印：印のある駅（grp）と印の意味（`load.ts` が引く・2026-11-25・`notice.ts`）。 */
   readonly notice?: { readonly noticeJa: string; readonly grps: ReadonlySet<string> }
+  /**
+   * 値の添え書き（grp → 「208件・平均築31.2年」・`load.ts` が引く・2026-12-12・`metrics/companions.ts`）。添え書きのある駅の行だけ
+   * `noteJa` を持つ。
+   */
+  readonly notes?: ReadonlyMap<string, string>
   /** 値の範囲（指標の単位・2026-12-11）。範囲があるときだけ応答に載せる。 */
   readonly bounds?: ValueBounds
   /** 範囲の外の駅の数（DB が数える）。 */
@@ -67,6 +72,12 @@ function boundsOf(
 /** 起点からの距離（m と言い方・近傍で絞ったときだけ）。 */
 function distanceOf(distM: number | undefined): { distM?: number; distanceJa?: string } {
   return distM === undefined ? {} : { distM, distanceJa: distanceLabel(distM) }
+}
+
+/** 値の添え書き（添え書きのある駅だけ）。 */
+function noteOf(grp: string, options: RankingOptions): { noteJa?: string } {
+  const note = options.notes?.get(grp)
+  return note === undefined ? {} : { noteJa: note }
 }
 
 export function buildRanking(
@@ -101,6 +112,7 @@ export function buildRanking(
       formatted: formatNumber(row.value, entry.format, { signed }),
       flagged: row.flagValue === 1,
       ...distanceOf(row.distM),
+      ...noteOf(row.grp, options),
       ...(options.notice?.grps.has(row.grp) === true ? { noticed: true as const } : {}),
     })),
     ...noticeJaOf(rows, options),

@@ -3,13 +3,20 @@
 /**
  * rankingTable Panel のレンダラ（順位表・値 format 済・⚠ 列・注意の ※）。onSelect で行クリック→駅選択。
  * compact（会話の中）は上位だけを出し、残りの数を添える（`rankingRows.ts`）。
- * 起点から N km で絞った順位表は、都道府県の横に起点からの距離を出す（2026-10-08 B2）。
+ * 起点から N km で絞った順位表は、都道府県の横に起点からの距離を出す（2026-10-08 B2・言い方はサーバの `distanceJa`）。
+ * 値に添え書きのある行（70㎡換算の件数と平均築年数・2026-12-12・D-12）は、駅名の下にその 1 行を出す。
  */
 
 import { type RankingRow, type RankingTablePanel } from '@/shared/protocol'
 import { distanceLabel } from '@/shared/constants'
 import { cn } from '@/lib/utils'
 import { visibleRankingRows } from './rankingRows'
+
+/** 起点からの距離（「・5.9km」・サーバの言い方。古い応答は m から書く）。近傍で絞った表の行だけ。 */
+function distanceOf(row: RankingRow): string {
+  if (row.distanceJa !== undefined) return `・${row.distanceJa}`
+  return row.distM === undefined ? '' : `・${distanceLabel(row.distM)}`
+}
 
 function RankingRowButton({
   row,
@@ -29,12 +36,17 @@ function RankingRowButton({
       )}
     >
       <span className="w-6 shrink-0 text-right text-slate-400 tabular-nums">{row.rank}</span>
-      <span className="min-w-0 flex-1 truncate">
-        <span className="font-medium text-slate-800">{row.name}</span>
-        <span className="ml-1.5 text-xs text-slate-400">
-          {row.prefecture}
-          {row.distM === undefined ? '' : `・${distanceLabel(row.distM)}`}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">
+          <span className="font-medium text-slate-800">{row.name}</span>
+          <span className="ml-1.5 text-xs text-slate-400">
+            {row.prefecture}
+            {distanceOf(row)}
+          </span>
         </span>
+        {row.noteJa !== undefined && (
+          <span className="block truncate text-xs text-slate-500 tabular-nums">{row.noteJa}</span>
+        )}
       </span>
       <span
         className={cn(

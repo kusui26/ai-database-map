@@ -497,6 +497,17 @@ export function nearLabel(originLabel: string, radiusM: number): string {
   return `${originLabel}から ${distanceLabel(radiusM)}`
 }
 
+// --- よく行く場所（起点の駅からの色分け・2026-12-12・不動産 PR-4・`docs/261210_user_feedback_real_estate.md` §5・§10） ---
+
+/** 「よく行く場所にする」で色分けする指標（中古マンション〈70㎡換算〉）。 */
+export const ORIGIN_METRIC_KEY = 'condo70'
+
+/** 地図の札の半径の選択肢（m・直線距離・10・20・30・50km）。大手町から直線で大宮・横浜は 27.6km、千葉 32.6km・立川 31.7km。 */
+export const ORIGIN_RADII_M: readonly number[] = [10_000, 20_000, 30_000, 50_000]
+
+/** 「よく行く場所にする」の半径（30km）。 */
+export const DEFAULT_ORIGIN_RADIUS_M = 30_000
+
 /**
  * 色分けをしない指定（共通 API `/api/areas/summary` の `colorBy=none`・エリアの図の URL `figColor=none`・
  * ⤢ の条件）。地図の初期バンドルからも読むので、ここ（依存の無い定数）に置く（2026-10-15 B5e）。

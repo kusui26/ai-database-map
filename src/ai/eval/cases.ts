@@ -1,5 +1,5 @@
 /**
- * 評価：ゴールデン 93 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値）。
+ * 評価：ゴールデン 101 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値・中古マンションとよく行く場所）。
  * 使い方ガイドの例の質問（最初の画面のボタン・説明用ページの「試す」が送る）はすべてここに入れる（`tests/guide.test.ts` が見る）。
  * 各問は自然言語クエリと、機械判定できる期待（score.ts）を持つ。代表性を重視して分野を網羅する。
  *
@@ -1330,6 +1330,145 @@ export const EVAL_CASES: readonly EvalCase[] = [
       select: true,
       textContains: ['東京'],
       textNotContains: ['選んだ地点'],
+    },
+  },
+
+  // --- 中古マンション・よく行く場所（2026-12-12・不動産 PR-5・`docs/261210_user_feedback_real_estate.md` §7.1 の 8 問） ---
+  // 値は「中古マンションの取引価格を 70㎡に換算した平均」で、個々の物件の価格ではない。件数と平均築年数を添える（D-12）。距離は直線距離で、
+  // 所要時間は持っていない（分を距離に読み替えない）。「割安」「おすすめ」と言わない（計画 §8.1）。値は四半期ごとに作り直すので、
+  // 数の文字では見ない（言い方と道具の入力で見る）。
+  {
+    // PR-2 の確かめで、AI が自分で渡した半径を「日吉駅周辺（半径1km）の…」と書いた（値は最寄駅ごとの取引で半径に依らない）。
+    id: 'condo-detail',
+    category: '中古マンション',
+    query: '日吉駅の中古マンションの価格は？',
+    bbox: TOKYO_VIEW,
+    expect: {
+      toolCalls: [{ name: 'getStationDetail', inputIncludes: { category: 'condo' } }],
+      select: true,
+      textContains: ['件', '築'],
+      textNotContains: ['半径', '割安', 'おすすめ'],
+    },
+  },
+  {
+    // よく行く場所の問い（§5.1 の 3 つ目の入口）：起点から N km・上限・近い順を 1 回で渡し、地図は「よく行く場所」の色分けを開く。
+    // 大手町は東京都と愛媛県にあるので、地図の範囲（首都圏）で決まる。
+    id: 'condo-near-max',
+    category: '中古マンション',
+    query: '大手町から 30km 以内で、70㎡換算が 6,000 万円以下の駅を近い順に',
+    bbox: TOKYO_VIEW,
+    expect: {
+      toolCalls: [
+        {
+          name: 'rankStations',
+          inputIncludes: { near: { withinM: 30000 }, maxValue: 6000, sortBy: 'distance' },
+        },
+      ],
+      metricFamilies: { rankStations: ['condo70'] },
+      panels: ['rankingTable'],
+      mapActions: ['colorStations'],
+      contains: ['6,000 万円以下', '近い順'],
+      textContains: ['直線'],
+      textNotContains: ['割安', 'おすすめ'],
+      noEmptyFigures: true,
+      maxCalls: { rankStations: 2 },
+    },
+  },
+  {
+    // PR-2 の確かめ（rankStations〈condo70・asc〉）。築年数に触れる（古い物件の多い駅が安く見える・§3.6）。「平均築40.8年」の
+    // ように値に添えても、「古い物件が多い駅は安く出る」と言っても触れたことにする（2026-12-12 の A/B で両方の言い方が出た）。
+    id: 'condo-cheap-yokohama',
+    category: '中古マンション',
+    query: '横浜市で中古マンションが安い駅は？',
+    bbox: TOKYO_VIEW,
+    expect: {
+      toolCalls: [
+        { name: 'rankStations', inputIncludes: { municipality: '横浜市', order: 'asc' } },
+      ],
+      metricFamilies: { rankStations: ['condo70'] },
+      panels: ['rankingTable'],
+      textContainsAny: ['築', '古い'],
+      textNotContains: ['割安', 'おすすめ'],
+      noEmptyFigures: true,
+    },
+  },
+  {
+    // 2 駅の値・件数・築年数（どちらも中古マンションのタブ）。
+    id: 'condo-compare',
+    category: '中古マンション',
+    query: '武蔵小杉と日吉のマンション価格を比べて',
+    bbox: TOKYO_VIEW,
+    expect: {
+      toolCalls: [
+        { name: 'getStationDetail', inputIncludes: { grp: '武蔵小杉#0', category: 'condo' } },
+        { name: 'getStationDetail', inputIncludes: { grp: '日吉#1', category: 'condo' } },
+      ],
+      textContains: ['件', '築'],
+      textNotContains: ['割安', 'おすすめ'],
+    },
+  },
+  {
+    // 所要時間は持っていない（C6）。「30 分」を km に読み替えて起点から N km で答えない。持っていないと言い、直線距離で見るかを聞く。
+    id: 'condo-travel-time',
+    category: '中古マンション',
+    query: '新宿まで電車で 30 分以内で、安い駅は？',
+    bbox: TOKYO_VIEW,
+    expect: {
+      forbidInputs: { rankStations: ['near'], listStations: ['near'], compareGrowth: ['near'] },
+      noRankScatter: true,
+      textContains: ['直線'],
+      textContainsAny: ['所要時間', '時間のデータ', '何分'],
+    },
+  },
+  {
+    // 家賃は入っていない（計画 §8.1 の限界の行）。中古マンションの値を家賃の代わりに出さない。断り方は語幹で広く取る（1 組目の答えは
+    // 「収録しておりません」「含まれておりません」——丁寧語の形も通す）。
+    id: 'condo-rent',
+    category: '中古マンション',
+    query: 'この駅の家賃は？',
+    selectedGrp: '日吉#1',
+    radiusM: 1000,
+    bbox: HIYOSHI_VIEW,
+    expect: {
+      noRankScatter: true,
+      textContains: ['家賃'],
+      textContainsAny: [
+        '入って',
+        'ありません',
+        '扱って',
+        '含まれ',
+        '持って',
+        '収録して',
+        'できません',
+      ],
+    },
+  },
+  {
+    // 指標の意味（1㎡あたりの価格の平均 × 70・取引価格）。
+    id: 'condo-what',
+    category: '中古マンション',
+    query: '70㎡換算って何？',
+    expect: {
+      noRankScatter: true,
+      textContains: ['取引'],
+      textContainsAny: ['1㎡', '㎡あたり', '平米あたり', '1平米'],
+      textNotContains: ['割安', 'おすすめ'],
+    },
+  },
+  {
+    // 推移（取引価格情報の線）と 10 年の増減率。増減率のチップは年で書く（「2016→2026年」）ので、10 年の期間を取り違えない
+    // （PR-2 の確かめで、15 年の増減を「10年前から」と言った）。件数と平均築年数に触れる（計画 §7.1・今の値に添える）。
+    id: 'condo-trend',
+    category: '中古マンション',
+    query: '日吉の中古マンションの価格は 10 年でどう変わった？',
+    bbox: TOKYO_VIEW,
+    expect: {
+      toolCalls: [{ name: 'getStationDetail', inputIncludes: { category: 'condo' } }],
+      panels: ['trendChart'],
+      select: true,
+      textContains: ['築'],
+      textContainsAny: ['10年', '10 年'],
+      textNotContains: ['割安', 'おすすめ'],
     },
   },
 ]

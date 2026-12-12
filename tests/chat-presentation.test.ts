@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest'
 import { PANEL_GAP_PX, PANEL_WIDTH_PX } from '@/shared/constants'
 import { CANVAS_MIN_WIDTH_PX, FIGURE_MIN_WIDTH_PX } from '@/hooks/useIsWide'
 import { presentationOf, viewportOf, type Viewport } from '@/components/chat/presentation'
+import { type PanelPromotion } from '@/shared/promotion'
 
 describe('viewportOf（幅の判定 → 区分）', () => {
   it('デスクトップでなければ携帯', () => {
@@ -30,6 +31,25 @@ describe('viewportOf（幅の判定 → 区分）', () => {
     expect(viewportOf(false, true)).toBe('phone')
   })
 })
+
+/** 図の種類ごとの昇格の条件（出し方は種類と `mapFirst` だけで決まる）。 */
+const NO_FILTERS = {
+  prefectures: [],
+  operators: [],
+  routes: [],
+  routeTypes: [],
+  lines: [],
+  municipality: '',
+  bbox: null,
+  near: null,
+  excludeLowN: false,
+}
+const PROMOTIONS: Readonly<Record<'detail' | 'ranking' | 'scatter' | 'area', PanelPromotion>> = {
+  detail: { kind: 'detail', grp: '東京#0', category: null },
+  ranking: { kind: 'ranking', metricKey: 'pax_2024', order: 'desc', ...NO_FILTERS },
+  scatter: { kind: 'scatter', xKey: 'pop_gr', yKey: 'rate_covid', ...NO_FILTERS },
+  area: { kind: 'area', areas: ['muni:14100'], radiusM: 1000, colorBy: 'pop_gr_2020_2015_1km' },
+}
 
 describe('presentationOf（図の種類 × 幅 → 出し方）', () => {
   const cases: ReadonlyArray<
@@ -54,8 +74,29 @@ describe('presentationOf（図の種類 × 幅 → 出し方）', () => {
   ]
 
   it.each(cases)('%s で %s は %s', (viewport, kind, expected) => {
-    expect(presentationOf(kind, viewport)).toBe(expected)
+    expect(presentationOf(PROMOTIONS[kind], viewport)).toBe(expected)
   })
+
+  it.each(['wide', 'narrow', 'phone'] as const)(
+    '地図に「よく行く場所」の色分けを開いた順位表（mapFirst）は、%s でもエリアと同じく会話の中（2026-12-12・不動産 PR-5）',
+    (viewport) => {
+      const origin: PanelPromotion = {
+        kind: 'ranking',
+        metricKey: 'condo70',
+        order: 'desc',
+        ...NO_FILTERS,
+        near: { grp: '大手町#1', radiusM: 30_000 },
+        min: null,
+        max: 6000,
+        sort: 'distance',
+        mapFirst: true,
+      }
+      expect(presentationOf(origin, viewport)).toBe('inline')
+      // 印の無い順位表は今までどおり（広い画面はチップ＝キャンバス）
+      const { mapFirst: _shown, ...plain } = origin
+      expect(presentationOf(plain, viewport)).toBe(viewport === 'wide' ? 'chip' : 'inline')
+    },
+  )
 })
 
 describe('CANVAS_MIN_WIDTH_PX（キャンバスを併設できる最小幅）', () => {

@@ -17,6 +17,16 @@ import type maplibregl from 'maplibre-gl'
 import type { Feature, FeatureCollection, LineString, Point } from 'geojson'
 import { type StationRings } from '@/shared/area-summary'
 import { destinationPoint, geodesicCircle } from '@/shared/geodesic'
+import {
+  ORIGIN_DIAMOND_PX,
+  ORIGIN_FILL,
+  ORIGIN_OUTLINE,
+  RING_COLOR,
+  RING_DASH,
+  RING_LABEL_BEARING_DEG,
+  RING_LABEL_COLOR,
+  RING_LINE_WIDTH_PX,
+} from '@/domain/style/rings'
 
 export const RINGS_SOURCE_ID = 'coloring-rings'
 export const RING_LABELS_SOURCE_ID = 'coloring-ring-labels'
@@ -27,17 +37,7 @@ export const ORIGIN_MARK_LAYER_ID = 'coloring-origin-mark'
 export const ORIGIN_LABEL_LAYER_ID = 'coloring-origin-label'
 const ORIGIN_IMAGE_ID = 'coloring-origin-diamond'
 
-/** 同心円の線と言い方の色（slate-500・中立の灰色。段の色〈緑〜青〉・参考値の灰〈#9ca3af〉の点と取り違えない線）。 */
-export const RING_COLOR = '#64748b'
-/** 言い方の字の色（slate-600・淡色の地図の上で読める濃さ）。 */
-export const RING_LABEL_COLOR = '#475569'
-/** 起点の菱形の枠の色（slate-900）と、枠の両側の縁（白）。 */
-export const ORIGIN_FILL = '#0f172a'
-export const ORIGIN_OUTLINE = '#ffffff'
-
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] }
-/** 円の言い方を置く方位（北＝円のいちばん上）。 */
-const LABEL_BEARING_DEG = 0
 
 /** 同心円の線（円ごとに 1 本）。 */
 function ringLines(rings: readonly StationRings[]): Feature<LineString>[] {
@@ -54,7 +54,7 @@ function ringLines(rings: readonly StationRings[]): Feature<LineString>[] {
 function ringLabels(rings: readonly StationRings[]): Feature<Point>[] {
   return rings.flatMap((ring) =>
     ring.radiiM.map((radiusM, index): Feature<Point> => {
-      const at = destinationPoint(ring.origin, LABEL_BEARING_DEG, radiusM)
+      const at = destinationPoint(ring.origin, RING_LABEL_BEARING_DEG, radiusM)
       return {
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [at.lon, at.lat] },
@@ -87,31 +87,8 @@ export function ringFeatures(rings: readonly StationRings[]): {
   }
 }
 
-/** 経度・緯度の範囲 [西, 南, 東, 北]。 */
-export type RingBox = readonly [number, number, number, number]
-
-/** いちばん外の円が入る範囲（色分けを寄せる範囲・円が無ければ null）。 */
-export function ringsBounds(rings: readonly StationRings[]): RingBox | null {
-  const points = rings.flatMap((ring) => {
-    const outer = ring.radiiM.at(-1)
-    return outer === undefined ? [] : geodesicCircle(ring.origin, outer)
-  })
-  if (points.length === 0) return null
-  const lons = points.map(([lon]) => lon)
-  const lats = points.map(([, lat]) => lat)
-  return [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)]
-}
-
 // --- 起点の菱形（画像） -----------------------------------------------------------------------
 
-/**
- * 菱形の枠の大きさ（CSS の px・中心からの「縦＋横」の距離＝菱形の等高線）。中の穴は色分けの点（半径 4.5px・低いズーム）が
- * まるごと入る大きさ、枠は 2.5px、枠の両側に白い縁。
- */
-const DIAMOND_HOLE_PX = 8.5
-const DIAMOND_BAND_IN_PX = 9.5
-const DIAMOND_BAND_OUT_PX = 12
-const DIAMOND_HALO_OUT_PX = 13.5
 /** 高解像度の画面でも角がつぶれないよう、2 倍の画素で描く。 */
 const IMAGE_PIXEL_RATIO = 2
 
@@ -130,8 +107,8 @@ function bandCoverage(distance: number, from: number, to: number): number {
 /** 1 画素の色（枠は黒・枠の両側は白・中の穴と外は透明）。`distance` は中心からの「縦＋横」の距離（画像の画素）。 */
 function diamondPixel(distance: number): readonly number[] {
   const at = (px: number): number => px * IMAGE_PIXEL_RATIO
-  const shape = bandCoverage(distance, at(DIAMOND_HOLE_PX), at(DIAMOND_HALO_OUT_PX))
-  const band = bandCoverage(distance, at(DIAMOND_BAND_IN_PX), at(DIAMOND_BAND_OUT_PX))
+  const shape = bandCoverage(distance, at(ORIGIN_DIAMOND_PX.hole), at(ORIGIN_DIAMOND_PX.haloOut))
+  const band = bandCoverage(distance, at(ORIGIN_DIAMOND_PX.bandIn), at(ORIGIN_DIAMOND_PX.bandOut))
   const [fr, fg, fb] = rgbOf(ORIGIN_FILL)
   const [or, og, ob] = rgbOf(ORIGIN_OUTLINE)
   const mix = (a: number, b: number): number => Math.round(a * band + b * (1 - band))
@@ -144,7 +121,7 @@ export function originDiamondImage(): {
   readonly height: number
   readonly data: Uint8Array
 } {
-  const size = Math.ceil(DIAMOND_HALO_OUT_PX * IMAGE_PIXEL_RATIO) * 2 + 2
+  const size = Math.ceil(ORIGIN_DIAMOND_PX.haloOut * IMAGE_PIXEL_RATIO) * 2 + 2
   const center = size / 2
   const pixels = Array.from({ length: size * size }, (_, index) => {
     const x = (index % size) + 0.5
@@ -165,8 +142,8 @@ export function addRingLineLayer(map: maplibregl.Map): void {
     source: RINGS_SOURCE_ID,
     paint: {
       'line-color': RING_COLOR,
-      'line-width': 1.5,
-      'line-dasharray': [3, 2],
+      'line-width': RING_LINE_WIDTH_PX,
+      'line-dasharray': [...RING_DASH],
     },
   })
 }

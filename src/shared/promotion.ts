@@ -12,7 +12,7 @@
  */
 
 import { z } from 'zod'
-import { bboxSchema, orderSchema } from './api'
+import { bboxSchema, orderSchema, rankSortSchema } from './api'
 import { MAX_AREAS } from './area-ref'
 import { categorySchema } from './catalog'
 import { DETAIL_TABS } from './constants'
@@ -45,6 +45,19 @@ export const rankingPromotionSchema = z.object({
   metricKey: z.string(),
   order: orderSchema,
   ...filtersShape,
+  /**
+   * 値の範囲（下限・上限・指標の単位）と近い順（2026-12-12・不動産 PR-5）。順位表が範囲・近い順を使ったときだけ載せる——⤢ で開いた
+   * 図も同じ駅の集合・同じ並びになる（図の URL の `figMin`・`figMax`・`figSort`）。知らない受け手（開いたままの古い画面）は捨てる。
+   */
+  min: z.number().nullable().optional(),
+  max: z.number().nullable().optional(),
+  sort: rankSortSchema.optional(),
+  /**
+   * 答えの主役は地図（2026-12-12・不動産 PR-5）。この順位表は地図に「よく行く場所」の色分け（起点の印・同心円・札）を開いた
+   * （`domain/style/origin.ts` の `originColoringOfRanking`）——キャンバスへ自動で開くと、その地図を覆う。エリアの答えと同じく、
+   * どの幅でも会話の中に出し、⤢ で開く（`components/chat/presentation.ts`・`canvasTarget.ts`）。
+   */
+  mapFirst: z.literal(true).optional(),
 })
 
 export const scatterPromotionSchema = z.object({

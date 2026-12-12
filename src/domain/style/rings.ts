@@ -16,6 +16,7 @@
 
 import { type StationRings } from '@/shared/area-summary'
 import { distanceLabel } from '@/shared/constants'
+import { geodesicCircle } from '@/shared/geodesic'
 import { type ResolvedArea } from '@/domain/area-summary/resolve'
 
 const KM = 1000
@@ -75,3 +76,43 @@ export function ringsOfAreas(areas: readonly ResolvedArea[]): StationRings[] {
     return rings === null ? [] : [rings]
   })
 }
+
+/** 経度・緯度の範囲 [西, 南, 東, 北]。 */
+export type RingBox = readonly [number, number, number, number]
+
+/**
+ * いちばん外の円が入る範囲（色分けを寄せる範囲・円が無ければ null）。円周は楕円体の上の測地線（`shared/geodesic.ts`）——Web の地図
+ * （`components/map/ringsSource.ts`・PR-4）と地図のレポート（`render_map`・PR-5）が同じ範囲へ寄せる。
+ */
+export function ringsBounds(rings: readonly StationRings[]): RingBox | null {
+  const points = rings.flatMap((ring) => {
+    const outer = ring.radiiM.at(-1)
+    return outer === undefined ? [] : geodesicCircle(ring.origin, outer)
+  })
+  if (points.length === 0) return null
+  const lons = points.map(([lon]) => lon)
+  const lats = points.map(([, lat]) => lat)
+  return [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)]
+}
+
+// --- 描き方（Web の地図 `components/map/ringsSource.ts` と地図のレポート `ai/map-report/html.ts` で同じ値・2026-12-12） ---
+
+/** 同心円の線と言い方の色（slate-500・中立の灰色。段の色〈緑〜青〉・参考値の灰〈#9ca3af〉の点と取り違えない線）。 */
+export const RING_COLOR = '#64748b'
+/** 円の言い方（「10km」）の字の色（slate-600・淡色の地図の上で読める濃さ）。 */
+export const RING_LABEL_COLOR = '#475569'
+/** 同心円の線の太さ（px）。 */
+export const RING_LINE_WIDTH_PX = 1.5
+/** 同心円の破線（線の太さを 1 とした長さ：描く 3・空ける 2）。 */
+export const RING_DASH: readonly [number, number] = [3, 2]
+/** 起点の菱形の枠の色（slate-900）と、枠の両側の縁（白）。 */
+export const ORIGIN_FILL = '#0f172a'
+export const ORIGIN_OUTLINE = '#ffffff'
+
+/**
+ * 起点の菱形の枠の大きさ（CSS の px・中心からの「縦＋横」の距離＝菱形の等高線）。中の穴（`hole` まで）は色分けの点（低いズームの
+ * 半径 4.5px）がまるごと入る大きさ、枠（`bandIn`〜`bandOut`）は 2.5px、枠の両側に白い縁（`hole`〜`bandIn` と `bandOut`〜`haloOut`）。
+ */
+export const ORIGIN_DIAMOND_PX = { hole: 8.5, bandIn: 9.5, bandOut: 12, haloOut: 13.5 } as const
+/** 円の言い方を置く方位（北＝円のいちばん上）。 */
+export const RING_LABEL_BEARING_DEG = 0

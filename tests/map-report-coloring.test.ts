@@ -139,7 +139,8 @@ describe('条件 → 段・色・座標（共通 API と同じ分け方）', () 
     expect(points.find((point) => point.nameJa === '戸塚')).toMatchObject({
       kind: 'class',
       color: DIVERGING_COLORS[4],
-      detailJa: '+11.6%・+5%以上',
+      detailLinesJa: ['+11.6%・+5%以上'],
+      aboveMax: false,
     })
   })
 
@@ -201,7 +202,15 @@ describe('条件 → 段・色・座標（共通 API と同じ分け方）', () 
       new Map([['a#0', { lon: 1, lat: 2, nameJa: 'A' }]]),
     )
     expect(placed.points).toEqual([
-      { lon: 1, lat: 2, nameJa: 'A', kind: 'plain', color: '#4f46e5', detailJa: '+1.0%' },
+      {
+        lon: 1,
+        lat: 2,
+        nameJa: 'A',
+        kind: 'plain',
+        color: '#4f46e5',
+        detailLinesJa: ['+1.0%'],
+        aboveMax: false,
+      },
     ])
     expect(placed.unplacedCount).toBe(1)
   })

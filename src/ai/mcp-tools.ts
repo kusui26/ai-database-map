@@ -204,7 +204,7 @@ export const MCP_TOOL_CONFIGS: Readonly<Record<SpecKey, McpToolConfig>> = {
     mcpName: 'render_map',
     titleJa: '地図レポート（HTML の短命 URL）',
     descriptionEn:
-      'Render the given mapActions as a self-contained HTML map page and return a short-lived URL. Leaflet is inlined and tiles load as <img>, so the page works inside a sandboxed iframe with connect-src none. colorStations ({metricKey, areas}) colors the stations of the areas by a metric with the same classes, colors and legend as the app (up to 3,000 stations — narrow the area otherwise).',
+      'Render the given mapActions as a self-contained HTML map page and return a short-lived URL. Leaflet is inlined and tiles load as <img>, so the page works inside a sandboxed iframe with connect-src none. colorStations ({metricKey, areas, max?}) colors the stations of the areas by a metric with the same classes, colors and legend as the app (up to 3,000 stations — narrow the area otherwise); a near:<grp>@<m> area also gets the origin mark and concentric rings (straight-line distance), and stations above max become small white rings.',
     maxResultSizeChars: 8_000,
     // 駅の座標を DB から引き、URL を発行する。検索系より絞る（上流は GET 時に叩く）。
     perMinute: 10,
@@ -248,7 +248,7 @@ export const MCP_TOOL_CONFIGS: Readonly<Record<SpecKey, McpToolConfig>> = {
     mcpName: 'rank_stations',
     titleJa: '駅ランキング',
     descriptionEn:
-      'Rank stations by a catalog metric, filtered by prefecture / municipality (横浜市, 港北区) / within N m of a station (near: {station, withinM} — not radiusM, which is the per-station aggregation radius; rows then carry the distance from the station) / bbox / operator / route. Operator, route, municipality and station names may be colloquial (resolved server-side; routes are lines as passengers call them, e.g. 山手線 = the 30-station loop); names shared by several places (東西線, 中区, 府中) return candidates and no chart unless prefectures settle them. Without a year, a change metric defaults to the latest 5-year span, except projected population change (pop_gr_pred), which defaults to 2020→2050; resolvedMetric and note say which.',
+      'Rank stations by a catalog metric, filtered by prefecture / municipality (横浜市, 港北区) / within N m of a station (near: {station, withinM} — not radiusM, which is the per-station aggregation radius; rows then carry the distance from the station) / bbox / operator / route. Operator, route, municipality and station names may be colloquial (resolved server-side; routes are lines as passengers call them, e.g. 山手線 = the 30-station loop); names shared by several places (東西線, 中区, 府中) return candidates and no chart unless prefectures settle them. Without a year, a change metric defaults to the latest 5-year span, except projected population change (pop_gr_pred), which defaults to 2020→2050; resolvedMetric and note say which. maxValue / minValue bound the value in the metric\'s own unit (condo70 is in 万円: 6000 = 60 million yen), and sortBy: "distance" (with near) lists the nearest stations first; such a near-only ranking returns a colorStations mapAction (the same view as the app\'s 「よく行く場所」), which render_map draws with rings. condo70 rows carry note (transaction count and mean building age) — quote it with the value.',
     maxResultSizeChars: 60_000,
     perMinute: 30,
     chartable: true, // rankingTable

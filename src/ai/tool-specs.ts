@@ -34,6 +34,7 @@ import {
   type HazardPointResponse,
   type LineRef,
   type RankingResponse,
+  rankSortSchema,
   type StationListItem,
   type StationProfile,
 } from '@/shared/api'
@@ -94,7 +95,7 @@ import {
 } from '@/db/queries'
 import { loadStationDetail } from '@/domain/stations/load'
 import { AGE_STRUCTURE_READING_JA } from '@/domain/stations/age-structure'
-import { condoReadingJa } from '@/domain/stations/condo'
+import { CONDO_KEYS, condoRankingReadingJa, condoReadingJa } from '@/domain/stations/condo'
 import { loadStationProfile } from '@/domain/profile/load'
 import { loadRanking } from '@/domain/ranking/load'
 import { buildGrowth } from '@/domain/growth/presenter'
@@ -114,6 +115,7 @@ import { type StationDetailEffect, type ToolEffect } from './types'
 import { panelsForStationDetail, summarizePanels } from './assemble'
 import { metricsCatalogDigest } from './catalog-digest'
 import { resolveMetricKey, type MetricResolution } from './metric-resolver'
+import { rankRangeOf } from './ranking-range'
 import { labelsOfOperators } from '@/domain/operators'
 import { areaEcho, areaFilter, type ResolvedArea } from '@/domain/area'
 import { displayOperators, placeLabel } from '@/domain/scope'
@@ -186,6 +188,23 @@ const nearStationSchema = z
     withinM: z.number().describe('起点から何 m 以内か（5km → 5000）'),
   })
   .describe(NEAR_DESCRIPTION)
+
+/**
+ * 値の範囲と近い順（ランキング・2026-12-12・不動産 PR-5・計画 §7.1）。比べ方と言い方は共通 API（`/api/ranking` の min・max・sort）と
+ * 同じ。アプリのチャットでは、よく行く場所・予算・中古マンションを聞く回だけモデルに見せる（`tools.ts`）——新しい引数は、見せる
+ * だけで関係の無い問いの道具の選び方を変えうる（12/09 の教訓）。MCP にはいつも見せる。
+ */
+const MAX_VALUE_DESCRIPTION =
+  '値の上限（以下）。指標の単位のまま——70㎡換算は万円（6,000 万円 → 6000）、増減率は %'
+const MIN_VALUE_DESCRIPTION = '値の下限（以上）。単位は maxValue と同じ'
+const SORT_BY_DESCRIPTION =
+  '"distance" で起点（near）から近い順。near と一緒にだけ使う。省略は値の順（order）'
+/**
+ * 起点からの距離の読み方（起点で絞った順位の返却に添える）。言い方の指示（「直線距離」と書く）は 2026-12-12 の A/B の 1 組目で
+ * 足した——読み方だけでは「大手町から 30km 以内」と書き、直線か道のりかを言わなかった。
+ */
+const DISTANCE_NOTE_JA =
+  '距離（distance）は起点の駅からの直線距離で、所要時間・通勤時間ではない。答えで距離や範囲を言うときは「直線距離」と書く。'
 
 /**
  * 実行の文脈（消費側が渡す）。`origin`＝共通API の絶対 URL を組むための自ホスト。
@@ -519,7 +538,13 @@ async function resolveFigureFilters(
  * 該当が 0 件のとき LLM に返すもの。**図は作らない**——空の順位表・散布は、利用者には壊れた画面に見え、
  * 条件の取り違え（路線名の綴りなど）を隠してしまう（2026-10-07 B1・計画書 §6.4「空の図を出さない」）。
  */
-function noFigureForLlm(subject: string, filters: FigureFilters, excludeLowN: boolean) {
+function noFigureForLlm(
+  subject: string,
+  filters: FigureFilters,
+  excludeLowN: boolean,
+  response?: RankingResponse,
+) {
+  const range = response === undefined ? {} : rangeForLlm(response)
   return {
     total: 0,
     noFigure: `${subject}：条件に当てはまる駅が 0 件だったので、図は出していません。`,
@@ -530,11 +555,18 @@ function noFigureForLlm(subject: string, filters: FigureFilters, excludeLowN: bo
       routes: filters.lines.map((line) => line.name),
       routeTypes: filters.routeTypes.map(routeTypeLabel),
       excludeLowN,
+      ...range,
     },
-    hint: '条件（場所・会社・路線・事業者種別・⚠除外）の組合せに当てはまる駅がありません。条件を緩めて呼び直すか、0 件だったことを利用者に伝えてください（「データが無い」とは言わない）。',
+    hint: range.range === undefined ? NO_FIGURE_HINT_JA : NO_FIGURE_IN_RANGE_HINT_JA,
     ...nameNotesOf(filters.nameNotes),
   }
 }
+
+const NO_FIGURE_HINT_JA =
+  '条件（場所・会社・路線・事業者種別・⚠除外）の組合せに当てはまる駅がありません。条件を緩めて呼び直すか、0 件だったことを利用者に伝えてください（「データが無い」とは言わない）。'
+/** 値の範囲で 0 件になったとき（範囲の外の駅の数は conditions.outOfRange・2026-12-12・PR-5）。 */
+const NO_FIGURE_IN_RANGE_HINT_JA =
+  '値の範囲（conditions.range）に当てはまる駅がありません（範囲の外の駅の数は conditions.outOfRange）。範囲を広げて呼び直すか、0 件だったことと範囲の外の駅の数を利用者に伝えてください（「データが無い」とは言わない）。'
 
 type ResolvedSelector =
   | {
@@ -824,7 +856,7 @@ function readingForLlm(
   category: Category | undefined,
   effect: StationDetailEffect,
 ): { reading?: string } {
-  if (category === 'condo') return { reading: condoReadingJa(station.label) }
+  if (category === 'condo') return { reading: condoReadingJa(station.label, effect.detail) }
   return showsAgeStructure(effect) ? { reading: AGE_STRUCTURE_READING_JA } : {}
 }
 
@@ -949,6 +981,62 @@ function noticeForLlm(response: RankingResponse): { notice?: string } {
   return noticed && response.noticeJa !== undefined ? { notice: response.noticeJa } : {}
 }
 
+type RankingRow = RankingResponse['rows'][number]
+
+/**
+ * 行の起点からの距離と値の添え書き（共通 API の言い方のまま・2026-12-12・PR-5）。距離は近傍で絞ったときだけ（以前と同じ文字列・
+ * 同じ `distanceLabel`）、添え書き（「208件・平均築31.3年」）は 70㎡換算の行だけ（D-12）。
+ */
+function rowExtrasForLlm(row: RankingRow): { distance?: string; note?: string } {
+  return {
+    ...(row.distanceJa === undefined ? {} : { distance: row.distanceJa }),
+    ...(row.noteJa === undefined ? {} : { note: row.noteJa }),
+  }
+}
+
+/** 並べ方。近い順なら `sort`（近い順の order は同じ距離の駅の並びにしか効かないので載せない）。 */
+function orderForLlm(
+  dir: 'asc' | 'desc',
+  response: RankingResponse,
+): { order?: 'asc' | 'desc'; sort?: 'distance' } {
+  return response.sort === 'distance' ? { sort: 'distance' } : { order: dir }
+}
+
+/** 値の範囲（指定したときだけ）：「6,000 万円以下」と、値が範囲の外の駅の数（一覧に無い）。 */
+function rangeForLlm(response: RankingResponse): { range?: string; outOfRange?: number } {
+  const { bounds } = response
+  return bounds === undefined
+    ? {}
+    : { range: bounds.labelJa, outOfRange: response.outOfBoundsCount ?? 0 }
+}
+
+/** 70㎡換算の順位の添え方の例（先頭の行の「荒川区役所前 5,780 万円（17件・平均築21.4年）」・添え書きが無ければ null）。 */
+function condoExampleJa(response: RankingResponse): string | null {
+  const top = shownRows(response)[0]
+  if (top === undefined || top.noteJa === undefined) return null
+  return `${top.name} ${top.formatted} ${response.metric.unit ?? ''}（${top.noteJa}）`
+}
+
+/**
+ * 答えるときの読み方（関係する順位だけ・2026-12-12・PR-5・計画 §7.1）：70㎡換算の順位は値の読み方（物件の価格ではない・件数と
+ * 平均築年数を先頭の行の例で添える・安い順は築年数に触れる）、起点で絞った順位は距離の読み方（直線距離・所要時間ではない）。
+ * ほかの順位の返却は以前と同じ。
+ */
+function rankingReadingForLlm(
+  response: RankingResponse,
+  dir: 'asc' | 'desc',
+): {
+  reading?: string
+  distanceNote?: string
+} {
+  const cheapFirst = dir === 'asc' && response.sort !== 'distance'
+  const condo = { exampleJa: condoExampleJa(response), cheapFirst }
+  return {
+    ...(response.metric.key === CONDO_KEYS.price ? { reading: condoRankingReadingJa(condo) } : {}),
+    ...(response.near === null ? {} : { distanceNote: DISTANCE_NOTE_JA }),
+  }
+}
+
 /** ランキング → LLM 向けの要約（上位 10 行に絞る）。 */
 function rankingForLlm(
   resolvedKey: string,
@@ -968,7 +1056,8 @@ function rankingForLlm(
     operators: displayOperators(response.operators, response.operatorLabels),
     routes: routeNamesForLlm(response),
     routeTypes: response.routeTypes.map(routeTypeLabel),
-    order: dir,
+    ...orderForLlm(dir, response),
+    ...rangeForLlm(response),
     total: response.total,
     rows: shownRows(response).map((row) => ({
       rank: row.rank,
@@ -976,10 +1065,11 @@ function rankingForLlm(
       prefecture: row.prefecture,
       value: row.formatted,
       flagged: row.flagged,
-      ...distanceOf(row.distM),
+      ...rowExtrasForLlm(row),
       ...(row.noticed === true ? { noticed: true } : {}),
     })),
     ...noticeForLlm(response),
+    ...rankingReadingForLlm(response, dir),
   }
 }
 
@@ -1409,6 +1499,7 @@ export const TOOL_SPECS = {
       '駅の半径円・起点の印・避難先の番号つきマーカー・ハザードの面を、アプリの地図と同じ意味で描く。' +
       'grp だけの操作（highlightStations＝ランキング等の上位駅）も、サーバが座標を引いて点にする。' +
       `駅の色分け（colorStations）は、アプリと同じ分け方・色で駅を塗り、凡例を付ける（描ける駅は ${MAP_MAX_COLORED_STATIONS.toLocaleString('en-US')} まで・超えたらエリアを絞る）。` +
+      'エリアが起点の駅から N m（near:）の色分けは、起点の印と同心円（直線距離）も描き、上限（max）より高い駅は白い小さな輪にする。' +
       'HTML は応答に含めない（大きいため）——URL を保存して、HTML を表示できるツール（presentHtml など）に渡すか、ブラウザで開く。' +
       '約 24 時間で失効する。失効したら呼び直す。地図が描けない入力（座標もレイヤも無い）のときは URL を作らずに理由を返す。',
     inputSchema: z.object({
@@ -1676,6 +1767,9 @@ export const TOOL_SPECS = {
         .boolean()
         .optional()
         .describe('信頼性の低い値(⚠：母数が小さい・極端値)の駅を除外'),
+      maxValue: z.number().optional().describe(MAX_VALUE_DESCRIPTION),
+      minValue: z.number().optional().describe(MIN_VALUE_DESCRIPTION),
+      sortBy: rankSortSchema.optional().describe(SORT_BY_DESCRIPTION),
     }),
     errorFallbackJa: 'ランキングに失敗しました',
     run: async (
@@ -1696,11 +1790,14 @@ export const TOOL_SPECS = {
       if (!filters.ok) return pure(filters.forLlm)
       const resolved = resolveMetricKey({ metric, radiusM, year, yearBase })
       if (!resolved.ok) return pure(metricError(resolved))
+      // 値の範囲と近い順（2026-12-12・PR-5）。誤り（下限＞上限・起点の無い近い順・円のままの数）は集計せずに直し方を返す。
+      const range = rankRangeOf(input, requireEntry(resolved.key), filters.area.near !== null)
+      if (!range.ok) return pure({ error: range.error, hint: range.hint })
       const dir = order ?? 'desc'
       const lim = Math.min(Math.max(limit ?? DEFAULT_RANK_LIMIT, 1), MAX_RANK_LIMIT)
       const exclude = excludeLowN ?? false
       const { prefectures, operators, operatorLabels, lines, routeTypes, area } = filters
-      const page = { order: dir, limit: lim, offset: 0, excludeLowN: exclude }
+      const page = { order: dir, limit: lim, offset: 0, excludeLowN: exclude, ...range.range }
       const scope = { operators, operatorLabels, routeTypes, lines, area: areaEcho(area) }
       const response = await loadRanking(
         resolved.key,
@@ -1710,7 +1807,7 @@ export const TOOL_SPECS = {
         scope,
       )
       if (response.total === 0) {
-        return pure(noFigureForLlm(response.metric.labelJa, filters, exclude))
+        return pure(noFigureForLlm(response.metric.labelJa, filters, exclude, response))
       }
       return {
         effects: [{ kind: 'ranking' as const, response, excludeLowN: exclude }],

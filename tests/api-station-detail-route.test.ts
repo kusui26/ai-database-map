@@ -25,6 +25,7 @@ import {
 } from './fixtures/age-structure'
 import { HIYOSHI_CONDO, HIYOSHI_STATION } from './fixtures/condo'
 import { condoReadingJa } from '@/domain/stations/condo'
+import { buildStationDetail } from '@/domain/stations/presenter'
 
 const db = vi.hoisted(() => ({
   stationByGrp: vi.fn(),
@@ -132,13 +133,35 @@ describe('ツール getStationDetail（共通 API と同じ組み立て）', () 
     const llm = llmOf(await runTool({ grp: '日吉#1', category: 'condo', radiusM: 1000 }))
     expect(llm.category).toBe('condo')
     expect('radius' in llm).toBe(false)
-    expect(llm.reading).toBe(condoReadingJa('日吉'))
+    expect(llm.reading).toBe(
+      condoReadingJa('日吉', buildStationDetail(HIYOSHI_STATION, HIYOSHI_CONDO)),
+    )
     expect(String(llm.reading)).toMatch(
       /^中古マンションの値は、最寄駅が「日吉」の取引（徒歩15分以内・\d{4}年\d{1,2}月〜\d{4}年\d{1,2}月）の平均。/,
+    )
+    // 2026-12-12（PR-5）：物件の価格ではないこと・件数と平均築年数を添えること・増減率の期間の長さ（要約のチップは年で書く）
+    expect(String(llm.reading)).toContain('個々の物件・売り出しの価格ではない。')
+    expect(String(llm.reading)).toContain(
+      '答えでは今の値（6,060 万円）も言い、その文に「（250件・平均築25.7年）」と括弧で添える',
+    )
+    expect(String(llm.reading)).toMatch(
+      /増減率の期間：5 年＝(\d{4})→(\d{4})年、10 年＝\d{4}→\d{4}年、15 年＝\d{4}→\d{4}年。$/,
     )
     expect(String(llm.summary)).toContain('70㎡換算（平均） 6,060 万円')
     expect(String(llm.summary)).toContain(
       '今の値（両方の取引の平均） 2026年 6,060（250件・平均築25.7年）',
+    )
+  })
+
+  it('平均と中央値の差が大きい駅は、読み方の末尾にそう言う（2026-12-12・PR-5・計画 §7.1）', async () => {
+    db.stationByGrp.mockResolvedValue(HIYOSHI_STATION)
+    const wide = new Map(HIYOSHI_CONDO)
+    wide.set('condo70', 6900)
+    wide.set('condo70_med', 5800)
+    db.stationBundle.mockResolvedValue(wide)
+    const llm = llmOf(await runTool({ grp: '日吉#1', category: 'condo' }))
+    expect(String(llm.reading)).toContain(
+      '平均（6,900 万円）は中央値（5,800 万円）より 19% 高い——一部の高い取引が平均を引き上げている。',
     )
   })
 

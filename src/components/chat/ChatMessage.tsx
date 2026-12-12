@@ -47,7 +47,7 @@ function AnswerGroup({ group, viewport }: { group: PanelGroup; viewport: Viewpor
       </div>
     )
   }
-  return presentationOf(promotion.kind, viewport) === 'inline' ? (
+  return presentationOf(promotion, viewport) === 'inline' ? (
     <InlineFigure group={group} promotion={promotion} />
   ) : (
     <PanelChip group={group} promotion={promotion} />

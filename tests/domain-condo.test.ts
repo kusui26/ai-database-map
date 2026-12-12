@@ -11,7 +11,16 @@
 
 import { describe, expect, it } from 'vitest'
 import { buildStationDetail } from '@/domain/stations/presenter'
-import { condoNowPanel, condoPanels, condoTrendPanel, countAgeJa } from '@/domain/stations/condo'
+import {
+  condoGrowthSpansJa,
+  condoMeanMedianGapJa,
+  condoNowPanel,
+  condoPanels,
+  condoRankingReadingJa,
+  condoReadingJa,
+  condoTrendPanel,
+  countAgeJa,
+} from '@/domain/stations/condo'
 import { panelSchema, type TrendChartPanel } from '@/shared/protocol'
 import { CATEGORY_COLORS, DEEMPHASIS_COLOR } from '@/shared/constants'
 import { getEntry } from '@/shared/catalog'
@@ -226,5 +235,98 @@ describe('AI の要約（パネルと同じ数）', () => {
     const text = summarizePanels(condoPanels(kunugiyama, 'compact'))
     expect(text).toContain('今の値（両方の取引の平均） 2026年 1,930（13件⚠・平均築21.8年）')
     expect(text).toContain('⚠件数が20件未満の値は参考値')
+  })
+})
+
+describe('AI に渡す読み方（2026-12-12・不動産 PR-5・計画 §7.1）', () => {
+  it('増減率の期間は、カタログの増減率の項目の年から長さを書く（短い順・年の差が長さ）', () => {
+    const spans = condoGrowthSpansJa()
+    const parts = spans.split('、')
+    expect(parts.map((part) => part.split('＝')[0])).toEqual(['5 年', '10 年', '15 年'])
+    for (const part of parts) {
+      const match = /^(\d+) 年＝(\d{4})→(\d{4})年$/.exec(part)
+      expect(match, part).not.toBeNull()
+      expect(Number(match?.[3]) - Number(match?.[2])).toBe(Number(match?.[1]))
+    }
+    for (const span of [5, 10, 15]) {
+      const entry = getEntry(`condo70_gr_${span}y`)
+      expect(spans).toContain(`${span} 年＝${entry?.yearBase}→${entry?.year}年`)
+    }
+  })
+
+  it('順位の読み方：取引の平均で物件の価格ではない・行の件数と平均築年数を添える・期間はカタログの今の値の期間', () => {
+    const reading = condoRankingReadingJa()
+    expect(reading).toContain('70㎡に換算した平均')
+    expect(reading).toContain('個々の物件・売り出しの価格ではない。')
+    expect(reading).toContain('行の note（件数・平均築年数）も添える')
+    expect(reading).toContain(`徒歩15分以内・${getEntry('condo70')?.periodJa}`)
+    expect(reading).not.toContain('安い順')
+  })
+
+  it('順位の読み方：添え方は先頭の行の例で渡し、安い順は平均築年数に触れさせる（2026-12-12・A/B の 1 組目）', () => {
+    const reading = condoRankingReadingJa({
+      exampleJa: '江戸川台 870 万円（32件・平均築45.9年）',
+      cheapFirst: true,
+    })
+    expect(reading).toContain(
+      '駅の値を言うときは、その行の note を括弧で添える（例「江戸川台 870 万円（32件・平均築45.9年）」）。',
+    )
+    expect(reading).toContain(
+      '安い順の答えには、先頭の駅を例の形で書き、古い物件の取引が多い駅は安く出ることを一言添える。',
+    )
+    expect(reading).not.toContain('行の note（件数・平均築年数）も添える')
+  })
+
+  it('駅の詳細の読み方：件数と平均築年数は、添える文字そのものと置き場所を渡す（値の無い駅は前の言い方）', () => {
+    expect(condoReadingJa('日吉', hiyoshi)).toContain(
+      '答えでは今の値（6,060 万円）も言い、その文に「（250件・平均築25.7年）」と括弧で添える（平均は築年数で動く。増減率の文には添えない）。',
+    )
+    expect(condoReadingJa('くぬぎ山', kunugiyama)).toMatch(
+      /答えでは今の値（[\d,]+ 万円）も言い、その文に「（13件⚠・平均築[\d.]+年）」/,
+    )
+    expect(condoReadingJa('JR俊徳道', shuntokumichi)).toContain('値には件数と平均築年数を添える。')
+    expect(condoReadingJa('日吉')).toContain('値には件数と平均築年数を添える。')
+  })
+})
+
+describe('平均と中央値の差が大きい駅の読み方（2026-12-12・不動産 PR-5・計画 §7.1）', () => {
+  /** 日吉の値で、平均と中央値だけを差し替えた駅。 */
+  function withMeanMedian(mean: number, median: number) {
+    const values = new Map(HIYOSHI_CONDO)
+    values.set('condo70', mean)
+    values.set('condo70_med', median)
+    return buildStationDetail(HIYOSHI_STATION, values)
+  }
+
+  it('差が 15% 以上なら、向きと割合と値を言う（高い・低い）', () => {
+    expect(condoMeanMedianGapJa(withMeanMedian(6900, 5800))).toBe(
+      '平均（6,900 万円）は中央値（5,800 万円）より 19% 高い——一部の高い取引が平均を引き上げている。答えでもそう言う。',
+    )
+    expect(condoMeanMedianGapJa(withMeanMedian(4000, 5000))).toBe(
+      '平均（4,000 万円）は中央値（5,000 万円）より 20% 低い——一部の安い取引が平均を引き下げている。答えでもそう言う。',
+    )
+  })
+
+  it('境目は言う数（整数に丸めた %）で比べる：15% と言う駅は言う・14% と言う駅は言わない（日吉は +7.5%）', () => {
+    // 5,750 ÷ 5,000 − 1 は割り算の端数で 0.1499…——言う数は 15% なので言う
+    expect(condoMeanMedianGapJa(withMeanMedian(5750, 5000))).toContain('15% 高い')
+    expect(condoMeanMedianGapJa(withMeanMedian(4250, 5000))).toContain('15% 低い')
+    expect(condoMeanMedianGapJa(withMeanMedian(5725, 5000))).toContain('15% 高い')
+    expect(condoMeanMedianGapJa(withMeanMedian(5720, 5000))).toBeNull()
+    expect(condoMeanMedianGapJa(withMeanMedian(4280, 5000))).toBeNull()
+    expect(condoMeanMedianGapJa(hiyoshi)).toBeNull()
+  })
+
+  it('どちらかの値が無い駅（10 件未満）・中央値が 0 の駅は言わない', () => {
+    expect(condoMeanMedianGapJa(shuntokumichi)).toBeNull()
+    expect(condoMeanMedianGapJa(empty)).toBeNull()
+    expect(condoMeanMedianGapJa(withMeanMedian(5000, 0))).toBeNull()
+  })
+
+  it('駅の詳細の読み方の末尾に足す（差の小さい駅は足さない）', () => {
+    const wide = withMeanMedian(6900, 5800)
+    expect(condoReadingJa('日吉', wide).endsWith(condoMeanMedianGapJa(wide) ?? '×')).toBe(true)
+    expect(condoReadingJa('日吉', hiyoshi).endsWith('年。')).toBe(true)
+    expect(condoReadingJa('日吉', hiyoshi)).not.toContain('中央値')
   })
 })

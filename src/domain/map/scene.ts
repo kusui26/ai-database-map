@@ -22,6 +22,7 @@
 import { hazardDrawOrder, hazardOpacityFor } from '@/domain/hazard/catalog'
 import { needsTileTime } from '@/domain/hazard/tile-time'
 import { type ColoredStationKind } from '@/domain/style/coloring'
+import { ringsBounds } from '@/domain/style/rings'
 import { type StationClassesResponse } from '@/shared/area-summary'
 import { HAZARD_OPACITY_DEFAULT } from '@/shared/constants'
 import { boundingBoxAround, type BoundingBox } from '@/shared/geo'
@@ -48,10 +49,11 @@ export type StationPoint = {
   readonly nameJa: string
 }
 
-/** 色分けの条件（`colorStations` のうち、最後に効いているもの）。 */
+/** 色分けの条件（`colorStations` のうち、最後に効いているもの）。`max` は上限（2026-12-12・不動産 PR-5 から描く）。 */
 export type ColoringRequest = {
   readonly metricKey: string
   readonly areas: readonly string[]
+  readonly max?: number
 }
 
 /** 色の付いた駅 1 つ（サーバが段・色・座標を引いたもの）。 */
@@ -61,8 +63,13 @@ export type ColoredPoint = {
   readonly nameJa: string
   readonly kind: ColoredStationKind
   readonly color: string
-  /** ホバーの 2 行目（「31,640 人・25,000〜32,000 人」）。 */
-  readonly detailJa: string
+  /**
+   * ホバーの 2 行目から下（「5,330 万円・4,900〜6,500 万円」「208件・平均築31.3年」「大手町から 6.4km（直線）」・あるものだけ・
+   * Web の地図と同じ行・2026-12-12・PR-5）。
+   */
+  readonly detailLinesJa: readonly string[]
+  /** 上限より高い駅（段の色で描かず、白い小さな輪で描く・Web の地図と同じ）。 */
+  readonly aboveMax: boolean
 }
 
 /** 色分けの描くもの（共通 API の応答そのものと、座標を引いた印）。 */
@@ -186,6 +193,15 @@ const EMPTY: Draft = {
   coloring: null,
 }
 
+/** 色分けの操作 → 条件（指標が null＝消す。上限は送られたときだけ）。 */
+function coloringRequestOf(
+  action: Extract<MapAction, { type: 'colorStations' }>,
+): ColoringRequest | null {
+  if (action.metricKey === null) return null
+  const base = { metricKey: action.metricKey, areas: action.areas }
+  return action.max === undefined ? base : { ...base, max: action.max }
+}
+
 /**
  * 操作 1 つを畳み込む。**8 型すべてを列挙**する——protocol に型を足すと、
  * 返り値が `Draft` にならず型エラーになる（扱い忘れが実行時まで残らない）。
@@ -236,12 +252,8 @@ function applyAction(draft: Draft, action: MapAction, stations: Stations): Draft
         coloring: null,
       }
     case 'colorStations':
-      // 条件だけを持つ（値はサーバが共通 API の分け方で引く）。null は「色分けを消す」。
-      return {
-        ...draft,
-        coloring:
-          action.metricKey === null ? null : { metricKey: action.metricKey, areas: action.areas },
-      }
+      // 条件だけを持つ（値はサーバが共通 API の分け方で引く）。null は「色分けを消す」。上限は送られたときだけ。
+      return { ...draft, coloring: coloringRequestOf(action) }
     case 'setHazardLayers':
       return { ...draft, layerKeys: action.layers, opacity: action.opacity ?? draft.opacity }
     case 'showPoint':
@@ -378,9 +390,15 @@ export function mapScene(actions: readonly MapAction[], options: MapSceneOptions
   }
 }
 
+/** 色分けの同心円のいちばん外の円が入る矩形（起点の駅から N m の色分けだけ・2026-12-12・PR-5）。 */
+function ringBoxes(scene: MapScene): BoundingBox[] {
+  const box = ringsBounds(scene.coloring?.resolved?.classes.rings ?? [])
+  return box === null ? [] : [{ west: box[0], south: box[1], east: box[2], north: box[3] }]
+}
+
 /**
  * 全部が入る矩形（無ければ null）。カメラを合わせるのに使う。
- * 円は**半径を必ず含む**矩形で数える（`boundingBoxAround`）。
+ * 円は**半径を必ず含む**矩形で数える（`boundingBoxAround`）。色分けの同心円も、いちばん外の円ごと入れる。
  */
 export function sceneBounds(scene: MapScene): BoundingBox | null {
   const placed = [...scene.points, ...(scene.coloring?.resolved?.points ?? [])]
@@ -394,6 +412,7 @@ export function sceneBounds(scene: MapScene): BoundingBox | null {
     ...(scene.circle === null
       ? []
       : [boundingBoxAround(scene.circle.lon, scene.circle.lat, scene.circle.radiusM)]),
+    ...ringBoxes(scene),
   ]
   const first = boxes[0]
   if (first === undefined) return null

@@ -6,7 +6,13 @@ import {
   type ToolRunContext,
   type ToolRunResult,
 } from '@/ai/tool-specs'
-import { activeToolNames, createTools, executeFromSpec } from '@/ai/tools'
+import {
+  activeToolNames,
+  createTools,
+  executeFromSpec,
+  RANK_RANGE_FIELDS,
+  rankStationsInputSchema,
+} from '@/ai/tools'
 import {
   CHAT_INPUT_SCHEMA as AREA_SUMMARY_CHAT_INPUT_SCHEMA,
   CHAT_POINT_INPUT_SCHEMA as AREA_SUMMARY_CHAT_POINT_INPUT_SCHEMA,
@@ -75,15 +81,49 @@ describe('Gemini のツール表面 ＝ Spec（同一の参照・ずれない）
     key: (typeof TOOL_SPEC_NAMES)[number],
   ): key is (typeof GEMINI_EXCLUDED)[number] => GEMINI_EXCLUDED.some((each) => each === key)
 
-  it('全ツールの説明とスキーマが Spec と同じ物体（アプリ内で出せない 3 本は除外・getAreaSummary は下の例外）', () => {
+  it('全ツールの説明とスキーマが Spec と同じ物体（アプリ内で出せない 3 本は除外・getAreaSummary と rankStations は下の例外）', () => {
     for (const key of TOOL_SPEC_NAMES) {
       if (isExcluded(key)) continue
       const spec = TOOL_SPECS[key]
       const built = tools[key]
       expect(built.description, key).toBe(spec.description)
-      const expected = key === 'getAreaSummary' ? AREA_SUMMARY_CHAT_INPUT_SCHEMA : spec.inputSchema
+      const expected =
+        key === 'getAreaSummary'
+          ? AREA_SUMMARY_CHAT_INPUT_SCHEMA
+          : key === 'rankStations'
+            ? rankStationsInputSchema(false, false)
+            : spec.inputSchema
       expect(built.inputSchema, key).toBe(expected)
     }
+  })
+
+  it('rankStations の値の範囲と近い順は、見せる回（よく行く場所・予算・中古マンション）だけ（2026-12-12・不動産 PR-5）', () => {
+    const keysOf = (schema: z.ZodObject): string[] => Object.keys(schema.shape)
+    const specKeys = keysOf(TOOL_SPECS.rankStations.inputSchema)
+    const range = Object.keys(RANK_RANGE_FIELDS)
+    // Spec（MCP と解く型）は範囲と近い順を末尾に持つ。見せない回は外すだけで、残りの並びは Spec のまま（＝足す前の main と同じ）。
+    expect(specKeys.slice(-3)).toEqual(['maxValue', 'minValue', 'sortBy'])
+    expect(keysOf(rankStationsInputSchema(false, false))).toEqual(
+      specKeys.filter((key) => !range.includes(key)),
+    )
+    expect(rankStationsInputSchema(false, true)).toBe(TOOL_SPECS.rankStations.inputSchema)
+    expect(keysOf(rankStationsInputSchema(true, false))).toEqual(
+      specKeys.filter((key) => !range.includes(key) && key !== 'inMapView'),
+    )
+    expect(keysOf(rankStationsInputSchema(true, true))).toEqual(
+      specKeys.filter((key) => key !== 'inMapView'),
+    )
+    // 道具の組は、その回の見せ方の型をそのまま使う（型は 1 回だけ作る＝回ごとに作り直さない）
+    const shown = (options: Parameters<typeof createTools>[3]) =>
+      createTools(createCollector(), 'http://localhost:3000', null, options).rankStations
+        .inputSchema
+    expect(shown({})).toBe(rankStationsInputSchema(false, false))
+    expect(shown({ showRankRange: false })).toBe(rankStationsInputSchema(false, false))
+    expect(shown({ showRankRange: true })).toBe(rankStationsInputSchema(false, true))
+    expect(shown({ hideMapView: true })).toBe(rankStationsInputSchema(true, false))
+    expect(shown({ hideMapView: true, showRankRange: true })).toBe(
+      rankStationsInputSchema(true, true),
+    )
   })
 
   it('getAreaSummary だけは、Spec の型から起点の駅（near）を外した形を見せる（2026-10-11 B5d・§6.17.1）', () => {

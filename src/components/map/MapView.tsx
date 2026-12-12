@@ -39,9 +39,9 @@ import {
   addOriginMarkLayer,
   addRingLabelLayer,
   addRingLineLayer,
-  ringsBounds,
   syncRings,
 } from './ringsSource'
+import { ringsBounds } from '@/domain/style/rings'
 import { loadStations } from './stationsSource'
 import { useHazardUrlState } from './useHazardUrlState'
 import { useHazardTileTimes } from '@/hooks/useHazardTileTimes'

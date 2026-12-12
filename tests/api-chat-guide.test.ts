@@ -17,7 +17,12 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { resetRateLimitStore } from '@/ai/rate-limit'
 import { ADDRESS_GUIDE_LEAD_JA, ADDRESS_NOTE_JA } from '@/ai/address-question'
 import { guideSuggestionsJa } from '@/ai/guide/tool'
-import { addressQuestionPrompt, buildSystemPrompt } from '@/ai/system-prompt'
+import {
+  addressQuestionPrompt,
+  buildSystemPrompt,
+  RANK_RANGE_LINES_JA,
+  TRAVEL_TIME_LINE_JA,
+} from '@/ai/system-prompt'
 import { clearAreaCache } from '@/ai/area/catalog'
 import { mapResponseSchema } from '@/shared/protocol'
 import { panelPromotionsSchema } from '@/shared/promotion'
@@ -208,10 +213,10 @@ describe('アプリの案内のあとの候補（data-suggestions）', () => {
 })
 
 describe('中古マンションのカタログの行（システムプロンプト・2026-12-10）', () => {
-  it('中古マンションを聞く回だけ、カタログの要約に中古マンションの行を載せる', async () => {
+  it('中古マンションを聞く回だけ、カタログの要約に中古マンションの行を載せる（PR-5 から範囲の行も）', async () => {
     current.model = modelAnswering([textStep('表示しました。')])
     await ask('日吉駅の中古マンションの価格は？')
-    expect(systemPrompt()).toBe(buildSystemPrompt({ condoQuestion: true }))
+    expect(systemPrompt()).toBe(buildSystemPrompt({ condoQuestion: true, rankRangeQuestion: true }))
     expect(systemPrompt()).toContain('中古マンション(condo)')
   })
 
@@ -220,6 +225,60 @@ describe('中古マンションのカタログの行（システムプロンプ�
     await ask('東京駅の人口推移を教えて')
     expect(systemPrompt()).toBe(buildSystemPrompt())
     expect(systemPrompt()).not.toContain('中古マンション')
+  })
+})
+
+describe('よく行く場所・予算・所要時間（システムプロンプトと道具の型・2026-12-12・不動産 PR-5）', () => {
+  /** モデルに見せた rankStations の引数の名前（1 回目の呼び出し）。 */
+  function shownRankArgs(): readonly string[] {
+    const tools = current.model?.doStreamCalls[0]?.tools ?? []
+    const rank = tools.find((each) => each.type === 'function' && each.name === 'rankStations')
+    const schema = rank?.type === 'function' ? rank.inputSchema : undefined
+    return isChunk(schema) && isChunk(schema.properties) ? Object.keys(schema.properties) : []
+  }
+  const RANGE_ARGS = ['maxValue', 'minValue', 'sortBy']
+
+  it.each([
+    '日吉駅の中古マンションの価格は？',
+    '会社は大手町。30km 以内で、70㎡換算 6,000 万円以下の駅を近い順に',
+    '予算 5,000 万円で、勤務先の新宿から 20km 以内',
+    'よく行く場所から近い順に並べて',
+  ])(
+    'よく行く場所・予算・中古マンションの回（%s）：中古マンションの行と範囲の行・範囲と近い順の引数',
+    async (question) => {
+      current.model = modelAnswering([textStep('表示しました。')])
+      await ask(question)
+      expect(systemPrompt()).toBe(
+        buildSystemPrompt({ condoQuestion: true, rankRangeQuestion: true }),
+      )
+      for (const line of RANK_RANGE_LINES_JA) expect(systemPrompt()).toContain(line)
+      expect(systemPrompt()).not.toContain(TRAVEL_TIME_LINE_JA)
+      expect(shownRankArgs().slice(-3)).toEqual(RANGE_ARGS)
+    },
+  )
+
+  it('所要時間の回は所要時間の行だけ（範囲の引数は見せない＝分を距離に読み替える道を作らない）', async () => {
+    current.model = modelAnswering([textStep('所要時間のデータはありません。')])
+    await ask('新宿まで電車で 30 分以内で、安い駅は？')
+    expect(systemPrompt()).toBe(buildSystemPrompt({ travelTimeQuestion: true }))
+    expect(systemPrompt()).toContain(TRAVEL_TIME_LINE_JA)
+    expect(shownRankArgs().length).toBeGreaterThan(0)
+    for (const arg of RANGE_ARGS) expect(shownRankArgs()).not.toContain(arg)
+  })
+
+  it.each([
+    '東京駅の人口推移を教えて',
+    '亀有駅は氾濫が起きたら何分後に浸水しますか？',
+    '亀有駅から浸水域の外まで、どの道を通ればいい？何分かかる？',
+    'この場所に近い駅は？',
+    '東急の運営会社の駅で人口が増えている駅は？',
+    '東急東横線沿線の人口は2050年までにどれだけ減る？',
+  ])('ほかの問い（%s）のプロンプトと型は変えない（足す前の main と同じ）', async (question) => {
+    current.model = modelAnswering([textStep('表示しました。')])
+    await ask(question)
+    expect(systemPrompt()).toBe(buildSystemPrompt())
+    expect(shownRankArgs().length).toBeGreaterThan(0)
+    for (const arg of RANGE_ARGS) expect(shownRankArgs()).not.toContain(arg)
   })
 })
 

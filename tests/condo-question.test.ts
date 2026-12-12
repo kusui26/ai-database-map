@@ -41,11 +41,20 @@ describe('asksAboutCondo', () => {
     expect(asksAboutCondo(question)).toBe(false)
   })
 
-  it('評価の問い（中古マンションを聞かない）には当てない＝プロンプトは中古マンションを足す前と同じ', () => {
+  it('評価の問いで当てるのは中古マンションの問いだけ（ほかの問いのプロンプトは中古マンションを足す前と同じ）', () => {
     const hits = EVAL_CASES.filter((testCase) => asksAboutCondo(testCase.query)).map(
       (testCase) => testCase.id,
     )
-    expect(hits).toEqual([])
+    // 2026-12-12（不動産 PR-5）に足した中古マンションの問い。所要時間（condo-travel-time）と家賃（condo-rent）の問いは
+    // 中古マンションの言い方を含まない（所要時間の行・いつもの断り方で答える）
+    expect(hits).toEqual([
+      'condo-detail',
+      'condo-near-max',
+      'condo-cheap-yokohama',
+      'condo-compare',
+      'condo-what',
+      'condo-trend',
+    ])
   })
 })
 
@@ -62,6 +71,19 @@ describe('関係する回だけ見せるカタログの行', () => {
       '- 中古マンション(condo)：中古マンションの取引価格（70㎡換算）[condo70｜半径非依存]',
     )
     expect(shown.split('\n').filter((line) => !line.includes('(condo)'))).toEqual(base.split('\n'))
+  })
+
+  it('中古マンションの行の末尾に、値の作り方の一言（「70㎡換算って何？」は道具を呼ばずに答える・2026-12-12・PR-5）', () => {
+    const line = systemCatalogSummary(new Set(['condo']))
+      .split('\n')
+      .find((each) => each.includes('(condo)'))
+    expect(
+      line?.endsWith(
+        '（70㎡換算＝最寄駅ごとに、取引の 1㎡あたりの価格を平均して 70 倍した値。個々の物件の価格ではない）',
+      ),
+    ).toBe(true)
+    // ほかのカテゴリの行には何も足さない
+    expect(systemCatalogSummary()).not.toContain('70㎡換算＝')
   })
 
   it('システムプロンプト：中古マンションの回だけ行が 1 つ増える', () => {

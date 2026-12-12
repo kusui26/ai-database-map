@@ -12,6 +12,7 @@
  */
 
 import { getEntry, type CatalogEntry } from '@/shared/catalog'
+import { companionOf } from '@/domain/metrics/companions'
 import { resolveMetricKey, suggestMetricKeys } from '@/ai/metric-resolver'
 
 /** 値列の上限（駅 2,000 × 列 60 目安・§5.3）。自動で付くフラグ列は数えない。 */
@@ -136,11 +137,32 @@ function flagKeysOf(entry: CatalogEntry): readonly string[] {
 }
 
 /**
+ * 値列に添える列（2026-12-12・不動産 PR-5・D-12）：70㎡換算には件数と平均築年数（`domain/metrics/companions.ts`＝順位表の行・地図の
+ * ホバーの添え書きと同じ指定）。頼まれていなければ、その値列のすぐ後に足し、足したことを notes に書く（値は築年数で動くので、
+ * 値だけを並べて比べさせない）。列の上限は頼まれた列で数える（添える列のせいで断らない）。
+ */
+function withCompanionColumns(valueKeys: readonly string[]): {
+  readonly keys: string[]
+  readonly notes: string[]
+} {
+  const keys = [...new Set(valueKeys.flatMap((key) => [key, ...(companionOf(key)?.keys ?? [])]))]
+  const notes = valueKeys.flatMap((key) => {
+    const added = (companionOf(key)?.keys ?? []).filter((each) => !valueKeys.includes(each))
+    return added.length === 0
+      ? []
+      : [
+          `${key}: 件数と平均築年数の列（${added.join('・')}）を添えた——値は築年数で動くので一緒に見る`,
+        ]
+  })
+  return { keys, notes }
+}
+
+/**
  * metrics（キー／ファミリ混在可）→ CSV 列の確定。
  *
  * ①完全一致キーはそのまま（フラグ列の直接指定だけ弾く）。②ファミリは resolveMetricKey で
  * 確定し、years 配列なら年ごとに展開。③重複は落とし、値列が上限を超えたら確定させない。
- * ④値列の信頼性フラグ列を末尾に自動で付ける。
+ * ④値列に添える列（70㎡換算の件数・平均築年数）をその値列のすぐ後に足す。⑤値列の信頼性フラグ列を末尾に自動で付ける。
  */
 export function resolveDatasetColumns(
   metrics: readonly string[],
@@ -178,8 +200,9 @@ export function resolveDatasetColumns(
       didYouMean: [],
     }
   }
+  const companions = withCompanionColumns(valueKeys)
 
-  const valueEntries = valueKeys
+  const valueEntries = companions.keys
     .map((key) => getEntry(key))
     .filter((entry): entry is CatalogEntry => entry !== undefined)
   const flagKeys: string[] = []
@@ -197,9 +220,9 @@ export function resolveDatasetColumns(
       ...valueEntries.map((entry) => toColumn(entry, 'value')),
       ...flagEntries.map((entry) => toColumn(entry, 'flag')),
     ],
-    valueKeys,
+    valueKeys: companions.keys,
     flagKeys,
-    notes,
+    notes: [...notes, ...companions.notes],
   }
 }
 

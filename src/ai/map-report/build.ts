@@ -18,7 +18,7 @@ import {
 } from '@/domain/map/scene'
 import { resolveHazardTile, tileTimeLabelJa } from '@/domain/hazard/tile-time'
 import {
-  coloredStationDetailJa,
+  coloredStationLinesJa,
   coloredStations,
   coloringNotesJa,
   coloringScopeJa,
@@ -96,7 +96,10 @@ export function tooManyColoredJa(count: number): string {
   )
 }
 
-/** 色分けの応答 → 座標つきの印（座標の分からない駅は描かず、数を残す）。 */
+/**
+ * 色分けの応答 → 座標つきの印（座標の分からない駅は描かず、数を残す）。ホバーの行（値と段・添え書き・起点からの距離）と上限より高い
+ * 駅の印は Web の地図と同じ（`domain/style/coloring.ts`・2026-12-12・PR-5）。
+ */
 export function placeColoredStations(
   classes: StationClassesResponse,
   index: ReadonlyMap<string, StationPoint>,
@@ -113,7 +116,8 @@ export function placeColoredStations(
         nameJa: at.nameJa,
         kind,
         color,
-        detailJa: coloredStationDetailJa(station),
+        detailLinesJa: coloredStationLinesJa(station),
+        aboveMax: station.aboveLabelJa !== undefined,
       },
     ]
   })
@@ -122,10 +126,13 @@ export function placeColoredStations(
 
 /**
  * 色分けの条件 → 描く色分け。分け方は共通 API（`GET /api/stations/classes`）と同じ関数を通す——
- * Web 地図と同じ段・同じ色・同じ凡例になる。知らない指標・エリアは共通 API と同じ理由で断る。
+ * Web 地図と同じ段・同じ色・同じ凡例になる。知らない指標・エリアは共通 API と同じ理由で断る。上限は共通 API の `max` と同じ
+ * （段は替えず、上限より高い駅に印・2026-12-12・PR-5）。
  */
 export async function resolveColoring(request: ColoringRequest): Promise<ColoringResolution> {
-  const result = await loadStationClasses(request.metricKey, request.areas)
+  const result = await loadStationClasses(request.metricKey, request.areas, {
+    max: request.max ?? null,
+  })
   if (!result.ok) return { ok: false, reasonJa: result.messageJa }
   const count = result.response.stations.length
   if (count > MAP_MAX_COLORED_STATIONS) return { ok: false, reasonJa: tooManyColoredJa(count) }
@@ -223,6 +230,35 @@ export type MapReportColoring = {
   readonly meaningJa: string | null
   /** 色分けしなかった理由（駅が少ないなど・色分けしたら null）。 */
   readonly reasonJa: string | null
+  /**
+   * 上限（「6,000 万円以下 424 駅・6,000 万円より高い 324 駅は白い小さな輪」・上限を指定したときだけ・2026-12-12・PR-5）。
+   * 上限の無い色分けの要約は以前と同じ形。
+   */
+  readonly limitJa?: string
+  /** 同心円（「大手町から 10km・20km・30km（直線距離）」・色分けのエリアが起点の駅から N m のときだけ）。 */
+  readonly ringsJa?: readonly string[]
+}
+
+/** 上限と同心円の要約（あるものだけ）。 */
+function originSummary(
+  classes: StationClassesResponse,
+): Pick<MapReportColoring, 'limitJa' | 'ringsJa'> {
+  const { limit } = classes
+  const rings = classes.rings ?? []
+  return {
+    ...(limit === undefined
+      ? {}
+      : {
+          limitJa: `${limit.labelJa} ${limit.withinCount} 駅・${limit.aboveLabelJa} ${limit.aboveCount} 駅は白い小さな輪`,
+        }),
+    ...(rings.length === 0
+      ? {}
+      : {
+          ringsJa: rings.map(
+            (ring) => `${ring.origin.labelJa}から ${ring.labelsJa.join('・')}（直線距離）`,
+          ),
+        }),
+  }
 }
 
 /** 色分けの要約（描いていなければ null）。 */
@@ -243,14 +279,16 @@ export function coloringSummary(scene: MapScene): MapReportColoring | null {
       : [],
     meaningJa: legend.meaningJa,
     reasonJa: legend.reasonJa,
+    ...originSummary(classes),
   }
 }
 
-/** 既定の題（何の地図かが一覧で分かる程度に）。 */
+/** 既定の題（何の地図かが一覧で分かる程度に）。上限があれば添える（「…・6,000 万円以下」）。 */
 export function defaultTitleJa(scene: MapScene): string {
   const classes = scene.coloring?.resolved?.classes
   if (classes !== undefined) {
-    return `${classes.areaLabelsJa.join('・')}の駅：${classes.legend.titleJa}`
+    const limit = classes.limit === undefined ? '' : `・${classes.limit.labelJa}`
+    return `${classes.areaLabelsJa.join('・')}の駅：${classes.legend.titleJa}${limit}`
   }
   const origin = scene.points.find((point) => point.kind === 'origin' && point.labelJa !== null)
   if (origin?.labelJa != null) return `${origin.labelJa} 周辺の地図`
@@ -273,9 +311,28 @@ function coloringReportNotesJa(coloring: MapScene['coloring']): readonly string[
   const { classes, unplacedCount } = coloring.resolved
   return [
     ...coloringNotesJa(classes),
+    ...originNotesJa(classes),
     ...(unplacedCount === 0
       ? []
       : [`${unplacedCount} 駅は座標が分からず、色分けに描いていません。`]),
+  ]
+}
+
+/**
+ * よく行く場所の注意（2026-12-12・PR-5）：同心円は直線距離（道のり・所要時間ではない）、上限より高い駅は段の色を付けずに白い輪
+ * （段は上限で替えていない）。上限も同心円も無い色分けには足さない。
+ */
+function originNotesJa(classes: StationClassesResponse): readonly string[] {
+  const { limit } = classes
+  return [
+    ...((classes.rings ?? []).length === 0
+      ? []
+      : ['同心円は起点の駅（代表点）からの直線距離で、道のり・所要時間ではありません。']),
+    ...(limit === undefined
+      ? []
+      : [
+          `${limit.aboveLabelJa}駅は段の色を付けず、白い小さな輪で描いています（段の分け方は上限で替えていません）。`,
+        ]),
   ]
 }
 

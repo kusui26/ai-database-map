@@ -211,6 +211,25 @@ describe('registerMcpTools（登録の網羅と中身）', () => {
     expect(shapeKeysOf(dataset)).not.toContain('inMapView')
   })
 
+  it('rank_stations は値の範囲と近い順（maxValue・minValue・sortBy）をいつも広告する（アプリのチャットは関係する回だけ・2026-12-12・PR-5）', async () => {
+    const { tools, server } = fakeServer()
+    registerMcpTools(server, 'http://localhost:3000')
+    const rank = tools.find((registered) => registered.name === 'rank_stations')
+    if (rank === undefined) throw new Error('rank_stations が登録されていない')
+    expect(shapeKeysOf(rank.config.inputSchema)).toEqual(
+      expect.arrayContaining(['maxValue', 'minValue', 'sortBy']),
+    )
+    expect(rank.config.description).toContain('maxValue / minValue')
+    expect(rank.config.description).toContain('sortBy: "distance"')
+    // 引数として通る（広告していない引数として断らない）。誤りは Spec と同じ直し方（集計しない）
+    const refused = await rank.callback({ metric: 'condo70', sortBy: 'distance' })
+    expect(firstText(refused)).toContain('近い順（sortBy:\\"distance\\"）')
+    expect(firstText(refused)).not.toContain('広告')
+    const renderMap = tools.find((registered) => registered.name === 'render_map')
+    expect(renderMap?.config.description).toContain('同心円')
+    expect(renderMap?.config.description).toContain('concentric rings')
+  })
+
   it('エリアの要約の areas[].inMapView も、Spec にはあるが MCP には広告しない（入れ子・B5d）', () => {
     const { tools, server } = fakeServer()
     registerMcpTools(server, 'http://localhost:3000')

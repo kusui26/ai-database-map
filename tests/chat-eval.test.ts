@@ -9,6 +9,7 @@
  *      災害だけなら `EVAL_ONLY=$(node -e "…")` ——**id を手で並べない**（増えるたびに古くなる）。
  *      分野で絞りたいときは `EVAL_CATEGORY=災害`（`cases.ts` の `category` と一致するもの）。
  *      レポートを残すなら `EVAL_REPORT=path.md`、モデルを比べるなら `EVAL_LABEL=…`（名札）も付ける
+ *      合格した問の入力と本文も進捗ログに出すなら `EVAL_SHOW_TEXT=1`（答え方を読むとき・`--disableConsoleIntercept` と一緒に）
  *      （手順は `docs/260926_chat_model_eval.md` §3）。
  *
  * Gemini 無料枠は 1 分あたりの回数に上限があり（Flash-Lite は 15 回）、1 問が多段ツールで数回
@@ -68,8 +69,10 @@ const BASE_URL = process.env.CHAT_BASE_URL ?? 'http://localhost:3000'
  * （計画書 261208 PR-4）。同じ理由で 86 へ上げる。
  * 2026-12-09：住所で探す 5 問（町丁目の住所 2・決まらない住所・住所の災害・検索で選んだ町丁目）を足して 93 問（計画書 261208 PR-5。
  * address-chome は期待を「町丁目の代表点の円」に替えた）。同じ理由で 91 へ上げる。
+ * 2026-12-12：中古マンションとよく行く場所の 8 問（駅の値・近い順と上限・安い駅・2 駅の比較・所要時間・家賃・70㎡換算の意味・
+ * 10 年の推移）を足して 101 問（計画書 261210 PR-5）。同じ理由で 99 へ上げる。
  */
-const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '91')
+const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '99')
 
 /**
  * **1 問でも落としてはいけない分野。**
@@ -90,6 +93,11 @@ const LABEL = process.env.EVAL_LABEL ?? '（名札なし）'
 const ONLY = (process.env.EVAL_ONLY ?? '').split(',').filter((id) => id.length > 0)
 /** 分野で絞る（`災害` など）。**id を手で並べない**——問が増えるたびに古くなるため。 */
 const CATEGORY = process.env.EVAL_CATEGORY ?? ''
+/**
+ * 合格した問も、道具の入力と本文の頭を進捗ログに出す（`EVAL_SHOW_TEXT=1`・2026-12-12）。新しい問の答え方（直線距離・件数と
+ * 平均築年数・言ってはいけない言葉）は合否だけでは読めない——同じ回の答えを読めば、読むためだけに別に問い直さずに済む（Gemini の枠）。
+ */
+const SHOW_TEXT = process.env.EVAL_SHOW_TEXT === '1'
 
 /** 失敗した問を流し直す前の待ち（無料枠の 1 分窓をまたぐ）。 */
 const RETRY_COOLDOWN_MS = Number(process.env.EVAL_RETRY_COOLDOWN_MS ?? '65000')
@@ -330,7 +338,9 @@ describe.skipIf(!ENABLED)(`eval — ゴールデン ${EVAL_CASES.length} 問`, (
             `  panels=${observed.panelTypes.join(',')}` +
             (failed.length > 0
               ? `  ✗ ${failed.join('；')}  inputs=${failedInputs(observed)}  text=${failedText(observed)}`
-              : ''),
+              : SHOW_TEXT
+                ? `  inputs=${failedInputs(observed)}  text=${failedText(observed)}`
+                : ''),
         )
         // 1 問ごとに書き直す（終わる前に止まっても、そこまでのレポートが残る）
         writeReport(runs, cases.length)

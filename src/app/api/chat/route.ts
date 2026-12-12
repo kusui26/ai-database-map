@@ -68,6 +68,7 @@ import { hidesMapViewOption } from '@/ai/area/ward-question'
 import { addressLikeStationNames, asksAboutAddress } from '@/ai/address-question'
 import { asksAboutApp } from '@/ai/guide/app-question'
 import { asksAboutCondo } from '@/ai/condo-question'
+import { asksAboutOrigin, asksAboutTravelTime } from '@/ai/origin-question'
 import { isTooWideForArea } from '@/domain/map/view-scale'
 import { type AreaIndex } from '@/ai/area/place-index'
 import {
@@ -487,6 +488,16 @@ export async function POST(request: Request): Promise<Response> {
         )
   // 断り方の地点の呼び名（町丁目の代表点なら「◯◯の代表点」・地図の地点は「選んだ地点」のまま）。
   const pointTown = pointContext?.town ?? null
+  // 中古マンションのカタログの行は、それを聞く回だけ見せる（毎回見せると「東京駅の人口推移」が駅の詳細を使わなくなった・
+  // 2026-12-10・`condo-question.ts`）。よく行く場所・予算の問い（`origin-question.ts`・2026-12-12・不動産 PR-5）も、中古マンションの
+  // 値を指すので同じ行を見せ、その 2 つの回だけランキングの値の範囲と近い順（引数と使い方の行）を見せる。所要時間の問いの回だけ、
+  // 所要時間のデータが無いことの行を見せる。ほかの問いのシステムプロンプトと道具の型は、どれも足す前と同じ。
+  const rankRangeQuestion = asksAboutCondo(lastUser.text) || asksAboutOrigin(lastUser.text)
+  const promptOptions = {
+    condoQuestion: rankRangeQuestion,
+    rankRangeQuestion,
+    travelTimeQuestion: asksAboutTravelTime(lastUser.text),
+  }
   // 「この区」の問いの回は、地図の範囲で絞る選択肢を道具から外す（2026-11-12・261110 §3.4.1）。
   const toolOptions = {
     hideMapView: hidesMapViewOption(lastUser.text, mapView),
@@ -494,13 +505,11 @@ export async function POST(request: Request): Promise<Response> {
     pointCaveatGrps,
     pointPlaceJa: pointTown === null ? undefined : townPointLabelJa(pointTown.town),
     selectedPoint,
+    showRankRange: rankRangeQuestion,
   }
   // 案内の道具は、アプリそのものについての問いの回だけモデルに見せる（2026-12・261128 §6.4）。ほかの問いに
   // 見える道具は main と同じ（見せるだけで、関係の無い問いの道具の選び方が変わった）。
   const appQuestion = asksAboutApp(lastUser.text)
-  // 中古マンションのカタログの行は、それを聞く回だけ見せる（毎回見せると「東京駅の人口推移」が駅の詳細を使わなくなった・
-  // 2026-12-10・`condo-question.ts`）。ほかの問いのシステムプロンプトは中古マンションを足す前と同じ。
-  const condoQuestion = asksAboutCondo(lastUser.text)
   // 失敗を記録するとき、提供元の説明に紛れた発話を伏せるために使う（ログには決して出さない）。
   const utterances = conversation.map((message) => message.text)
 
@@ -526,7 +535,7 @@ export async function POST(request: Request): Promise<Response> {
       const result = streamText({
         model: chatModel(),
         system:
-          buildSystemPrompt({ condoQuestion }) + mapContext + pointText + mapViewText + addressText,
+          buildSystemPrompt(promptOptions) + mapContext + pointText + mapViewText + addressText,
         tools,
         activeTools: activeToolNames(tools, appQuestion),
         stopWhen: stepCountIs(MAX_TOOL_STEPS),

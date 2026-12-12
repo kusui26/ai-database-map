@@ -215,6 +215,16 @@ function familyToken(baseMetric: string, radii: readonly number[]): string {
 export const ON_DEMAND_CATEGORIES: ReadonlySet<Category> = new Set(['condo'])
 
 /**
+ * 関係する回だけ見せるカテゴリの、値の作り方の一言（2026-12-12・不動産 PR-5）。「70㎡換算って何？」は道具を呼ばずに答えるので、
+ * ラベルだけの行からは「70㎡の広さに換算した価格」としか言えなかった（A/B の 1 組目）——駅ごとの取引の 1㎡あたりの平均で、個々の
+ * 物件の価格ではないことを、その行に添える（言葉は計画 §8.1 の説明と同じ）。
+ */
+const ON_DEMAND_DEFINITIONS_JA: Partial<Record<Category, string>> = {
+  condo:
+    '（70㎡換算＝最寄駅ごとに、取引の 1㎡あたりの価格を平均して 70 倍した値。個々の物件の価格ではない）',
+}
+
+/**
  * system-prompt に埋め込むカタログ要約（カテゴリ→**ツールに渡す指標トークン**・対応半径）。
  *
  * ツールにはファミリ名（`pop_gr` 等）をそのまま渡せるため、キー文字列ではなく
@@ -231,7 +241,8 @@ export function systemCatalogSummary(shown: ReadonlySet<Category> = new Set()): 
           `${base.labelJa}[${familyToken(base.baseMetric, base.radii)}｜${radiusHint(base.radii)}]`,
       )
       .join('、')
-    lines.push(`- ${category.labelJa}(${category.category})：${bases}`)
+    const definition = ON_DEMAND_DEFINITIONS_JA[category.category] ?? ''
+    lines.push(`- ${category.labelJa}(${category.category})：${bases}${definition}`)
   }
   return lines.join('\n')
 }

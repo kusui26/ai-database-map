@@ -92,6 +92,36 @@ export type ChatToolOptions = {
    * 要約に「選んだ地点」（`here`）を見せ、その円をこの地点から描く。無い回は、モデルに見せる型を前のまま変えない。
    */
   readonly selectedPoint?: SelectedPoint | null
+  /**
+   * ランキングの値の範囲と近い順（`maxValue`・`minValue`・`sortBy`）をモデルに見せる——よく行く場所・予算・中古マンションを聞く回
+   * （`ai/origin-question.ts`・`condo-question.ts`・2026-12-12・不動産 PR-5・計画 §7.1）。見せない回の型は、引数を足す前（main）と
+   * 同じ。外すのは見せる型だけで、解く型（Spec）は変えない。
+   */
+  readonly showRankRange?: boolean
+}
+
+/** ランキングの範囲と近い順の引数（見せない回は型から外す）。 */
+export const RANK_RANGE_FIELDS = { maxValue: true, minValue: true, sortBy: true } as const
+
+const RANK_SPEC_INPUT = TOOL_SPECS.rankStations.inputSchema
+/** ランキングにモデルが見る入力の型（4 通り・作るのは 1 回）。外しても、残る引数の並びは Spec のまま。 */
+const RANK_CHAT_INPUT = {
+  /** ふだんの回：範囲と近い順を見せない（引数を足す前の main と同じ型）。 */
+  plain: RANK_SPEC_INPUT.omit(RANK_RANGE_FIELDS),
+  /** 「この区」の回：地図の範囲も外す。 */
+  ward: RANK_SPEC_INPUT.omit({ ...RANK_RANGE_FIELDS, inMapView: true }),
+  /** よく行く場所・予算・中古マンションの回：Spec のまま。 */
+  range: RANK_SPEC_INPUT,
+  /** その回で「この区」とも言ったとき。 */
+  rangeWard: RANK_SPEC_INPUT.omit({ inMapView: true }),
+}
+
+/**
+ * ランキングにモデルが見る入力の型：「この区」の回は地図の範囲を外し、範囲と近い順は見せる回だけ（`ChatToolOptions.showRankRange`）。
+ */
+export function rankStationsInputSchema(hideMapView: boolean, showRankRange: boolean) {
+  if (showRankRange) return hideMapView ? RANK_CHAT_INPUT.rangeWard : RANK_CHAT_INPUT.range
+  return hideMapView ? RANK_CHAT_INPUT.ward : RANK_CHAT_INPUT.plain
 }
 
 /** 道具の実行（入力 → 結果。失敗は `{ error }`）。 */
@@ -195,9 +225,8 @@ export function createTools(
     }),
     rankStations: tool({
       description: s.rankStations.description,
-      inputSchema: hideMapView
-        ? s.rankStations.inputSchema.omit({ inMapView: true })
-        : s.rankStations.inputSchema,
+      // 範囲と近い順は、よく行く場所・予算・中古マンションの回だけ見せる（ほかの回の型は main と同じ）。解くのは Spec の入力
+      inputSchema: rankStationsInputSchema(hideMapView, options.showRankRange === true),
       execute: run(s.rankStations),
     }),
     compareGrowth: tool({

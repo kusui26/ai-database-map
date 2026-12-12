@@ -11,6 +11,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
+  CONDO_DISTANCE_ANSWER_JA,
   JOB_TOOLS,
   MCP_INSTRUCTIONS_HEAD_CHARS,
   MCP_INSTRUCTIONS_HEAD_END,
@@ -91,6 +92,16 @@ describe('後ろ（先頭のあと）', () => {
     expect(TAIL).toContain('No property listings')
     expect(TAIL).toContain('no address lookup')
     expect(TAIL).toContain(`as point to ${MCP_TOOL_CONFIGS.getAreaSummary.mcpName}`)
+  })
+
+  it('中古マンションと距離の答え方（取引の平均・件数と平均築年数・直線距離・所要時間は無い・2026-12-12・PR-5）', () => {
+    expect(TAIL).toContain(CONDO_DISTANCE_ANSWER_JA)
+    expect(CONDO_DISTANCE_ANSWER_JA).toContain('個々の物件の価格ではない')
+    expect(CONDO_DISTANCE_ANSWER_JA).toContain('件数と平均築年数を添える')
+    expect(CONDO_DISTANCE_ANSWER_JA).toContain('直線距離')
+    expect(CONDO_DISTANCE_ANSWER_JA).toContain('所要時間のデータは無い')
+    // 先頭（512 字）には入れない（使い切っている）
+    expect(HEAD).not.toContain('70㎡換算')
   })
 })
 

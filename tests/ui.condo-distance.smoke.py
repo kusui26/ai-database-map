@@ -28,6 +28,10 @@
 10. 携帯：引き出し（下端・幅いっぱい・高さは 300px か画面の 45% まで・✕ が見える・畳んで 2 駅・つまみで広げて 3 駅と一覧と凡例・下に引くと畳む）。
     チャットを開くと隠れ、閉じると戻る
 11. どの幅でも横にはみ出さない・ページの JS エラーと「収まらない」の警告が無い
+12. チャットの答えから（2026-12-12・不動産 PR-5・§5.1 の 3 つ目の入口・1440・1024・390）：`/api/chat` を差し替え、サーバが起点だけで
+    絞り上限と近い順を使った順位表に付ける形（地図の操作 `colorStations`・⤢ の条件の範囲と近い順と `mapFirst`）を返す。答えで
+    「よく行く場所」の色分けが開き（URL）、順位表はキャンバスへ自動で開かず会話の中（⤢ つき）、札の見出しが共通 API と同じ、
+    同心円が 10・20・30km。⤢ で同じ範囲と近い順の図（URL・共通 API のクエリ・題）
 """
 
 import io
@@ -619,6 +623,160 @@ def check_sheet(page: Page, name: str, viewport: dict) -> None:
     check(f"[{name}] 携帯：チャットを閉じると戻る", back)
 
 
+# --- チャットの答えから（2026-12-12・不動産 PR-5） ---------------------------------------------------
+
+CHAT_QUESTION = "会社は大手町。30km 以内で、70㎡換算 6,000 万円以下の駅を近い順に"
+CHAT_STREAM_HEADERS = {
+    "content-type": "text/event-stream",
+    "x-vercel-ai-ui-message-stream": "v1",
+    "cache-control": "no-cache",
+}
+#: チャットの答えを確かめる幅（広い画面・狭い画面・携帯）。
+CHAT_WIDTHS = {"1440", "1024", "390"}
+
+
+def chat_panel(ranking: dict) -> dict:
+    """会話の中の順位表（`domain/ranking/panel.ts` と同じ題・共通 API の本物の行）。"""
+    return {
+        "type": "rankingTable",
+        "title": f"{ranking['metric']['labelJa']}（大手町から 30km・{ranking['bounds']['labelJa']}・近い順）",
+        "metricKey": METRIC,
+        "unit": ranking["metric"]["unit"],
+        "rows": ranking["rows"],
+        "size": "compact",
+        "placement": "inline",
+    }
+
+
+def chat_answer(ranking: dict) -> str:
+    """
+    チャットの答え（本番の並び：ツールのパーツ → ⤢ の条件と地図 → 本文 → 最後の地図）。⤢ の条件と地図の操作は、サーバ
+    （`ai/assemble.ts`）が起点だけで絞り上限と近い順を使った順位表に付ける形。
+    """
+    tool_input = {"metric": METRIC, "near": {"station": "大手町", "withinM": 30000}, "maxValue": MAX, "sortBy": "distance"}
+    promotion = {
+        "kind": "ranking",
+        "metricKey": METRIC,
+        "order": "desc",
+        "prefectures": [],
+        "operators": [],
+        "routes": [],
+        "routeTypes": [],
+        "lines": [],
+        "municipality": "",
+        "bbox": None,
+        "near": {"grp": OTEMACHI, "radiusM": 30000},
+        "excludeLowN": False,
+        "min": None,
+        "max": MAX,
+        "sort": "distance",
+        "mapFirst": True,
+    }
+    actions = [{"type": "colorStations", "metricKey": METRIC, "areas": [f"near:{OTEMACHI}@30000"], "max": MAX}]
+    panel = chat_panel(ranking)
+    text = "大手町から 30km 以内で、70㎡換算が 6,000 万円以下の駅を近い順に並べました（距離は直線距離）。"
+
+    def figures(message: str | None) -> list[dict]:
+        messages = [] if message is None else [{"role": "assistant", "text": message}]
+        return [
+            {"type": "data-promotions", "id": "promotions", "data": [promotion]},
+            {"type": "data-map", "id": "map", "data": {"messages": messages, "mapActions": actions, "panels": [panel]}},
+        ]
+
+    chunks = [
+        {"type": "start", "messageId": "smoke"},
+        {"type": "start-step"},
+        {"type": "tool-input-start", "toolCallId": "c1", "toolName": "rankStations"},
+        {"type": "tool-input-delta", "toolCallId": "c1", "inputTextDelta": json.dumps(tool_input, ensure_ascii=False)},
+        {"type": "tool-input-available", "toolCallId": "c1", "toolName": "rankStations", "input": tool_input},
+        *figures(None),
+        {"type": "tool-output-available", "toolCallId": "c1", "output": {"total": ranking["total"]}},
+        {"type": "finish-step"},
+        {"type": "start-step"},
+        {"type": "text-start", "id": "t1"},
+        {"type": "text-delta", "id": "t1", "delta": text},
+        {"type": "text-end", "id": "t1"},
+        *figures(text),
+        {"type": "finish-step"},
+        {"type": "finish"},
+    ]
+    return "".join(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+
+
+def send_chat(page: Page, question: str) -> None:
+    textarea = page.locator('textarea[aria-label="チャット入力"]')
+    if not textarea.is_visible():
+        page.get_by_role("button", name="AI チャットを開閉（⌘K）").click()
+    textarea.wait_for(state="visible")
+    textarea.fill(question)
+    page.locator('button[aria-label="送信"]').click()
+
+
+def check_chat_expand(page: Page, name: str, expand: Locator, rankings: list[str]) -> None:
+    """⤢：同じ範囲と近い順の図（URL・共通 API のクエリ・題）。"""
+    rankings.clear()
+    expand.click()
+    opened = wait_until(page, lambda: param(page, "fig") == "ranking", 5)
+    query = params(page)
+    expected = {"figM": [METRIC], "figNear": [OTEMACHI], "figWithin": ["30000"], "figMax": [str(MAX)], "figSort": ["distance"], "figLowN": ["false"]}
+    check(f"[{name}] チャットの ⤢：図の URL に上限と近い順", opened and all(query.get(key) == value for key, value in expected.items()), page.url)
+    wait_until(page, lambda: any("sort=distance" in url for url in rankings), 15)
+    fetched = [urllib.parse.parse_qs(urllib.parse.urlparse(url).query) for url in rankings]
+    check(
+        f"[{name}] チャットの ⤢：図は上限と近い順で共通 API を引く",
+        any(each.get("max") == [str(MAX)] and each.get("sort") == ["distance"] for each in fetched),
+        f"{len(fetched)} 件",
+    )
+    title = page.get_by_role("heading", name="（大手町から 30km・6,000 万円以下・近い順）", exact=False)
+    check(f"[{name}] チャットの ⤢：図の題に「大手町から 30km・6,000 万円以下・近い順」", wait_until(page, lambda: title.count() > 0 and title.first.is_visible(), 15))
+
+
+def check_chat_entry(browser: Browser, name: str, viewport: dict) -> None:
+    """チャットの答えから「よく行く場所」を開く（§5.1 の 3 つ目の入口）。"""
+    phone = viewport["width"] < 640
+    ranking = near_ranking(30000, MAX, limit=20)
+    context, page, errors = open_page(browser, viewport)
+    answer = chat_answer(ranking)
+    page.route("**/api/chat", lambda route: route.fulfill(status=200, headers=CHAT_STREAM_HEADERS, body=answer))
+    rankings: list[str] = []
+    page.on("request", lambda request: rankings.append(request.url) if "/api/ranking" in request.url else None)
+    page.goto(BASE, wait_until="domcontentloaded")
+    page.locator("canvas.maplibregl-canvas").wait_for(state="visible", timeout=WAIT_MS)
+    send_chat(page, CHAT_QUESTION)
+    colored = wait_until(page, lambda: param(page, "color") == METRIC, 20)
+    check(
+        f"[{name}] チャット：答えの地図の操作で「よく行く場所」の色分けを開く（URL の color・colorIn・colorMax）",
+        colored and param(page, "colorIn") == f"near:{OTEMACHI}@30000" and param(page, "colorMax") == str(MAX),
+        page.url,
+    )
+    page.wait_for_timeout(1500)
+    check(f"[{name}] チャット：順位表はキャンバスへ自動で開かない（地図が主役）", param(page, "fig") is None, page.url)
+    expand = page.locator(f'button[title="{chat_panel(ranking)["title"]} を拡大"]')
+    check(f"[{name}] チャット：順位表は会話の中（⤢ つき）", expand.count() == 1)
+    # ⤢ を先に確かめる（携帯はチャットを閉じると会話が消える——main でも同じ・この PR の外）。図は戻るで閉じる。
+    check_chat_expand(page, name, expand, rankings)
+    page.go_back()
+    closed = wait_until(page, lambda: param(page, "fig") is None, 5)
+    check(f"[{name}] チャットの ⤢：戻るで図を閉じ、「よく行く場所」の色分けは残る", closed and param(page, "color") == METRIC, page.url)
+    if phone:
+        page.get_by_role("button", name="チャットを閉じる").click()
+    card = card_of(page)
+    shown = wait_until(page, lambda: card.count() == 1 and card.first.is_visible(), 15)
+    check(f"[{name}] チャット：札が出る（携帯はチャットを閉じたあとの引き出し）", shown)
+    if shown and not phone:
+        set_card_open(page, True)
+    # 札を開いた直後は近い順を引いている途中のことがある（1024px は畳んで始まる）
+    wait_until(page, lambda: list_heading(page) != "", 15)
+    heading = list_heading(page)
+    check(f"[{name}] チャット：札の近い順の見出しは共通 API と同じ", heading == heading_of(ranking), f"{heading} ／ {heading_of(ranking)}")
+    page.wait_for_timeout(SETTLE_MS)
+    page.screenshot(path=f"{OUT}/condo-distance-chat-{name}.png")
+    check_rings(page, f"{name}・チャット", [10, 20, 30])
+    check(f"[{name}] チャット：横にはみ出さない", not page_overflows(page))
+    check(f"[{name}] チャット：JS エラーと「収まらない」の警告が無い", errors == [], " / ".join(errors[:3]))
+    context.close()
+
+
 def check_detail_entry(browser: Browser, name: str, viewport: dict) -> None:
     context, page, errors = open_page(browser, viewport)
     page.goto(f"{BASE}/?{urllib.parse.urlencode([('grp', OTEMACHI)])}", wait_until="domcontentloaded")
@@ -711,6 +869,8 @@ def run_width(browser: Browser, name: str, viewport: dict) -> None:
     context.close()
     check_detail_entry(browser, name, viewport)
     check_point_entry(browser, name, viewport)
+    if name in CHAT_WIDTHS:
+        check_chat_entry(browser, name, viewport)
 
 
 def main() -> None:

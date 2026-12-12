@@ -41,6 +41,7 @@ import {
   stationCardPanelOf,
 } from '@/domain/stations/panels'
 import { condoPanels } from '@/domain/stations/condo'
+import { originColoringOfRanking } from '@/domain/style/origin'
 import { stationProfilePanel } from '@/domain/profile/panel'
 import { areaSummaryPanels } from '@/domain/area-summary/panel'
 import { rankingPanel } from '@/domain/ranking/panel'
@@ -201,7 +202,19 @@ function alertsWhereActions(effect: HazardAlertsEffect): MapAction[] {
     : [{ type: 'flyTo', lon: center.lon, lat: center.lat, zoom: MUNICIPALITY_ZOOM }]
 }
 
-/** 副産物 → 地図操作（詳細＝flyTo＋選択／ランキング＝上位をハイライト）。 */
+/**
+ * 順位表 → 地図操作。起点の駅から N m だけで絞り、値の範囲か近い順を使った順位表は、「よく行く場所にする」と同じ色分け
+ * （起点の印・同心円・札・上限より高い駅の白い輪）を開く（2026-12-12・不動産 PR-5・`domain/style/origin.ts`）。ほかは上位の駅を
+ * 強調する（今までどおり）。色分けには上位の強調を重ねない——一覧の駅は札とチャットの表で読める。
+ */
+function rankingMapActions(response: RankingResponse): MapAction[] {
+  const coloring = originColoringOfRanking(response)
+  if (coloring !== null) return [{ type: 'colorStations', ...coloring }]
+  const grps = response.rows.map((row) => row.grp)
+  return grps.length > 0 ? [{ type: 'highlightStations', grps }] : []
+}
+
+/** 副産物 → 地図操作（詳細＝flyTo＋選択／ランキング＝上位をハイライトか起点の色分け）。 */
 export function mapActionsForEffect(effect: ToolEffect): MapAction[] {
   switch (effect.kind) {
     case 'stationDetail': {
@@ -227,10 +240,8 @@ export function mapActionsForEffect(effect: ToolEffect): MapAction[] {
         ? []
         : [{ type: 'colorStations', metricKey: coloring.metricKey, areas: coloring.areas }]
     }
-    case 'ranking': {
-      const grps = effect.response.rows.map((row) => row.grp)
-      return grps.length > 0 ? [{ type: 'highlightStations', grps }] : []
-    }
+    case 'ranking':
+      return rankingMapActions(effect.response)
     case 'growth':
       return []
     case 'hazardPoint': {
@@ -353,7 +364,7 @@ export function textOrFallback(
 function promotionFilters(
   response: RankingResponse | GrowthResponse,
   excludeLowN: boolean,
-): Omit<RankingPromotion, 'kind' | 'metricKey' | 'order'> {
+): Omit<RankingPromotion, 'kind' | 'metricKey' | 'order' | keyof RankingRangePromotion> {
   const { prefectures, operators, routes, routeTypes, lines, municipality, bbox, near } = response
   return {
     prefectures,
@@ -365,6 +376,22 @@ function promotionFilters(
     bbox,
     near: near === null ? null : { grp: near.grp, radiusM: near.radiusM },
     excludeLowN,
+  }
+}
+
+/** ⤢ の条件のうち、順位表だけが持つ値の範囲と近い順・地図が主役の印。 */
+type RankingRangePromotion = Pick<RankingPromotion, 'min' | 'max' | 'sort' | 'mapFirst'>
+
+/**
+ * 順位表 → ⤢ の値の範囲と近い順（使ったときだけ・2026-12-12・不動産 PR-5）と、地図に「よく行く場所」の色分けを開いた印
+ * （`mapFirst`＝キャンバスへ自動で開かない・地図の操作と同じ判定 `originColoringOfRanking`）。使わない順位表の条件は以前と同じ形。
+ */
+function rankingRangePromotion(response: RankingResponse): RankingRangePromotion {
+  const { bounds } = response
+  return {
+    ...(bounds === undefined ? {} : { min: bounds.min, max: bounds.max }),
+    ...(response.sort === 'distance' ? { sort: response.sort } : {}),
+    ...(originColoringOfRanking(response) === null ? {} : { mapFirst: true as const }),
   }
 }
 
@@ -395,7 +422,8 @@ function promotionOf(effect: ToolEffect): PanelPromotion | null {
     case 'ranking': {
       const { metric, order } = effect.response
       const filters = promotionFilters(effect.response, effect.excludeLowN)
-      return { kind: 'ranking', metricKey: metric.key, order, ...filters }
+      const range = rankingRangePromotion(effect.response)
+      return { kind: 'ranking', metricKey: metric.key, order, ...filters, ...range }
     }
     case 'growth': {
       const { x, y } = effect.response

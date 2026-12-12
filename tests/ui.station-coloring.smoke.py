@@ -20,7 +20,8 @@
    fitBounds はそれに渡した余白を足すので、以前は「収まらない」と判断して寄らなかった・`components/map/camera.ts`）
 3. 東急東横線 × 人口（水準）：淡い→濃いの色・「東急東横線の沿線の 21 駅」
 4. 浸水の面（`hz`）と重ねても、段の色はそのまま（印は面の上）
-5. 竹橋から 500m（値のある駅が 5 未満）：色分けしない理由と、強調の色で出す
+5. 竹橋から 500m（値のある駅が 5 未満）：色分けしない理由と、強調の色で出す。起点の駅から N m の色分けなので、凡例の代わりに
+   よく行く場所の札が出る（2026-12-12・不動産 PR-4・`tests/ui.condo-distance.smoke.py` が札そのものを見る）
 6. 知らない指標：凡例が理由を出す（✕ で消せる）
 7. チャット（`/api/chat` を差し替え）：回答の `colorStations` が URL に入り（1 回の回答で履歴 1 つ）、`clearOverlays` で消える。
    ランキングのハイライトも、駅を選んで閉じたあとで上位の駅へ寄る（同じ不具合の再発を見る）
@@ -113,12 +114,17 @@ def legend_of(page: Page) -> Locator:
     return page.locator('section[aria-label="色分けの凡例"]')
 
 
-def goto_colored(page: Page, url: str) -> None:
-    """色分けの URL を開き、色分けの応答と地図の寄せが落ち着くまで待つ。"""
+def origin_card_of(page: Page) -> Locator:
+    """よく行く場所の札（起点の駅から N m の色分けで、凡例の代わりに出る・2026-12-12）。"""
+    return page.locator('section[aria-label="よく行く場所"]')
+
+
+def goto_colored(page: Page, url: str, panel: Locator | None = None) -> None:
+    """色分けの URL を開き、色分けの応答と地図の寄せが落ち着くまで待つ（`panel` は凡例か札・既定は凡例）。"""
     with page.expect_response(lambda response: "/api/stations/classes" in response.url, timeout=WAIT_MS):
         page.goto(url, wait_until="domcontentloaded")
     page.locator("canvas.maplibregl-canvas").wait_for(state="visible", timeout=WAIT_MS)
-    legend_of(page).wait_for(state="visible", timeout=WAIT_MS)
+    (legend_of(page) if panel is None else panel).wait_for(state="visible", timeout=WAIT_MS)
     page.wait_for_timeout(SETTLE_MS)
 
 
@@ -369,13 +375,22 @@ def check_reason_and_error(browser: Browser, name: str, viewport: dict) -> None:
     expected = fetch_classes(POP_GR, TAKEBASHI_500M)
     reason = expected["legend"]["reasonJa"]
     context, page, errors = open_page(browser, viewport)
-    goto_colored(page, coloring_url(POP_GR, TAKEBASHI_500M))
-    open_legend(page)
-    legend = legend_of(page)
-    check("理由を出す", reason is not None and reason in legend.inner_text(), f"{reason}")
-    check("段は出さない", legend.locator('ul[aria-label="色の段"]').count() == 0)
-    check("強調して出していると言う", "強調して出している" in legend.inner_text())
-    accent = color_census(map_image(page), [ACCENT_COLOR])[ACCENT_COLOR]["count"]
+    card = origin_card_of(page)
+    goto_colored(page, coloring_url(POP_GR, TAKEBASHI_500M), card)
+    check("起点の駅から N m の色分けは、凡例の代わりによく行く場所の札", card.count() == 1 and legend_of(page).count() == 0)
+    # 札を開く（携帯は引き出しを広げる・畳んで始まる幅の広い画面は題を押す）。
+    closed = card.locator('button[aria-expanded="false"]')
+    if closed.count() > 0:
+        closed.first.click()
+        page.wait_for_timeout(400)
+    check("理由を出す", reason is not None and reason in card.inner_text(), f"{reason}")
+    check("段は出さない", card.locator('ul[aria-label="色の段"]').count() == 0)
+    check("強調して出していると言う", "強調して出している" in card.inner_text())
+    # 札の見本の色を数えないよう、札を隠して撮る（凡例は無いので `map_image` は使えない）。
+    card.evaluate("(el) => { el.style.visibility = 'hidden' }")
+    shot = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+    card.evaluate("(el) => { el.style.visibility = '' }")
+    accent = color_census(shot, [ACCENT_COLOR])[ACCENT_COLOR]["count"]
     check("駅は強調の色で出る", accent >= MIN_COLOR_PIXELS, f"{accent}")
     page.screenshot(path=f"{OUT}/coloring-reason-{name}.png")
 

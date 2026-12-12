@@ -34,6 +34,14 @@ import {
   coloringFeatures,
   syncColoring,
 } from './coloringSource'
+import {
+  addOriginLabelLayer,
+  addOriginMarkLayer,
+  addRingLabelLayer,
+  addRingLineLayer,
+  ringsBounds,
+  syncRings,
+} from './ringsSource'
 import { loadStations } from './stationsSource'
 import { useHazardUrlState } from './useHazardUrlState'
 import { useHazardTileTimes } from '@/hooks/useHazardTileTimes'
@@ -44,6 +52,9 @@ import { addPointPicking, type PointPicking } from './pointPicking'
 import { samePointValue } from './selection'
 import { syncSelectedPointMarker } from './selectedPointMarker'
 import { useAreaColumn } from '@/components/figure/useAreaColumn'
+import { originSheetShown, useOriginCardFit } from '@/components/coloring/originPlacement'
+import { originOf } from '@/domain/style/origin'
+import { useColoringUrlState } from './useColoringUrlState'
 import { useMapUrlState } from './useMapUrlState'
 
 const STYLE_URL = process.env.NEXT_PUBLIC_MAP_STYLE_URL ?? '/map/gsi-pale-style.json'
@@ -70,10 +81,17 @@ function visibleViewport(map: maplibregl.Map, insets: MapInsets): Viewport {
   return boundsOf(corners.map(([x, y]) => map.unproject([x, y])))
 }
 
-/** いま開いているパネルを避ける余白（地図の幅と高さは寄せるときに測る・`padding.ts`）。 */
+/** 浮遊ヘッダ（`AppHeader`）の下端（px）。携帯のよく行く場所の引き出しのとき、円をこの下へ寄せる。測れなければ undefined。 */
+function mapHeaderBottomPx(): number | undefined {
+  return document.querySelector('[data-map-header]')?.getBoundingClientRect().bottom
+}
+
+/** いま開いているパネルを避ける余白（地図の幅と高さ・ヘッダの下端は寄せるときに測る・`padding.ts`）。 */
 function paddingFor(map: maplibregl.Map, open: OpenPanels): maplibregl.PaddingOptions {
   const { clientWidth, clientHeight } = map.getContainer()
-  return flyPadding(open, clientWidth, clientHeight)
+  const headerBottomPx = mapHeaderBottomPx()
+  const measured = headerBottomPx === undefined ? open : { ...open, headerBottomPx }
+  return flyPadding(measured, clientWidth, clientHeight)
 }
 
 /**
@@ -129,6 +147,8 @@ function addLayers(map: maplibregl.Map): void {
     source: 'radius',
     paint: { 'line-color': ACCENT_COLOR, 'line-width': 1.5, 'line-opacity': 0.5 },
   })
+  // よく行く場所の同心円（駅の点より下・2026-12-12）。
+  addRingLineLayer(map)
 
   // クラスタ（低ズーム）
   map.addLayer({
@@ -184,6 +204,10 @@ function addLayers(map: maplibregl.Map): void {
 
   // 色分け（`?color&colorIn`・B5c）。ハイライトと同じく非クラスタ源。ハイライトの枠と選択駅はこの上に重なる。
   addColoringLayer(map)
+  // よく行く場所の起点の菱形の枠（色分けの点の上・中は抜く＝起点の駅の色も見える・2026-12-12）。
+  addOriginMarkLayer(map)
+  // 同心円の言い方（「10km」・色の点の上）。
+  addRingLabelLayer(map)
 
   // ハイライト（チャットのランキング上位など・複数駅を枠で示す）。
   // クラスタ源とは別の**非クラスタ源**から描くので、全国（低ズーム＝駅がクラスタに吸収される）でも枠が消えない。
@@ -222,6 +246,9 @@ function addLayers(map: maplibregl.Map): void {
       'circle-stroke-width': 2,
     },
   })
+
+  // よく行く場所の起点の駅の名前（選択駅の上＝いつも読める）。
+  addOriginLabelLayer(map)
 
   // ラベル（z≥12）
   map.addLayer({
@@ -371,12 +398,23 @@ export function MapView() {
   const areaColumnOpen = areaColumn.open
   const pointOpen = point !== null
   const drawerOpen = grp !== null || pointOpen
+  // よく行く場所の札：携帯は下の引き出し、広い画面は右下の札（2026-12-12・札と同じ判定・`coloring/originPlacement.ts`）。
+  const { coloring } = useColoringUrlState()
+  const hasOrigin = originOf(coloring) !== null
+  const originSheet = originSheetShown({ isDesktop, origin: hasOrigin, chatOpen, pointOpen })
+  const originCardFit = useOriginCardFit(chatOpen, drawerOpen)
+  const originPanel = isDesktop && hasOrigin && originCardFit === 'full'
   const openPanels: OpenPanels = {
     isDesktop,
     chatOpen,
     drawerOpen,
     areaColumnOpen,
     bottomSheetOpen: pointOpen && !chatOpen,
+    ...(originSheet
+      ? { origin: 'sheet' as const }
+      : originPanel
+        ? { origin: 'panel' as const }
+        : {}),
   }
   const openPanelsRef = useRef<OpenPanels>(openPanels)
   openPanelsRef.current = openPanels
@@ -525,11 +563,15 @@ export function MapView() {
     const map = mapRef.current
     if (!ready || map === null) return
     if (stationColoring === null) fittedRef.current = null
-    const { collection, bounds } = coloringFeatures(
+    const { collection, bounds: stationBounds } = coloringFeatures(
       stationColoring?.stations ?? [],
       coordsRef.current,
     )
     syncColoring(map, collection)
+    const rings = stationColoring?.rings ?? []
+    syncRings(map, rings)
+    // 同心円があれば、いちばん外の円ごと見せる（海の上まで含めて「30km」の円を描き切る）。
+    const bounds = ringsBounds(rings) ?? stationBounds
     if (stationColoring === null || bounds === null) return
     // 列の図がこの色分けのエリアを出しているときだけ、列を数える（違えば図が新しい色分けを書いて、そこで寄せる）。
     const columnShowsIt = areaColumn.areasKey === stationColoring.areasKey

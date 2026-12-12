@@ -6,6 +6,7 @@
 
 import { create } from 'zustand'
 import { type ColoredStation } from '@/domain/style/coloring'
+import { type StationRings } from '@/shared/area-summary'
 import { roundViewport, sameViewport, type Viewport } from '@/shared/viewport'
 
 export type HoverInfo = {
@@ -24,6 +25,11 @@ export type MapStationColoring = {
   /** エリアの並び（同じエリアで指標だけ替えたときは寄せ直さない）。 */
   readonly areasKey: string
   readonly stations: readonly ColoredStation[]
+  /**
+   * 起点の駅からの同心円（エリアが `near:` のときだけ・無ければ空・2026-12-12・不動産 PR-4）。地図は円と起点の印を描き、
+   * いちばん外の円が入るように寄せる。
+   */
+  readonly rings: readonly StationRings[]
 }
 
 /**

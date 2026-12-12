@@ -11,7 +11,15 @@
 import { describe, expect, it } from 'vitest'
 import { PANEL_GAP_PX, PANEL_WIDTH_PX } from '@/shared/constants'
 import { AREA_COLUMN_WIDTH_PX } from '@/hooks/useIsWide'
-import { BASE_PAD_PX, flyPadding, type OpenPanels } from '@/components/map/padding'
+import {
+  BASE_PAD_PX,
+  flyPadding,
+  ORIGIN_CARD_WIDTH_PX,
+  ORIGIN_SHEET_EDGE_PX,
+  ORIGIN_SHEET_PEEK_MAX_PX,
+  originSheetPeekPx,
+  type OpenPanels,
+} from '@/components/map/padding'
 import { MIN_VISIBLE_WIDTH_PX } from '@/components/map/visibleBounds'
 import { minWidthForLegendBesideColumn } from '@/components/coloring/legendPlacement'
 
@@ -81,5 +89,47 @@ describe('minWidthForLegendBesideColumn（列の右に凡例を置ける最小�
 
   it('チャットを閉じている：列は左端から', () => {
     expect(minWidthForLegendBesideColumn(false, false)).toBe(12 + 420 + 12 + 288 + 12)
+  })
+})
+
+describe('flyPadding：よく行く場所の札（2026-12-12・不動産 PR-4）', () => {
+  it('広い画面：右下の札の幅（320px＋余白）も右に避ける（30km の円の東側が札の裏に入らない）', () => {
+    const padding = flyPadding({ ...CLOSED, chatOpen: true, origin: 'panel' }, 1440, 900)
+    expect(padding.right).toBe(BASE_PAD_PX + ORIGIN_CARD_WIDTH_PX + PANEL_GAP_PX)
+    expect(padding.left).toBe(PANEL_WIDTH_PX + BASE_PAD_PX)
+  })
+
+  it('広い画面：札を避けると見える幅が残らないなら、札は避けない（1024px でチャットも開いている）', () => {
+    const padding = flyPadding({ ...CLOSED, chatOpen: true, origin: 'panel' }, 1024, 800)
+    expect(padding.right).toBe(BASE_PAD_PX)
+    expect(1024 - padding.left - padding.right).toBeGreaterThanOrEqual(MIN_VISIBLE_WIDTH_PX)
+  })
+
+  it('携帯の引き出し：ヘッダの下と引き出しの上の間に、画面の幅いっぱいで寄せる', () => {
+    const phone: OpenPanels = { ...CLOSED, isDesktop: false, origin: 'sheet', headerBottomPx: 120 }
+    expect(flyPadding(phone, 390, 844)).toEqual({
+      top: 120 + ORIGIN_SHEET_EDGE_PX,
+      bottom: ORIGIN_SHEET_PEEK_MAX_PX + ORIGIN_SHEET_EDGE_PX,
+      left: ORIGIN_SHEET_EDGE_PX,
+      right: ORIGIN_SHEET_EDGE_PX,
+    })
+  })
+
+  it('携帯の引き出しの高さは 300px まで、低い画面は 45% まで（札と寄せる余白が同じ値）', () => {
+    expect(originSheetPeekPx(844)).toBe(300)
+    expect(originSheetPeekPx(568)).toBe(256)
+    const low = flyPadding({ ...CLOSED, isDesktop: false, origin: 'sheet' }, 320, 568)
+    expect(low.bottom).toBe(256 + ORIGIN_SHEET_EDGE_PX)
+    // ヘッダの下端を測れなかったときは、ふだんの余白
+    expect(low.top).toBe(BASE_PAD_PX + ORIGIN_SHEET_EDGE_PX)
+  })
+
+  it('札を出していなければ以前と同じ（携帯の地点のカード・広い画面）', () => {
+    expect(flyPadding(CLOSED, 1440, 900)).toEqual({
+      top: BASE_PAD_PX,
+      bottom: BASE_PAD_PX,
+      left: BASE_PAD_PX,
+      right: BASE_PAD_PX,
+    })
   })
 })

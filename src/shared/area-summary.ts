@@ -64,6 +64,13 @@ export const stationClassAssignmentSchema = z.object({
   valueJa: z.string(),
   /** 上限より高い駅（上限を指定したときの、その駅だけ true・2026-12-11・不動産 PR-3）。段はそのまま（色の意味を変えない）。 */
   aboveMax: z.literal(true).optional(),
+  /** 値に添える言い方（「208件・平均築31.2年」・中古マンションの 70㎡換算だけ・2026-12-12・不動産 PR-4・D-12）。 */
+  noteJa: z.string().optional(),
+  /**
+   * 起点の駅からの直線距離（「6.3km」）。エリアが起点の駅から N m（`near:`）1 つだけのとき（2026-12-12・不動産 PR-4）。
+   * 順位表の近い順（`/api/ranking` の `distanceJa`）と同じ DB の関数の距離——地図のホバーと一覧の距離が食い違わない。
+   */
+  distanceJa: z.string().optional(),
 })
 export type StationClassAssignment = z.infer<typeof stationClassAssignmentSchema>
 

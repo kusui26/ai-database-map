@@ -21,13 +21,14 @@
 import {
   parseAsArrayOf,
   parseAsBoolean,
+  parseAsFloat,
   parseAsInteger,
   parseAsNativeArrayOf,
   parseAsString,
   parseAsStringLiteral,
   type inferParserType,
 } from 'nuqs'
-import type { Order } from '@/shared/api'
+import type { Order, RankSort } from '@/shared/api'
 import { MAX_AREAS } from '@/shared/area-ref'
 import { isRadiusM, type RadiusM } from '@/shared/constants'
 import { viewportFromTuple, type Viewport } from '@/shared/viewport'
@@ -60,11 +61,20 @@ export type FigureFilters = {
   readonly excludeLowN: boolean
 }
 
-/** ランキングの図。指標が null なら、中身の既定の指標で開く。 */
+/**
+ * ランキングの図。指標が null なら、中身の既定の指標で開く。
+ *
+ * 値の範囲（`min`・`max`・指標の単位）と近い順（`sort: 'distance'`）は 2026-12-12（不動産 PR-4）に足した——地図の札の「一覧 ›」が
+ * 「大手町から 30km・6,000 万円以下・近い順」の表を開く。チャットの ⤢（昇格の条件）はまだ持たないので省いてよい（省けば範囲なし・値の順）。
+ * 近い順は起点の駅と半径（`near`）と組でだけ効く（共通 API と同じ）。
+ */
 export type RankingFigure = FigureFilters & {
   readonly kind: 'ranking'
   readonly metricKey: string | null
   readonly order: Order
+  readonly min?: number | null
+  readonly max?: number | null
+  readonly sort?: RankSort
 }
 
 /** 散布の図。x/y が null なら、中身の既定の指標で開く。 */
@@ -102,7 +112,7 @@ const NO_FILTERS: FigureFilters = {
   excludeLowN: true,
 }
 
-/** FAB で開いたときのランキング（中身の既定どおり：⚠ を除外・上位から）。 */
+/** FAB で開いたときのランキング（中身の既定どおり：⚠ を除外・上位から・範囲なし）。 */
 export const DEFAULT_RANKING_FIGURE: RankingFigure = {
   kind: 'ranking',
   metricKey: null,
@@ -144,6 +154,10 @@ export const FIGURE_PARSERS = {
   figTypes: parseAsArrayOf(parseAsInteger).withDefault(NO_CODES),
   figLines: parseAsArrayOf(parseAsInteger).withDefault(NO_CODES),
   figLowN: parseAsBoolean.withDefault(true),
+  /** ランキングの値の範囲（指標の単位）と近い順（2026-12-12・不動産 PR-4）。 */
+  figMin: parseAsFloat,
+  figMax: parseAsFloat,
+  figSort: parseAsStringLiteral(['distance'] as const),
   /**
    * エリアの図：エリア（繰り返す——範囲の `bbox:139.55,35.40,…` が `,` を含むので区切り文字でつながない・色分けの `colorIn` と
    * 同じ形）・駅の周りの半径（m）・色分けの指標（2026-10-15 B5e）。
@@ -184,6 +198,27 @@ function areaFigureOfUrl(values: FigureUrlValues): AreaFigure {
   }
 }
 
+/** 数として読めた値だけ（読めない範囲は「範囲なし」と読む）。 */
+function finiteOrNull(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) ? value : null
+}
+
+/**
+ * URL → ランキングの範囲と並べ方（あるものだけ——範囲なし・値の順の図は以前と同じ形）。近い順は起点と組でだけ。
+ */
+function rankingRangeOfUrl(
+  values: FigureUrlValues,
+  near: FigureFilters['near'],
+): Pick<RankingFigure, 'min' | 'max' | 'sort'> {
+  const min = finiteOrNull(values.figMin)
+  const max = finiteOrNull(values.figMax)
+  return {
+    ...(min === null ? {} : { min }),
+    ...(max === null ? {} : { max }),
+    ...(values.figSort === 'distance' && near !== null ? { sort: 'distance' as const } : {}),
+  }
+}
+
 /** URL → 開いている図（開いていなければ null）。 */
 export function figureFromUrl(values: FigureUrlValues): Figure | null {
   if (values.fig === 'area') return areaFigureOfUrl(values)
@@ -199,7 +234,8 @@ export function figureFromUrl(values: FigureUrlValues): Figure | null {
     excludeLowN: values.figLowN,
   }
   if (values.fig === 'ranking') {
-    return { kind: 'ranking', metricKey: values.figM, order: values.figO, ...filters }
+    const range = rankingRangeOfUrl(values, filters.near)
+    return { kind: 'ranking', metricKey: values.figM, order: values.figO, ...filters, ...range }
   }
   if (values.fig === 'scatter') {
     return { kind: 'scatter', xKey: values.figX, yKey: values.figY, ...filters }
@@ -210,14 +246,29 @@ export function figureFromUrl(values: FigureUrlValues): Figure | null {
 /** エリアの図だけが使う URL の値。 */
 type AreaUrlValues = Pick<FigureUrlValues, 'figAreas' | 'figR' | 'figColor'>
 
-/** 絞り込みの URL の値（図の種類・指標・順・エリアの図の値を除いた残り）。 */
+/** ランキングだけが使う URL の値（範囲と並べ方）。 */
+type RangeUrlValues = Pick<FigureUrlValues, 'figMin' | 'figMax' | 'figSort'>
+
+/** 絞り込みの URL の値（図の種類・指標・順・エリアの図とランキングの範囲の値を除いた残り）。 */
 type FilterUrlValues = Omit<
   FigureUrlValues,
-  'fig' | 'figM' | 'figX' | 'figY' | 'figO' | keyof AreaUrlValues
+  'fig' | 'figM' | 'figX' | 'figY' | 'figO' | keyof AreaUrlValues | keyof RangeUrlValues
 >
 
 /** エリアの図の値を使わない図（ランキング・散布）で、前に開いていたエリアの図の条件を残さない。 */
 const NO_AREA_URL: AreaUrlValues = { figAreas: [], figR: DEFAULT_AREA_RADIUS_M, figColor: null }
+
+/** ランキングの範囲を使わない図（散布・エリア）で、前に開いていたランキングの範囲を残さない。 */
+const NO_RANGE_URL: RangeUrlValues = { figMin: null, figMax: null, figSort: null }
+
+/** ランキングの範囲と並べ方 → URL の値（省いた範囲・値の順は書かない）。 */
+function rangeToUrl(figure: RankingFigure): RangeUrlValues {
+  return {
+    figMin: figure.min ?? null,
+    figMax: figure.max ?? null,
+    figSort: figure.sort === 'distance' ? 'distance' : null,
+  }
+}
 
 /** 絞り込み → URL の値（ランキングと散布で同じ）。 */
 function filtersToUrl(filters: FigureFilters): FilterUrlValues {
@@ -245,6 +296,7 @@ function areaFigureToUrl(figure: AreaFigure): FigureUrlValues {
     figY: null,
     figO: 'desc',
     ...filtersToUrl(NO_FILTERS),
+    ...NO_RANGE_URL,
     figAreas: [...figure.areas],
     figR: figure.radiusM,
     figColor: figure.colorBy,
@@ -257,10 +309,27 @@ export function figureToUrl(figure: Figure): FigureUrlValues {
   const filters = { ...filtersToUrl(figure), ...NO_AREA_URL }
   if (figure.kind === 'ranking') {
     const { metricKey, order } = figure
-    return { fig: 'ranking', figM: metricKey, figX: null, figY: null, figO: order, ...filters }
+    const range = rangeToUrl(figure)
+    return {
+      fig: 'ranking',
+      figM: metricKey,
+      figX: null,
+      figY: null,
+      figO: order,
+      ...filters,
+      ...range,
+    }
   }
   const { xKey, yKey } = figure
-  return { fig: 'scatter', figM: null, figX: xKey, figY: yKey, figO: 'desc', ...filters }
+  return {
+    fig: 'scatter',
+    figM: null,
+    figX: xKey,
+    figY: yKey,
+    figO: 'desc',
+    ...filters,
+    ...NO_RANGE_URL,
+  }
 }
 
 /** 同じ図かを見分ける鍵（URL に書く値そのもの＝並びも含めて決定的）。 */

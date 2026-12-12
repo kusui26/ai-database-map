@@ -10,19 +10,25 @@
  * - ✕ で色分けを消す（URL から外す＝戻るで戻せる）
  * - 色分けしなかった（駅が少ないなど）ときは段を出さず、理由と「強調して出している」を出す
  * - 取得中・取得の失敗（知らない指標・エリア）も、ここで言う（壊れたリンクを開いた人に理由を届ける）
+ * - 上限があれば、段の下に「6,000 万円より高い」の行（白い輪の見本と駅の数・2026-12-12・不動産 PR-4）
+ *
+ * 段の行・見本・閉じるの印は、よく行く場所の札（`OriginCard`）も使う（同じ凡例を広げたもの・計画 §5.2）。
  */
 
 import { useState } from 'react'
 import {
+  ABOVE_MAX_FILL,
+  ABOVE_MAX_STROKE,
   coloringNotesJa,
   coloringScopeJa,
   COLORED_STROKE_COLOR,
   FLAGGED_NOTE_JA,
   isColored,
 } from '@/domain/style/coloring'
-import { type StationClassesResponse, type StationLegend } from '@/shared/area-summary'
+import { type StationClassesResponse } from '@/shared/area-summary'
 import { cn } from '@/lib/utils'
 
+/** 段の色の見本（地図の印と同じ濃い縁つき）。 */
 function Swatch({ color }: { color: string }) {
   return (
     <span
@@ -33,7 +39,19 @@ function Swatch({ color }: { color: string }) {
   )
 }
 
-function CloseIcon() {
+/** 上限より高い駅の見本（地図と同じ白い小さな輪・ひと回り小さい）。 */
+function FaintSwatch() {
+  return (
+    <span aria-hidden className="grid size-3 shrink-0 place-items-center">
+      <span
+        className="size-2 rounded-full border"
+        style={{ backgroundColor: ABOVE_MAX_FILL, borderColor: ABOVE_MAX_STROKE }}
+      />
+    </span>
+  )
+}
+
+export function CloseIcon() {
   return (
     <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
@@ -41,7 +59,7 @@ function CloseIcon() {
   )
 }
 
-function ChevronIcon({ open }: { open: boolean }) {
+export function ChevronIcon({ open }: { open: boolean }) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -61,14 +79,15 @@ function Row({
   count,
   noteJa,
 }: {
-  color: string
+  /** 段の色（null＝上限より高い駅の白い輪）。 */
+  color: string | null
   labelJa: string
   count: number
   noteJa?: string
 }) {
   return (
     <li className="flex items-center gap-2 text-[12px] leading-5 text-slate-700">
-      <Swatch color={color} />
+      {color === null ? <FaintSwatch /> : <Swatch color={color} />}
       <span className="min-w-0 flex-1">
         {labelJa}
         {noteJa !== undefined && <span className="text-[11px] text-slate-400">（{noteJa}）</span>}
@@ -80,8 +99,9 @@ function Row({
   )
 }
 
-/** 段と参考値の行（色分けしたときだけ）。 */
-function Rows({ legend }: { legend: StationLegend }) {
+/** 段と参考値の行（色分けしたときだけ）と、上限より高い駅の行（上限があるときだけ）。 */
+export function LegendRows({ classes }: { classes: StationClassesResponse }) {
+  const { legend, limit } = classes
   if (!isColored(legend)) return null
   return (
     <ul className="mt-2 space-y-0.5" aria-label="色の段">
@@ -95,6 +115,9 @@ function Rows({ legend }: { legend: StationLegend }) {
           count={legend.flagged.count}
           noteJa={FLAGGED_NOTE_JA}
         />
+      )}
+      {limit !== undefined && (
+        <Row color={null} labelJa={limit.aboveLabelJa} count={limit.aboveCount} />
       )}
     </ul>
   )
@@ -110,7 +133,7 @@ function Body({ classes }: { classes: StationClassesResponse }) {
   return (
     <div>
       <p className="text-[11px] leading-4 text-slate-500">{coloringScopeJa(classes)}</p>
-      <Rows legend={legend} />
+      <LegendRows classes={classes} />
       {reasonJa !== null && (
         <p className="mt-2 rounded-md bg-amber-50 px-1.5 py-1 text-[11px] leading-4 text-amber-800">
           {reasonJa}

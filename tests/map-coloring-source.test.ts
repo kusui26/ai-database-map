@@ -41,6 +41,7 @@ describe('色分けの印 → GeoJSON', () => {
         name: '横浜',
         color: '#ca0020',
         kind: 'class',
+        aboveMax: false,
         detailJa: '+5.3%・+5%以上',
       },
     })
@@ -61,5 +62,48 @@ describe('色分けの印 → GeoJSON', () => {
       bounds: null,
     })
     expect(coloringFeatures(STATIONS.slice(3), COORDS).bounds).toBeNull()
+  })
+})
+
+describe('上限より高い駅・添え書き・起点からの距離（2026-12-12・不動産 PR-4）', () => {
+  const OTEMACHI_COORDS: ReadonlyMap<string, StationCoord> = new Map([
+    ['大島#0', { lon: 139.835, lat: 35.69, name: '大島' }],
+    ['木場#0', { lon: 139.807, lat: 35.669, name: '木場' }],
+  ])
+  const stations: readonly ColoredStation[] = [
+    {
+      grp: '大島#0',
+      kind: 'class',
+      color: '#41b6c4',
+      classLabelJa: '5,000〜6,800 万円',
+      valueJa: '5,330 万円',
+      noteJa: '208件・平均築31.0年',
+      distanceJa: '大手町から 6.4km（直線）',
+    },
+    {
+      grp: '木場#0',
+      kind: 'class',
+      color: '#1d91c0',
+      classLabelJa: '6,800〜9,500 万円',
+      valueJa: '7,000 万円',
+      aboveLabelJa: '6,000 万円より高い',
+      noteJa: '159件・平均築26.9年',
+      distanceJa: '大手町から 4.3km（直線）',
+    },
+  ]
+  const { collection } = coloringFeatures(stations, OTEMACHI_COORDS)
+
+  it('上限より高い駅は aboveMax の印（描く側が灰色の小さな点にする）。ほかは false', () => {
+    expect(collection.features.map((feature) => feature.properties?.aboveMax)).toEqual([
+      false,
+      true,
+    ])
+  })
+
+  it('ホバーは行に分ける：値と段（上限より高い駅は「6,000 万円より高い」）・添え書き・距離', () => {
+    expect(collection.features.map((feature) => feature.properties?.detailJa)).toEqual([
+      '5,330 万円・5,000〜6,800 万円\n208件・平均築31.0年\n大手町から 6.4km（直線）',
+      '7,000 万円・6,000 万円より高い\n159件・平均築26.9年\n大手町から 4.3km（直線）',
+    ])
   })
 })

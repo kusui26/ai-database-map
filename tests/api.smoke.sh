@@ -125,6 +125,29 @@ get "$BASE/api/stations/classes" "metric=condo70" "area=near:$OTEMACHI@30000" "m
   ok "classes：上限より高い ${ABOVE_30KM} 駅に印（順位表と同じ数）・段はそのまま・同心円 $(echo "$BODY" | jq -r '.rings[0].labelsJa | join("・")')" ||
   ng "classes の上限・同心円"
 
+# 9e) 値の添え書きと起点からの距離（2026-12-12・不動産 PR-4・D-12）：70㎡換算の順位表の行と色分けの駅に「208件・平均築31.2年」、
+#     起点の駅から N m の色分けの駅に距離。**地図のホバーの距離と一覧の距離が同じ**（同じ DB の関数）——近い順の 100 駅で突き合わせる。
+#     ほかの指標・エリアには付かない（応答は以前と同じ形）。
+get "$BASE/api/ranking" "metric=condo70" "nearStation=$OTEMACHI" "withinM=30000" "sort=distance" "limit=100"
+RANK_DIST=$(echo "$BODY" | jq -c '[.rows[] | {key: .grp, value: .distanceJa}] | from_entries')
+RANK_NOTES=$(echo "$BODY" | jq -r '[.rows[] | .noteJa // "" | test("^[0-9,]+件・平均築[0-9.]+年$")] | all')
+get "$BASE/api/stations/classes" "metric=condo70" "area=near:$OTEMACHI@30000" "max=6000"
+CLS_DIST=$(echo "$BODY" | jq -c '[.stations[] | {key: .grp, value: .distanceJa}] | from_entries')
+{ [ "$HTTP" = 200 ] && [ "$RANK_NOTES" = true ] &&
+  [ "$(echo "$BODY" | jq -r '[.stations[] | .distanceJa != null] | all')" = true ] &&
+  [ "$(echo "$BODY" | jq -r '[.stations[] | .noteJa // "" | test("件")] | all')" = true ] &&
+  [ "$(jq -rn --argjson r "$RANK_DIST" --argjson c "$CLS_DIST" '[$r | to_entries[] | $c[.key] == .value] | all and (($r | length) == 100)')" = true ]; } &&
+  ok "添え書きと距離：順位表の行に件数と平均築年数・色分けの駅の距離は近い順の 100 駅で一覧と同じ（例 $(echo "$BODY" | jq -r '.stations[0] | "\(.grp) \(.distanceJa) \(.noteJa)"')）" ||
+  ng "添え書きと距離"
+get "$BASE/api/stations/classes" "metric=condo70" "area=pref:13"
+{ [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq -r '[.stations[] | has("distanceJa")] | any')" = false ] &&
+  [ "$(echo "$BODY" | jq -r '[.stations[] | has("noteJa")] | all')" = true ]; } &&
+  ok "classes：東京都（起点なし）は距離なし・添え書きあり" || ng "classes pref:13 の距離・添え書き"
+get "$BASE/api/stations/classes" "metric=pop_2020_1km" "area=near:$OTEMACHI@5000"
+{ [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq -r '[.stations[] | has("noteJa")] | any')" = false ] &&
+  [ "$(echo "$BODY" | jq -r '[.stations[] | has("distanceJa")] | all')" = true ]; } &&
+  ok "classes：人口（添え書きの無い指標）は距離だけ" || ng "classes 人口の距離・添え書き"
+
 # 9d) 異常系：近い順は起点と組で・下限＞上限・数でない上限 → 400
 get "$BASE/api/ranking" "metric=condo70" "sort=distance"
 [ "$HTTP" = 400 ] && ok "ranking：起点なしの近い順 → 400" || ng "sort=distance without near should 400"

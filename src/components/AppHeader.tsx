@@ -96,7 +96,8 @@ export function AppHeader() {
   return (
     // z-30＝浮遊パネル（z-20）より前。駅名検索の候補がチャット/駅詳細に隠れないようにする
     // （重なり順の一覧は `MapShell.tsx`）。
-    <header className="pointer-events-none absolute inset-x-0 top-0 z-30 p-3">
+    // data-map-header：地図が寄せるときに下端を測る（携帯のよく行く場所の引き出しで、円をヘッダの下へ置く・`MapView`）。
+    <header data-map-header className="pointer-events-none absolute inset-x-0 top-0 z-30 p-3">
       {/* 警戒バナーはヘッダの**一番上**。平時は何も描かない（§7.4）。 */}
       <HazardAlertBanner />
       <div className="pointer-events-auto flex flex-col gap-2 sm:flex-row sm:items-start">

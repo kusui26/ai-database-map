@@ -3,7 +3,12 @@
 /** ランキング（/api/ranking）の取得フック（SWR Infinite・ページング＝もっと見る・P6c）。 */
 
 import useSWRInfinite from 'swr/infinite'
-import { type Order, type RankingResponse, rankingResponseSchema } from '@/shared/api'
+import {
+  type Order,
+  type RankingResponse,
+  rankingResponseSchema,
+  type RankSort,
+} from '@/shared/api'
 import { fetchJson } from '@/lib/fetch-json'
 import { appendFilterParams, type FilterQueryValues } from '@/components/metrics/filterQuery'
 import { mergeRankingPages } from './pages'
@@ -28,22 +33,36 @@ export type RankingState = {
   readonly error: Error | undefined
 }
 
-/** ランキングの条件（そのままクエリ文字列になる・空＝絞らない）。絞り込みは散布と同じ形。 */
+/**
+ * ランキングの条件（そのままクエリ文字列になる・空＝絞らない）。絞り込みは散布と同じ形。値の範囲（指標の単位）と近い順は
+ * 2026-12-12（不動産 PR-4・地図の札の「一覧 ›」）。
+ */
 export type RankingQuery = FilterQueryValues & {
   readonly metric: string
   readonly order: Order
   readonly excludeLowN: boolean
+  readonly min?: number | null
+  readonly max?: number | null
+  readonly sort?: RankSort
 }
 
-/** 条件＋ページ番号 → リクエスト URL（絞っていない軸は載せない＝キャッシュが効く）。 */
-export function rankingUrl(query: RankingQuery, pageIndex: number): string {
+/** 値の範囲と近い順をクエリに足す（指定したものだけ）。 */
+function appendRangeParams(params: URLSearchParams, query: RankingQuery): void {
+  if (query.min !== undefined && query.min !== null) params.set('min', String(query.min))
+  if (query.max !== undefined && query.max !== null) params.set('max', String(query.max))
+  if (query.sort === 'distance') params.set('sort', 'distance')
+}
+
+/** 条件＋ページ番号＋1 ページの件数 → リクエスト URL（絞っていない軸は載せない＝キャッシュが効く）。 */
+export function rankingUrl(query: RankingQuery, pageIndex: number, pageSize = PAGE_SIZE): string {
   const params = new URLSearchParams({
     metric: query.metric,
     order: query.order,
-    limit: String(PAGE_SIZE),
-    offset: String(pageIndex * PAGE_SIZE),
+    limit: String(pageSize),
+    offset: String(pageIndex * pageSize),
   })
   appendFilterParams(params, query)
+  appendRangeParams(params, query)
   if (query.excludeLowN) params.set('excludeLowN', 'true')
   return `/api/ranking?${params.toString()}`
 }

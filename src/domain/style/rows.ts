@@ -34,6 +34,28 @@ export function classRows(
   }))
 }
 
+/** 駅の行に足すもの：値の添え書き（grp → 「208件・平均築31.2年」）と起点からの距離（grp → 「6.3km」）。 */
+export type StationExtras = {
+  readonly notes: ReadonlyMap<string, string>
+  readonly distances: ReadonlyMap<string, string>
+}
+
+/** 駅の行に添え書きと距離を足す（無い駅・無い項目は足さない＝使わない応答は以前と同じ形）。 */
+export function withStationExtras(
+  rows: readonly StationClassAssignment[],
+  extras: StationExtras,
+): StationClassAssignment[] {
+  return rows.map((row) => {
+    const note = extras.notes.get(row.grp)
+    const distance = extras.distances.get(row.grp)
+    return {
+      ...row,
+      ...(note === undefined ? {} : { noteJa: note }),
+      ...(distance === undefined ? {} : { distanceJa: distance }),
+    }
+  })
+}
+
 /**
  * 色分けしたエリアの名前（凡例の「どこの駅か」）。沿線は路線の駅の集合なので幅を書かない（幅によらない）。
  */

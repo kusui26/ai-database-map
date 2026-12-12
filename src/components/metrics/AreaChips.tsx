@@ -26,7 +26,8 @@ function RemoveIcon() {
   )
 }
 
-function AreaChip({ label, onRemove }: { label: string; onRemove: () => void }) {
+/** 外せるチップ（場所の条件・ランキングの値の範囲で同じ見た目）。 */
+export function AreaChip({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 py-1 pr-1 pl-2.5 text-sm text-indigo-800">
       <span className="max-w-[14rem] truncate">{label}</span>

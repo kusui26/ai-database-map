@@ -6,7 +6,9 @@
  * 住宅の検討は駅から始まり、最後は購入予定の場所のまわりを知りたくなる（計画 §1 の声 ②）。地図を右クリック（PC）・
  * 長押し（携帯）した地点について：
  *
- * 1. **近くの駅**（直線距離・近い順に 3 駅）。押すと、その駅のまわり（地価・バス停など＝駅ごとの値）を開く
+ * 1. **近くの駅**（直線距離・近い順に 3 駅）。押すと、その駅のまわり（地価・バス停など＝駅ごとの値）を開く。下に
+ *    「◆日吉をよく行く場所にする」（いちばん近い駅を起点に、中古マンションの色分けと同心円・2026-12-12・不動産 PR-4・
+ *    `docs/261210_user_feedback_real_estate.md` §5.1。地点そのものは起点にしない・D-9——ボタンの言葉が起点の駅を名乗る）
  * 2. **このまわり（ヘッダの半径）**：地点の円の人口・高齢化率・将来の人口（2026-12-09・`docs/261208_PLAN_point_area.md` §6.1）。
  *    エリアの要約と同じ共通 API（`area=point:経度,緯度@半径`）を読み、駅の値と同じ按分で数えた値を 3 行まで。「くわしく」で
  *    この地点のエリアの図を開く（推移・年齢・事業所と従業者・ほかの区域と比べる）。半径を替えたら、この段だけ読み直す
@@ -50,6 +52,7 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useChatStore } from '@/stores/chatStore'
 import { messageJaOf } from '@/lib/fetch-json'
 import { cn } from '@/lib/utils'
+import { OriginButton, ORIGIN_BUTTON_JA } from '@/components/coloring/OriginButton'
 import { useNearbyStations } from './useNearbyStations'
 import { labeledTown, useTown } from './useTown'
 
@@ -130,6 +133,18 @@ function StationRow({
   )
 }
 
+/** いちばん近い駅を、よく行く場所にする（「◆日吉をよく行く場所にする」＝起点が駅であることを言う）。 */
+function NearestOrigin({ station }: { station: NearbyStation | undefined }) {
+  if (station === undefined) return null
+  return (
+    <OriginButton
+      grp={station.grp}
+      label={`${station.stationName}を${ORIGIN_BUTTON_JA}`}
+      className="mt-1.5"
+    />
+  )
+}
+
 /** ① 近くの駅（直線距離・近い順）。 */
 function NearbySection({ point, onOpen }: { point: MapPoint; onOpen: (grp: string) => void }) {
   const { stations, isLoading, error } = useNearbyStations(point)
@@ -151,6 +166,7 @@ function NearbySection({ point, onOpen }: { point: MapPoint; onOpen: (grp: strin
               <StationRow key={station.grp} station={station} onOpen={onOpen} />
             ))}
           </ul>
+          <NearestOrigin station={stations[0]} />
           <p className={`mt-1 text-[11px] text-slate-500 ${PHRASE_WRAP_CLASS}`}>
             {NEARBY_VALUES_NOTE_JA}
           </p>

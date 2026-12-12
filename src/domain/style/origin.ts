@@ -10,8 +10,10 @@
  * - 半径を替えても上限は保つ。指標の単位の上限は、指標を替えれば意味が変わるので、指標を替える操作（エリアの図など）は上限を持ち越さない
  * - 上限の ± の刻みは、そのエリアの値の桁で決める（大手町から 30km の 70㎡換算なら 500 万円・§5.3）。刻みはエリアの段から決め、
  *   押すたびに変えない（＋ と − が行って戻る）
+ * - チャット・MCP の順位表からも同じ状態を開く（`originColoringOfRanking`・2026-12-12・PR-5・§5.1 の 3 つ目の入口）
  */
 
+import { type RankingResponse } from '@/shared/api'
 import { formatAreaRef, parseAreaRef } from '@/shared/area-ref'
 import { type StationColoring, type StationLegend } from '@/shared/area-summary'
 import { DEFAULT_ORIGIN_RADIUS_M, ORIGIN_METRIC_KEY } from '@/shared/constants'
@@ -63,6 +65,37 @@ export function withOriginRadius(coloring: StationColoring, withinM: number): St
 export function withMax(coloring: StationColoring, max: number | null): StationColoring {
   const base = { metricKey: coloring.metricKey, areas: coloring.areas }
   return max === null ? base : { ...base, max }
+}
+
+/** 順位表の絞り込みが、起点の駅から N m だけか（都道府県・会社・路線・事業者種別・市区町村・範囲のどれも無い）。 */
+function filtersOnlyNear(response: RankingResponse): boolean {
+  const { prefectures, operators, routes, routeTypes, lines, municipality, bbox } = response
+  const lists: readonly (readonly unknown[])[] = [prefectures, operators, routes, routeTypes, lines]
+  return lists.every((list) => list.length === 0) && (municipality ?? '') === '' && bbox === null
+}
+
+/** 順位表の起点と半径 → 色分けのエリアの文字列（エリアの形で言えなければ null）。 */
+function nearAreaOfRanking(response: RankingResponse): string | null {
+  const { near } = response
+  if (near === null || near.grp === '') return null
+  const area = nearArea(near.grp, near.radiusM)
+  return parseAreaRef(area).ok ? area : null
+}
+
+/**
+ * 順位表 → 地図に開く色分け（2026-12-12・不動産 PR-5・計画 §5.1・§7.1）。起点の駅から N m だけで絞り、値の範囲か近い順を使った
+ * 順位表（「会社は大手町。30km 以内で、70㎡換算 6,000 万円以下の駅を近い順に」）は、「よく行く場所にする」と同じ形の状態——同じ指標・
+ * 同じ起点と半径・同じ上限の色分け——を開く。地図に札・同心円・起点の印が出て、MCP の `render_map` も同じものを描く。
+ *
+ * ほかの絞り込みを併せた順位表は、色分けのエリアで同じ駅の集合を言えないので開かない（今までどおり上位の駅を強調する）。範囲も
+ * 近い順も無い順位表（「竹橋から 5km で地価の高い駅」）も今までどおり。色分けに下限は無い（上限だけを持ち越す）。
+ */
+export function originColoringOfRanking(response: RankingResponse): StationColoring | null {
+  if (response.bounds === undefined && response.sort !== 'distance') return null
+  if (!filtersOnlyNear(response)) return null
+  const area = nearAreaOfRanking(response)
+  if (area === null) return null
+  return withMax({ metricKey: response.metric.key, areas: [area] }, response.bounds?.max ?? null)
 }
 
 // --- 上限の ± ---------------------------------------------------------------------------------

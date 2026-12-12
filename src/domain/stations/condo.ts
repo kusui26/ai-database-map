@@ -221,16 +221,121 @@ export function condoTrendPanel(
  * AI に渡す読み方（**画面には出さない**・2026-12-11）。値は最寄駅ごとの取引の平均で、駅の周りの半径では集計していない。
  * 道具の結果に半径が無くても、AI は自分で渡した半径（`radiusM: 1000`）を「くぬぎ山駅周辺（半径1km）の…」と書いた。
  * 駅の呼び名に「駅」を足さない（「富山駅」という電停がある）。
+ *
+ * 2026-12-12（PR-5・計画 §7.1）：個々の物件の価格ではないこと、値に件数と平均築年数を添えること（D-12）、増減率の期間の長さ
+ * （チップは「2011→2026年」と年で書くので、AI は 15 年の増減を「10年前から」と言った・PR-2 の確かめ）を足した。
  */
-export function condoReadingJa(stationLabel: string): string {
+export function condoReadingJa(stationLabel: string, detail: StationDetail | null = null): string {
   const period = currentPeriodJa()
   const when = period === null ? '' : `・${period}`
-  return `中古マンションの値は、最寄駅が「${stationLabel}」の取引（徒歩15分以内${when}）の平均。答えでもそう言う。`
+  const gap = detail === null ? null : condoMeanMedianGapJa(detail)
+  return (
+    `中古マンションの値は、最寄駅が「${stationLabel}」の取引（徒歩15分以内${when}）の平均。答えでもそう言う。` +
+    `${NOT_LISTING_JA}${noteInstructionJa(detail)}増減率の期間：${condoGrowthSpansJa()}。${gap ?? ''}`
+  )
+}
+
+/** 今の値（「6,060 万円」）と、添える件数と平均築年数（「250件・平均築25.7年」・推移の図の今の値の印と同じ言い方）。値の無い駅は null。 */
+function currentValueNoteJa(
+  detail: StationDetail | null,
+): { readonly valueJa: string; readonly noteJa: string } | null {
+  const price = detail === null ? undefined : pointOf(detail, CONDO_KEYS.price)
+  if (detail === null || price === undefined || price.value === null) return null
+  const count = valueOf(detail, CONDO_KEYS.count)
+  const noteJa = countAgeJa(count, valueOf(detail, CONDO_KEYS.age), price.flagged)
+  if (noteJa === undefined) return null
+  return { valueJa: formatWithUnit(price.value, MAN_YEN.format, MAN_YEN.unit), noteJa }
+}
+
+/**
+ * 件数と平均築年数の添え方（2026-12-12・PR-5）。「値には件数と平均築年数を添える」とだけ書いた版は、本物の Gemini が平均築年数だけを
+ * 添えて件数を落とした（A/B の 1 組目）。住所の断り方（2026-12-06）と同じく、添える文字そのもの（「（250件・平均築25.7年）」）と
+ * 置き場所を渡す。置き場所は今の値の文（「値を言う最初の文」の版は、推移の問いで増減率の文に添えた——件数と築年数は今の窓のもので、
+ * 増減率のものではない・A/B の 2・3 組目）。推移の問いでも今の値を言わせる（言わせない版は、推移の答えが件数にも築年数にも触れ
+ * なかった・計画 §7.1）。値の無い駅は前の言い方。
+ */
+function noteInstructionJa(detail: StationDetail | null): string {
+  const current = currentValueNoteJa(detail)
+  return current === null
+    ? '値には件数と平均築年数を添える。'
+    : `答えでは今の値（${current.valueJa}）も言い、その文に「（${current.noteJa}）」と括弧で添える（平均は築年数で動く。増減率の文には添えない）。`
+}
+
+/**
+ * 平均と中央値が大きく違うとみなす差（中央値に対する割合・%）。値のある 2,502 駅の差の中央は +2.1%、15% 以上は 13%（320 駅・
+ * 2026-12-12 に `data/derived/station_condo.csv` で数えた）。比べるのは**言う数**（整数に丸めた %）——割り算の端数（5,750 ÷ 5,000 − 1 は
+ * 0.1499…）で、言う数が 15% なのに言わない駅を作らない。
+ */
+const MEAN_MEDIAN_GAP_PERCENT = 15
+
+/**
+ * 平均と中央値の差が大きい駅の読み方（AI に渡す・**画面には出さない**・2026-12-12・PR-5・計画 §7.1「平均と中央値の差が大きい駅は、
+ * そう言う」）。差が 15% 以上のときだけ「平均（6,900 万円）は中央値（5,800 万円）より 19% 高い——一部の高い取引が平均を引き上げて
+ * いる」。差の小さい駅・どちらかの値が無い駅は null（読み方は前のまま）。
+ */
+export function condoMeanMedianGapJa(detail: StationDetail): string | null {
+  const mean = valueOf(detail, CONDO_KEYS.price)
+  const median = valueOf(detail, CONDO_KEYS.median)
+  if (mean === null || median === null || median <= 0) return null
+  const percent = Math.round(Math.abs(mean / median - 1) * 100)
+  if (percent < MEAN_MEDIAN_GAP_PERCENT) return null
+  const [direction, cause] =
+    mean > median
+      ? ['高い', '一部の高い取引が平均を引き上げている']
+      : ['低い', '一部の安い取引が平均を引き下げている']
+  const man = (value: number): string => formatWithUnit(value, MAN_YEN.format, MAN_YEN.unit)
+  return `平均（${man(mean)}）は中央値（${man(median)}）より ${percent}% ${direction}——${cause}。答えでもそう言う。`
+}
+
+/** 個々の物件の価格ではないこと（AI に渡す読み方の 1 文）。 */
+const NOT_LISTING_JA = '個々の物件・売り出しの価格ではない。'
+
+/** 順位の読み方の材料：添え方の例（「荒川区役所前 5,780 万円（17件・平均築21.4年）」・先頭の行）と、安い順か。 */
+export type CondoRankingReading = {
+  readonly exampleJa: string | null
+  readonly cheapFirst: boolean
+}
+
+/**
+ * 順位の道具に渡す読み方（70㎡換算の順位だけ・**画面には出さない**・2026-12-12・PR-5・計画 §7.1・D-12）。行ごとの件数と平均築年数は
+ * 行の `note`（共通 API の `noteJa`）。添え方は先頭の行の例で渡す（言い方だけでは、A/B の 1 組目で件数も築年数も添えなかった）。
+ * 安い順は、上位に古い物件の取引が多い駅が来やすい（§3.6）——先頭の駅を例の形で書かせ（平均築年数が答えに出る）、そのことを一言
+ * 添えさせる（「上位の駅の平均築年数にも触れる」の版は、3 組のうち 1 組しか築年数に触れなかった）。
+ */
+export function condoRankingReadingJa(
+  reading: CondoRankingReading = { exampleJa: null, cheapFirst: false },
+): string {
+  const period = currentPeriodJa()
+  const when = period === null ? '' : `・${period}`
+  const attach =
+    reading.exampleJa === null
+      ? '値を言うときは、行の note（件数・平均築年数）も添える。'
+      : `駅の値を言うときは、その行の note を括弧で添える（例「${reading.exampleJa}」）。`
+  const cheap = reading.cheapFirst
+    ? '安い順の答えには、先頭の駅を例の形で書き、古い物件の取引が多い駅は安く出ることを一言添える。'
+    : ''
+  return (
+    `値は、各駅を最寄駅とする中古マンションの取引（徒歩15分以内${when}）を 70㎡に換算した平均。${NOT_LISTING_JA}` +
+    `${attach}${cheap}`
+  )
 }
 
 /** 期間の言い方（カタログの今の値の項目が持つ・「2024年7月〜2026年6月」）。 */
 function currentPeriodJa(): string | null {
   return getEntry(CONDO_KEYS.price)?.periodJa ?? null
+}
+
+/** 増減率の期間の長さと年（「5 年＝2021→2026年、10 年＝2016→2026年、15 年＝2011→2026年」・カタログの増減率の項目から）。 */
+export function condoGrowthSpansJa(): string {
+  return entries
+    .flatMap((entry) =>
+      entry.baseMetric === GROWTH_FAMILY && entry.year !== null && entry.yearBase !== null
+        ? [{ year: entry.year, base: entry.yearBase }]
+        : [],
+    )
+    .sort((a, b) => b.base - a.base)
+    .map(({ year, base }) => `${year - base} 年＝${base}→${year}年`)
+    .join('、')
 }
 
 /** 単位つきの行（値が無ければ出さない）。 */

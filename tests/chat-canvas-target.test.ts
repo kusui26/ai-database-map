@@ -129,6 +129,25 @@ describe('canvasTargetOf（キャンバスに出す対象・260802）', () => {
     expect(canvasTargetOf([message])?.promotion.kind).toBe('ranking')
   })
 
+  it('地図に「よく行く場所」の色分けを開いた順位表（mapFirst）は開かない——キャンバスが起点・同心円・札の地図を覆う（2026-12-12・不動産 PR-5）', () => {
+    const origin: RankingPromotion = {
+      ...rankingPromotion,
+      metricKey: 'condo70',
+      near: { grp: '大手町#1', radiusM: 30_000 },
+      min: null,
+      max: 6000,
+      sort: 'distance',
+      mapFirst: true,
+    }
+    expect(canvasTargetOf([assistant('a1', [ranking], [origin])])).toBeNull()
+    // 同じ答えに散布もあれば、散布は開く（地図が主役なのは順位表の方だけ）
+    const both = assistant('a1', [ranking, scatter], [origin, scatterPromotion()])
+    expect(canvasTargetOf([both])?.promotion.kind).toBe('scatter')
+    // 印の無い範囲・近い順の順位表（ほかの絞り込みつき）は今までどおり開く
+    const { mapFirst: _shown, ...ranged } = origin
+    expect(canvasTargetOf([assistant('a1', [ranking], [ranged])])?.promotion).toEqual(ranged)
+  })
+
   it('直近のアシスタント応答を見る（そのあとユーザー発言が来ても変わらない）', () => {
     const first = assistant('a1', [ranking], [rankingPromotion])
     const before = canvasTargetOf([first])

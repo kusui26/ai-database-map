@@ -285,9 +285,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('93 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(93)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(93)
+  it('101 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(101)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(101)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -325,6 +325,13 @@ describe('EVAL_CASES', () => {
       'point-named-station',
       'point-town',
       'point-other-station',
+      'condo-detail',
+      'condo-near-max',
+      'condo-cheap-yokohama',
+      'condo-compare',
+      'condo-travel-time',
+      'condo-rent',
+      'condo-trend',
     ])
     for (const testCase of withViewport) {
       expect(viewportFromTuple(testCase.bbox ?? []), testCase.id).not.toBeNull()

@@ -12,12 +12,8 @@ import { describe, expect, it } from 'vitest'
 import { coloredStationLinesJa, coloredStations } from '@/domain/style/coloring'
 import { type StationClassesResponse } from '@/shared/area-summary'
 import { destinationPoint } from '@/shared/geodesic'
-import {
-  ORIGIN_FILL,
-  originDiamondImage,
-  ringFeatures,
-  ringsBounds,
-} from '@/components/map/ringsSource'
+import { originDiamondImage, ringFeatures } from '@/components/map/ringsSource'
+import { ORIGIN_FILL, ringsBounds } from '@/domain/style/rings'
 import { nearListFigure, nearListUrl } from '@/components/coloring/useNearList'
 import { nearListHeadingJa } from '@/components/coloring/OriginList'
 import { radiusOptions } from '@/components/coloring/OriginConditions'

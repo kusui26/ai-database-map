@@ -16,7 +16,7 @@
 import { getEntry, isRankableKey, rankableEntries, type CatalogEntry } from '@/shared/catalog'
 import { RADII_M, radiusLabel } from '@/shared/constants'
 import { FUTURE_LEAD_YEAR } from '@/domain/area-summary/totals'
-import { baseMetricLabel } from '@/domain/metrics'
+import { baseMetricLabel, withoutYearLabels } from '@/domain/metrics'
 
 /** 半径未指定時の既定（アプリ UI の既定と一致）。 */
 const DEFAULT_RADIUS_M = 1000
@@ -350,14 +350,25 @@ function ignoredSpecNote(entry: CatalogEntry, spec: MetricSpec): string | null {
   return `指定キーを優先し半径${radiusLabel(entry.radiusM)}で集計（指定の${radiusLabel(radius)}は未使用）`
 }
 
-/** 年ペアの一覧（エラー時のヒント用）。 */
-function yearHints(entries: readonly CatalogEntry[]): string {
+/**
+ * 使える年の案内（エラー時のヒント用）。年を持たない値（バス停の数・コロナ前後の増減率）は年の欄に入れず、言い方と
+ * 指定のしかたを添える——以前は年の欄に「null」「2010→null」と書いていた（2026-12-13）。
+ */
+function yearHint(entries: readonly CatalogEntry[]): string {
   const pairs = new Set(
-    entries.map((entry) =>
-      entry.yearBase === null ? `${entry.year}` : `${entry.yearBase}→${entry.year}`,
-    ),
+    entries.flatMap((entry) => {
+      if (entry.year === null) return []
+      return [entry.yearBase === null ? `${entry.year}` : `${entry.yearBase}→${entry.year}`]
+    }),
   )
-  return [...pairs].slice(0, MAX_HINTS).join('・')
+  const undated = withoutYearLabels(entries)
+  const parts = [
+    ...(pairs.size > 0 ? [`利用できる年: ${[...pairs].slice(0, MAX_HINTS).join('・')}`] : []),
+    ...(undated.length > 0
+      ? [`年を持たない値（年を付けずにキーで指定）: ${undated.join('・')}`]
+      : []),
+  ]
+  return parts.join('。')
 }
 
 /**
@@ -408,7 +419,7 @@ export function resolveMetricKey(spec: MetricSpec): MetricResolution {
   if (byYear.length === 0) {
     return failure(
       `指定した年の指標がありません: ${raw}（${years.join('・')}）`,
-      `利用できる年: ${yearHints(family)}`,
+      yearHint(family),
       family.slice(0, MAX_HINTS).map((entry) => entry.key),
     )
   }

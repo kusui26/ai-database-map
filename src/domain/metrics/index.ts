@@ -17,22 +17,45 @@ const YEAR_SUFFIX: Readonly<Partial<Record<Category, string>>> = {
   sales: '年調査',
 }
 
+/** 終点の年が無い値（今のデータ・バス停の数）の言い方。 */
+const CURRENT_JA = '現行'
+
 /**
- * いつの値か（「2020年」「2015→2020年」「2020→2040年・R6推計」「2025年度」「2021年調査」「現行」）。
+ * いつの値か（「2020年」「2015→2020年」「2020→2040年・R6推計」「2025年度」「2021年調査」「現行」「2010→現行」）。
  * 駅周辺のプロフィール（B4）とエリア要約の駅の分布（B5b）が同じ言い方で書く。
- * 年だけで言えない値（中古マンションの 2 年分の取引・2026-12-10）は、カタログの `periodJa`（「2024年7月〜2026年6月」）。
+ * 年だけで言えない値（中古マンションの 2 年分の取引・2026-12-10、コロナ前後の増減率・2026-12-13）は、カタログの
+ * `periodJa`（「2024年7月〜2026年6月」「原則2019→2024年」）。年の無いほかの値は今のデータ（起点があれば「2010→現行」）。
  */
 export function periodOf(entry: CatalogEntry): string {
   if (entry.periodJa !== null) return entry.periodJa
+  if (entry.year === null) {
+    return entry.yearBase === null ? CURRENT_JA : `${entry.yearBase}→${CURRENT_JA}`
+  }
   const suffix = YEAR_SUFFIX[entry.category] ?? '年'
   const vintage = entry.vintage === null ? '' : `・${vintageLabel(entry.vintage)}`
-  if (entry.year === null) return '現行'
   const span = entry.yearBase === null ? `${entry.year}` : `${entry.yearBase}→${entry.year}`
   return `${span}${suffix}${vintage}`
 }
 
+/**
+ * 年を持たない値の言い方（指標の誤りの案内とカタログの要約が使う・2026-12-13）。entries は 1 つのファミリの項目。
+ * 年でも選べるファミリ（`pax_rate`）では、ファミリ名と年では届かないので、キーを添える（「rate_covid（原則2019→2024年）」）。
+ * 年を持たない値が無ければ空。
+ */
+export function withoutYearLabels(entries: readonly CatalogEntry[]): readonly string[] {
+  const undated = entries.filter((entry) => entry.year === null)
+  const keyed = undated.length < entries.length
+  const labels = undated.map((entry) =>
+    keyed ? `${entry.key}（${periodOf(entry)}）` : periodOf(entry),
+  )
+  return [...new Set(labels)]
+}
+
 /** 指標の変種ラベル（年・期間・推計時点。**半径は含めない**＝半径は別セレクタ・P6c）。 */
 export function variantLabel(entry: CatalogEntry): string {
+  // 年の無い値（バス停・コロナ前後の増減率）は、ピッカの選択肢に指標名を出す（rate_covid が periodJa を持った
+  // 2026-12-13 の後も、画面の選択肢は前と同じ）
+  if (entry.year === null) return entry.labelJa
   if (entry.periodJa !== null) return entry.periodJa
   const parts: string[] = []
   if (entry.vintage !== null) parts.push(vintageLabel(entry.vintage))

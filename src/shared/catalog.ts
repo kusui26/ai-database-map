@@ -74,8 +74,9 @@ export const catalogEntrySchema = z.object({
   source: z.string(),
   license: z.string(),
   /**
-   * いつの値か（年だけで言えない値の言い方・「2024年7月〜2026年6月」）。中古マンション（2026-12-10）だけが持つ。
-   * ほかの項目の JSON には書かない（既定 null＝年から言う・`domain/metrics` の `periodOf`）。
+   * いつの値か（年だけで言えない値の言い方・「2024年7月〜2026年6月」「原則2019→2024年」）。中古マンション（2026-12-10）と
+   * コロナ前後の増減率 rate_covid（2026-12-13）だけが持つ。ほかの項目の JSON には書かない（既定 null＝年から言う・
+   * `domain/metrics` の `periodOf`。年の無いバス停の数は「現行」、増減率は「2010→現行」）。
    */
   periodJa: z.string().nullable().default(null),
 })

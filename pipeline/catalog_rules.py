@@ -201,8 +201,9 @@ class CatalogEntry:
     higherIsBetter: bool | None  # 用途（鉄道/出店/住宅）で反転するため既定 null
     source: str
     license: str
-    #: いつの値か（年だけで言えない値の言い方・「2024年7月〜2026年6月」）。中古マンション（2026-12-10）だけが持ち、
-    #: ほかの項目では JSON に書かない（`entry_to_dict`・既存の項目の JSON は変わらない）。
+    #: いつの値か（年だけで言えない値の言い方・「2024年7月〜2026年6月」）。中古マンション（2026-12-10）と、コロナ前後の
+    #: 増減率 rate_covid（2026-12-13）だけが持ち、ほかの項目では JSON に書かない（`entry_to_dict`・既存の項目の JSON は
+    #: 変わらない）。年の無い値でも、バス停の数（現行）と増減率（2010→現行）は年から言える（`domain/metrics` の `periodOf`）。
     periodJa: str | None = None
 
 
@@ -415,8 +416,12 @@ def build_entry(col: str) -> CatalogEntry:
         # 束ねており、そのままだと新宿・横浜・新横浜のような大駅が「低分母」の名目で
         # 消えてしまう（docs/260731_reliability_flag_semantics.md）。被覆・参照年は
         # 値そのものを損なわない（basket 内で like-for-like）ためバッジで注意を促す。
+        # 年（year・yearBase）では言えない値：社ごとにコロナ前（2017〜2019 年の最新）→後（2023〜2024 年の最新）で、
+        # 実質 2019→2024 年に揃う（docs/passenger_aggregation.md §6.2）。年が無いと「現行」と読まれ、指標の誤りの
+        # 案内には「null」と出ていたので、いつの値かを言い方で持たせる（2026-12-13）。
         return _make(col, "pax_rate", "growth", "passenger", "乗降客数 コロナ前後増減率",
-                     "%", "percent1", flag="flag_covid_lown", notice="flag_covid")
+                     "%", "percent1", flag="flag_covid_lown", notice="flag_covid",
+                     periodJa="原則2019→2024年")
     # 乗降の信頼性フラグ（他の lowbase/lown と同じ flag 種別メトリクス。rankable=False）。
     # rate_yoy/rate_covid の reliabilityFlagKey が指す先＝除外/バッジがこの値で機能する。
     if col == "flag_yoy":

@@ -232,10 +232,11 @@ def main() -> int:
     bad_rank = [e["key"] for e in entries if e["kind"] == "flag" and e["rankable"]]
     check(not bad_rank, "flag エントリは rankable=false", f"{bad_rank[:3]}")
 
-    # 8. growth は yearBase を持つ（コロナ前後比のみ例外）
+    # 8. growth は起点（yearBase）か、いつの値かの言い方（periodJa）を持つ。起点も言い方も無い増減率は、
+    #    いつからいつまでかを誰も言えない（コロナ前後比は periodJa を持つ・2026-12-13 に名指しの例外をやめた）
     bad_growth = [e["key"] for e in entries
-                  if e["kind"] == "growth" and e["yearBase"] is None and e["key"] != "rate_covid"]
-    check(not bad_growth, "growth は yearBase を持つ（rate_covid 除く）", f"{bad_growth[:3]}")
+                  if e["kind"] == "growth" and e["yearBase"] is None and e.get("periodJa") is None]
+    check(not bad_growth, "growth は yearBase か periodJa を持つ", f"{bad_growth[:3]}")
 
     # 9. 将来推計は vintage（2018/2024）を持つ
     bad_vintage = [e["key"] for e in entries
@@ -263,8 +264,12 @@ def main() -> int:
     check(first_condo == EXPECTED_ENTRY_TOTAL - EXPECTED_CATEGORY_COUNTS["condo"]
           and all(e["category"] == "condo" for e in entries[first_condo:]),
           "中古マンションの列はカタログの末尾（ほかの id が動かない）", f"先頭 {first_condo}")
-    no_period = [e["key"] for e in entries if e["category"] != "condo" and "periodJa" in e]
-    check(not no_period, "期間の言い方（periodJa）は中古マンションの項目だけ", f"{no_period[:3]}")
+    # 期間の言い方（periodJa）は、年から言えない値だけが持つ：中古マンション（2 年分の取引の窓）と、起点も終点の年も
+    # 無い増減率（コロナ前後比・2026-12-13）。ほかは年から言う（`domain/metrics` の `periodOf`）
+    stray_period = [e["key"] for e in entries if "periodJa" in e and e["category"] != "condo"
+                    and not (e["kind"] == "growth" and e["year"] is None and e["yearBase"] is None)]
+    check(not stray_period, "期間の言い方（periodJa）は年から言えない値だけ（中古マンション・年の無い増減率）",
+          f"{stray_period[:3]}")
 
     # --- 出力 ---
     passed = sum(1 for ok, _, _ in results if ok)

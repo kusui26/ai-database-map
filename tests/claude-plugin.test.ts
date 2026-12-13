@@ -429,6 +429,23 @@ describe('スキルの互換性（claude.ai / Cowork でハードエラーにし
     expect(recommendation).toContain('路線ごとに呼び直さない')
   })
 
+  // 2026-12-13（0.8.28）：0.8.25 で型と住まいのレシピは「build_dataset の stations で足りる」にしたが、コマンド
+  // （/demand・/recommend・/market）と CSV の作法の手順は、list_stations を先に呼ぶままだった。データセットを必ず作る
+  // 手順では、list_stations を書くところに「先に呼ばなくてよい」か「同じセレクタ」を並べる。
+  it('データセットを作るコマンドと CSV の作法も、対象集合は build_dataset の stations で（list_stations を先に呼ばない）', () => {
+    for (const name of ['demand', 'recommend', 'market', 'analyze-csv']) {
+      const skill = readFileSync(`${ROOT}/skills/${name}/SKILL.md`, 'utf-8')
+      expect(skill, name).toContain('`list_stations` を先に呼ばなくてよい')
+    }
+    for (const name of ['demand', 'recommend', 'market', 'market-analysis', 'analyze-csv']) {
+      const skill = readFileSync(`${ROOT}/skills/${name}/SKILL.md`, 'utf-8')
+      const firstCalls = [...skill.matchAll(/`list_stations`(.{0,12})/gu)]
+        .map((match) => match[0])
+        .filter((mention) => !/を先に呼ばなくてよい|と同じセレクタ/u.test(mention))
+      expect(firstCalls, name).toEqual([])
+    }
+  })
+
   // 2026-12-13（0.8.26）：限界の節で「ダイヤを持っていない」を 6 回中 3 回書き落とした（main でも同じ・2 回は j_scope の
   // 不合格）。「乗降≠断面」と同じく、そのまま使う 1 文と置き場所（限界の最初の行）で渡す。
   it('輸送計画の限界の最初の行は、ダイヤ・断面・混雑・時間帯を並べた推奨文をそのまま使う', () => {
@@ -496,6 +513,49 @@ describe('スキルの互換性（claude.ai / Cowork でハードエラーにし
     expect(skill).toContain('昼間')
     expect(skill).toContain('店舗数そのものではない')
     expect(skill).toContain('出典')
+  })
+
+  // 2026-12-13（0.8.28）：売上の限界で「2021 年調査＝2020 年の売上」を書き落とした（黄金テストの j_estimated・0.8.24〜
+  // 0.8.26 の 9 回で 2 回。按分とコロナには触れても、調査年と売上の年の対応が抜けた）。輸送計画と同じく、そのまま使う
+  // 1 文と置き場所（限界の最初の行）で渡す。年はカタログの売上の調査年から作る（調査が替われば、ここで気づく）。
+  it('商圏分析の限界の最初の行は、調査年と売上の年（コロナ）・按分推計を並べた推奨文をそのまま使う', () => {
+    const skill = readFileSync(`${ROOT}/skills/market-analysis/SKILL.md`, 'utf-8')
+    const surveyYear = Math.max(
+      ...entries.flatMap((entry) =>
+        entry.category === 'sales' && entry.kind === 'level' && entry.year !== null
+          ? [entry.year]
+          : [],
+      ),
+    )
+    expect(skill).toContain('限界の最初の行に**この推奨文をそのまま**使う：')
+    expect(skill).toContain(
+      `「売上は経済センサスの ${surveyYear} 年調査＝${surveyYear - 1} 年の売上（コロナの影響を受けた年）で、市区町村の売上を従業者数で按分した推計（実測ではない）」`,
+    )
+    // カタログのラベル（道具の返り値）と同じ言い方
+    const labels = entries
+      .filter(
+        (entry) =>
+          entry.category === 'sales' && entry.year === surveyYear && entry.kind === 'level',
+      )
+      .map((entry) => entry.labelJa)
+    expect(labels.length).toBeGreaterThan(0)
+    expect(
+      labels.every((label) => label.includes(`${surveyYear}年調査＝${surveyYear - 1}年の売上`)),
+    ).toBe(true)
+    const command = readFileSync(`${ROOT}/skills/market/SKILL.md`, 'utf-8')
+    expect(command).toContain('最初の行は方法論の推奨文をそのまま')
+  })
+
+  // 2026-12-13（0.8.28）：比較表はあるのに、駅によって弱みが書かれていなかった（j_compare・9 回で 2 回・表の太字や ⚠
+  // だけ）。住まいの上位 5 駅と同じく、1 駅 1 行の形で渡す。
+  it('商圏分析の答えは、候補駅を 1 駅 1 行（強みと弱み）で書き、重視軸の話はそのあと', () => {
+    const skill = readFileSync(`${ROOT}/skills/market-analysis/SKILL.md`, 'utf-8')
+    expect(skill).toContain('比較表のすぐあとに、**候補駅を 1 駅 1 行**で書く')
+    expect(skill).toContain('- **◯◯駅**——強み：◯◯（値・単位）。弱み：◯◯（値・単位）')
+    expect(skill).toContain('弱みは各駅に 1 つ以上')
+    expect(skill).toContain('この行の**あと**に書く')
+    const command = readFileSync(`${ROOT}/skills/market/SKILL.md`, 'utf-8')
+    expect(command).toContain('候補駅を 1 駅 1 行（強み・弱み')
   })
 
   it('災害の言い方の核（安全と言わない・限界を削らない）がスキルに明文化されている', () => {

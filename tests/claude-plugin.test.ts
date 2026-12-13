@@ -440,7 +440,7 @@ describe('スキルの互換性（claude.ai / Cowork でハードエラーにし
   })
 
   // 2026-12-13（0.8.26）：乗降客数は駅の全社の合計なのに、会社の手がかりが無く、乗換駅を見分けようと 1 駅ずつ
-  // get_station_detail を呼んでいた（6 回中 5 回・1 回に 5〜9 駅）。会社は CSV の operators 列にある。
+  // get_station_detail を呼んでいた（6 回中 5 回・1 回に 6〜9 駅）。会社は CSV の operators 列にある。
   it('乗降客数は駅の全社の合計で、会社は CSV の operators 列で見分ける（詳細を駅ごとに引かない）', () => {
     const transport = readFileSync(`${ROOT}/skills/transport-planning/SKILL.md`, 'utf-8')
     expect(transport).toContain('**乗降客数は駅にある全社・全路線の合計**')

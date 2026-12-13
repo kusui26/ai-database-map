@@ -357,7 +357,7 @@ describe('buildDatasetCsv（欠損の非対称と引用）', () => {
 
 /**
  * 乗降客数は駅にある全社・全路線の合計（2026-12-13・プラグイン 0.8.26）。それを言わずにいたら、沿線の需要を見るモデルは
- * 乗換駅を見分けようと駅ごとに詳細を引いた（東急東横線で 6 回中 5 回・1 回に 5〜9 駅）。会社は CSV の operators 列にある。
+ * 乗換駅を見分けようと駅ごとに詳細を引いた（東急東横線で 6 回中 5 回・1 回に 6〜9 駅）。会社は CSV の operators 列にある。
  */
 describe('passengerColumnNotes（乗降客数は駅の全社の合計・会社は operators 列）', () => {
   function columnsOf(metrics: readonly string[]): readonly DatasetColumn[] {

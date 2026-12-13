@@ -102,11 +102,13 @@ describe('catalog-digest（カタログ駆動）', () => {
         const detail = baseMetricDetail(base.baseMetric)
         expect(base.years, base.baseMetric).toEqual(detail.years)
         expect(base.vintages, base.baseMetric).toEqual(detail.vintages)
+        expect(base.withoutYear, base.baseMetric).toEqual(detail.withoutYear)
       }
     }
-    // 年の無い指標（バス）は空
+    // 年の無い指標（バス）は年の欄が空で、いつの値かは withoutYear に言う（以前は何も言わなかった・2026-12-13）
     const bus = categoryDigests().find((digest) => digest.category === 'bus')
     expect(bus?.baseMetrics.every((base) => base.years.length === 0)).toBe(true)
+    expect(bus?.baseMetrics.every((base) => (base.withoutYear?.length ?? 0) > 0)).toBe(true)
   })
 
   it('カテゴリの応答は小さいまま（変種を列挙しない・どのカテゴリも 2,000 字未満）・無指定の一覧には年を載せない', () => {

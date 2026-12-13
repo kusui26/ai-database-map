@@ -287,10 +287,18 @@ describe('中古マンションの項目', () => {
     ])
   })
 
-  it('期間の言い方（periodJa）は中古マンションの項目だけが持つ（増減率は年の組で言う）', () => {
+  it('期間の言い方（periodJa）は年から言えない値だけが持つ（中古マンションと年の無い増減率。ほかは年の組で言う）', () => {
+    // 起点も終点の年も無い増減率（コロナ前後の増減率）は、言い方が無いと「現行」「null」と読まれた（2026-12-13）
+    const undatedGrowth = entries.filter(
+      (entry) => entry.kind === 'growth' && entry.year === null && entry.yearBase === null,
+    )
+    expect(undatedGrowth.map((entry) => entry.key)).toEqual(['rate_covid'])
     expect(
-      entries.filter((entry) => entry.category !== 'condo' && entry.periodJa !== null),
-    ).toEqual([])
+      entries
+        .filter((entry) => entry.category !== 'condo' && entry.periodJa !== null)
+        .map((entry) => entry.key),
+    ).toEqual(undatedGrowth.map((entry) => entry.key))
+    expect(requireEntry('rate_covid').periodJa).toBe('原則2019→2024年')
     for (const entry of condo) {
       if (entry.kind === 'growth' || entry.baseMetric === 'condo70_gr_lown') {
         expect(entry.periodJa, entry.key).toBeNull()

@@ -408,7 +408,8 @@
       "rankable": true,
       "higherIsBetter": null,
       "source": "国土数値情報「駅別乗降客数」(S12-25)",
-      "license": "CC BY 4.0 相当（国土数値情報 利用約款・出典明記で商用可）"
+      "license": "CC BY 4.0 相当（国土数値情報 利用約款・出典明記で商用可）",
+      "periodJa": "原則2019→2024年"
     },
     {
       "key": "flag_covid",

@@ -8,7 +8,7 @@
 
 import { type CatalogEntry, rankableForCategory } from '@/shared/catalog'
 import { CATEGORIES, CATEGORY_LABELS_JA, type Category } from '@/shared/constants'
-import { baseMetricLabel } from '@/domain/metrics'
+import { baseMetricLabel, withoutYearLabels } from '@/domain/metrics'
 import { defaultKeyForBaseMetric } from './metric-resolver'
 
 /**
@@ -25,10 +25,12 @@ export type BaseMetricDetail = {
   readonly variantCount: number
   /** 対応する集約半径（m・昇順）。空＝半径に依存しない指標。 */
   readonly radii: readonly number[]
-  /** 対象年（増減率は `2015→2020` 形式）。 */
+  /** 対象年（増減率は `2015→2020` 形式）。年を持たない値は入れない（`withoutYear`）。 */
   readonly years: readonly string[]
   /** 将来推計の推計時点（2024=R6 / 2018=H30）。無い指標では省略。 */
   readonly vintages?: readonly number[]
+  /** 年を持たない値（「現行」「2010→現行」「rate_covid（原則2019→2024年）」）。年を付けずに指定する。無い指標では省略。 */
+  readonly withoutYear?: readonly string[]
   /** 既定で選ばれるキー（rank/compare に metric として渡せる）。 */
   readonly defaultKey: string | null
   readonly unit: string | null
@@ -46,10 +48,12 @@ export type BaseMetricDigest = {
   readonly labelJa: string
   readonly exampleKey: string
   readonly radii: readonly number[]
-  /** 対象年（増減率は `2020→2030` 形式・ファミリの詳細と同じ）。空＝年の無い指標。 */
+  /** 対象年（増減率は `2020→2030` 形式・ファミリの詳細と同じ）。年を持たない値は `withoutYear`。 */
   readonly years: readonly string[]
   /** 将来推計の推計時点（キーの最初の年・2024=R6 / 2018=H30）。無い指標では省略。 */
   readonly vintages?: readonly number[]
+  /** 年を持たない値（ファミリの詳細と同じ）。無い指標では省略。 */
+  readonly withoutYear?: readonly string[]
 }
 
 /** カテゴリの要約（rankable な baseMetric の一覧）。 */
@@ -88,7 +92,6 @@ function baseMetricsFor(category: Category): BaseMetricDigest[] {
   return [...groups.entries()].flatMap(([baseMetric, entries]) => {
     const example = entries[0]
     if (example === undefined) return []
-    const vintages = vintagesOf(entries)
     return [
       {
         baseMetric,
@@ -96,7 +99,7 @@ function baseMetricsFor(category: Category): BaseMetricDigest[] {
         exampleKey: defaultKeyForBaseMetric(baseMetric) ?? example.key,
         radii: radiiOf(entries),
         years: yearsOf(entries),
-        ...(vintages.length > 0 ? { vintages } : {}),
+        ...optionalPeriodFields(entries),
       },
     ]
   })
@@ -138,20 +141,35 @@ function vintagesOf(entries: readonly CatalogEntry[]): number[] {
 }
 
 /**
+ * 無い指標では省く欄（推計時点・年を持たない値）。要約と詳細が同じ値を返す。年を持たない値は、以前は年の欄から黙って
+ * 落ちていた（バス停の数は `years: []`、コロナ前後の増減率は 2023→2024 年だけ・2026-12-13）。
+ */
+function optionalPeriodFields(entries: readonly CatalogEntry[]): {
+  readonly vintages?: readonly number[]
+  readonly withoutYear?: readonly string[]
+} {
+  const vintages = vintagesOf(entries)
+  const withoutYear = withoutYearLabels(entries)
+  return {
+    ...(vintages.length > 0 ? { vintages } : {}),
+    ...(withoutYear.length > 0 ? { withoutYear } : {}),
+  }
+}
+
+/**
  * baseMetric の詳細（**畳み込み済み**：半径一覧 × 年一覧 ＋ 既定キー）。
  * 変種の全列挙をやめ、返却量を数百バイト規模に抑える（§8 の決定 4）。
  */
 export function baseMetricDetail(baseMetric: string): BaseMetricDetail {
   const entries = entriesForBaseMetric(baseMetric)
   const head = entries[0]
-  const vintages = vintagesOf(entries)
   return {
     baseMetric,
     labelJa: baseMetricLabel(baseMetric),
     variantCount: entries.length,
     radii: radiiOf(entries),
     years: yearsOf(entries),
-    ...(vintages.length > 0 ? { vintages } : {}),
+    ...optionalPeriodFields(entries),
     defaultKey: defaultKeyForBaseMetric(baseMetric),
     unit: head?.unit ?? null,
     usage: `rankStations / compareGrowth には metric="${baseMetric}" と radiusM（必要なら year）を渡せばよい。キーを組み立てる必要はない。`,

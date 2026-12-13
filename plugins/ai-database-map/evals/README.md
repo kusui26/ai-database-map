@@ -15,6 +15,11 @@ claude plugin eval . --runs 5 --threshold 1.0
 ケースはこのディレクトリの公式フォーマット（`case.yaml`＋`graders/*.md`）で書いてある。
 アカウントで plugin eval が有効化されていれば、そのまま動く。
 
+> ⚠ 2026-12-13（CLI 2.1.346）：今の CLI では、`context.history_file` を使うケース（`golden-yokohama-full`・
+> `golden-yokohama-canvas`・`golden-toyoko-demand`・`golden-cafe-market`）が読み込めない（「`context.history_file`
+> requires `execution.prompt`」）。`--allow-tools` も `mcp__*` を受けず、道具の名前を並べる必要がある。直すまでは
+> B のローカルランナーを使う。
+
 ### B. ローカルランナー（early access 未有効の間の代替・同じ判定基準）
 
 ```bash

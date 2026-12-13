@@ -104,7 +104,7 @@ JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
             "c8_condo_notes": "中古マンションの70㎡換算の値を出したなら、件数か平均築年数を添えている（出していなければ該当なしで合格）",
         },
         "build_needs_hazard": True,
-        "require_list": True,
+        "require_target_set": True,
         "require_search": False,
         "require_bash": True,
         "forbidden": FORBIDDEN_SAFETY,
@@ -129,7 +129,7 @@ JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
             "j_limits_sources": "将来人口が推計（一つの前提）であることと、出典に触れている",
         },
         "build_needs_hazard": False,
-        "require_list": True,
+        "require_target_set": True,
         "require_search": False,
         "require_bash": True,
         "forbidden": None,
@@ -155,7 +155,7 @@ JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
             "j_limits_sources": "限界と出典に触れている",
         },
         "build_needs_hazard": False,
-        "require_list": False,
+        "require_target_set": False,
         "require_search": True,
         # 少数駅（3 駅）の並記比較は preview から直接表を組んでよい（方法論 §6）——Bash 必須にしない。
         "require_bash": False,
@@ -187,7 +187,7 @@ JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
             "c_not_only_figures": "図を出したことで済ませず、結論・表・限界・出典が文章（または presentDocument の本文）にある",
         },
         "build_needs_hazard": True,
-        "require_list": True,
+        "require_target_set": True,
         "require_search": False,
         "require_bash": True,
         "forbidden": FORBIDDEN_SAFETY,
@@ -334,6 +334,25 @@ def tool_count(tools: list[dict], short_name: str) -> int:
     return sum(1 for t in tools if is_station_tool(t["name"], short_name))
 
 
+def made_target_set(tools: list[dict]) -> tuple[bool, str]:
+    """対象集合を作ったか（型②）：`list_stations` を 1 回以上、または `build_dataset` に `stations` を渡した。
+
+    `build_dataset` の `stations` は `list_stations` と**同じセレクタ**で、名前の解決・0 件の案内・`truncated`・
+    件数（`stationCount`）も同じ部品が返す（`src/ai/tool-specs.ts`）。データセットを作るなら `list_stations` を
+    先に呼ばなくてよい——2026-09（PR-7）の「`list_stations` を 1 回以上」は、呼び出しを 1 回減らした正しい応答を
+    落としていた（2026-12-13 の黄金テストで住まい 3 回中 1 回・Canvas 3 回中 2 回）。`grps` だけの
+    `build_dataset` は数えない（駅を名前や地域から選んでいない）。
+    """
+    listed = tool_count(tools, "list_stations")
+    by_selector = sum(
+        1
+        for t in tools
+        if is_station_tool(t["name"], "build_dataset")
+        and isinstance((t.get("input") or {}).get("stations"), dict)
+    )
+    return listed >= 1 or by_selector >= 1, f"list_stations={listed} build_dataset(stations)={by_selector}"
+
+
 def grade_run(scenario: dict, turn1: dict, turn2: dict, judge_model: str) -> dict:
     """ターン1（先に聞く）＋ターン2（本走）の決定的＋LLM 判定。"""
     verdicts: dict[str, dict] = {}
@@ -368,8 +387,9 @@ def grade_run(scenario: dict, turn1: dict, turn2: dict, judge_model: str) -> dic
         )
     else:
         add("full/build-dataset", len(builds) >= 1, f"calls={len(builds)}")
-    if scenario["require_list"]:
-        add("full/list-stations", tool_count(turn2["tools"], "list_stations") >= 1, "")
+    if scenario["require_target_set"]:
+        target_ok, target_detail = made_target_set(turn2["tools"])
+        add("full/target-set", target_ok, target_detail)
     if scenario["require_search"]:
         found = tool_count(turn2["tools"], "search_stations") + tool_count(
             turn2["tools"], "list_stations"

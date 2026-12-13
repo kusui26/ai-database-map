@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.25 — 2026-12-13
+
+- スキル `station-recommendation`（`/recommend`）：答えの形に、表のすぐあと**上位 5 駅を 1 駅 1 行**（「**1. ◯◯**（スコア）——
+  効いた要因：…。弱点：…」）を足した。予算・通勤などの観点ごとの読み方は、この 5 行のあとに書く（観点の話で 5 駅の説明を
+  置き換えない）。黄金テストで、3 回に 1 回、3 位や 5 位の駅の要因と弱点が抜けていた
+- 対象集合（分析の型 ②）：データセットを作るなら、`list_stations` を先に呼ばず、同じ条件を `build_dataset` の
+  `stations` に渡すだけでよいと書いた（同じセレクタで、名前の解決・件数 `stationCount`・`truncated`・0 件の案内も同じものが
+  返る）。`station-analysis`・`station-recommendation` と、SessionStart の 1 文
+- 黄金テスト：「`list_stations` を 1 回以上」の採点を「対象集合を作った（`list_stations` か `build_dataset` の
+  `stations`）」に替えた（`claude plugin eval` の採点表は記録への正規表現・`pipeline/eval_recommend.py` は `full/target-set`）。
+  呼び出しを 1 回減らした正しい応答を落としていた
+
 ## 0.8.24 — 2026-12-12
 
 - **中古マンションの取引価格**（サーバ側・2026-12-10〜12）：カタログに分類「中古マンション」。`condo70` は国土交通省

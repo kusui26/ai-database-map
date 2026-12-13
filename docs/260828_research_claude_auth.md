@@ -968,7 +968,7 @@ Claude : [list_stations: 横浜市 → 約150駅] [build_dataset: 150駅×14列 
   > 2 回は、ターン 1 の既知の誤判定と、ターン 2 の早い終わり（計算のあと「比較結果をまとめます。」で終わる——保存した
   > 63 回で 2 回・2 回とも出店）。コマンドは `/demand 東急東横線` 枝 2/2・main 1/1、`/recommend 横浜市` 枝 2/2
   > （`list_stations` 0 回）・main 1/1（3 回）。⚠ 子の claude に claude.ai のコネクタ（同じ本番 URL）が入ると、プラグインの
-  > station-data が重複として外れ、道具の名前が変わって決定的な採点が数えない（最初の 7 回が枝も main も落ちた）
+  > station-data が重複として外れ、道具の名前が変わって決定的な採点が数えない（最初の 6 回が枝も main も落ちた）
 - **濫用**：WAF ルールの発火、ツール別の 429、`build_dataset` の上限と 429、上流 429 時の正直な応答
 - **MCP Apps**：Claude Desktop で `trendChart` の inline 描画、MapLibre のタイル取得と blob worker の可否、150,000 文字超時のフォールバック
 

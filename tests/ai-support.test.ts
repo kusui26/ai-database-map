@@ -78,6 +78,51 @@ describe('catalog-digest（カタログ駆動）', () => {
     expect(detail.variantCount).toBe(2)
   })
 
+  /**
+   * カテゴリで引いても年が分かる（2026-12-13・プラグイン 0.8.26）。カテゴリで引いたモデルはファミリごとに引き直さないので、
+   * 年が無いと推測した——「今後 10 年」で、15〜64 歳の将来に無い 2035 年を頼み、データセットを作り直していた。
+   */
+  it('カテゴリで引いても、ファミリごとの年と推計時点が分かる（将来推計の年はファミリごとに違う）', () => {
+    const forecast = categoryDigests().find((digest) => digest.category === 'population_forecast')
+    const byBase = new Map(forecast?.baseMetrics.map((base) => [base.baseMetric, base]))
+    expect(byBase.get('pop15_64_gr_pred')?.years).toEqual(['2020→2030', '2020→2040', '2020→2050'])
+    expect(byBase.get('pop65_gr_pred')?.years).toEqual(['2020→2050'])
+    expect(byBase.get('pop65_share_pred')?.years).toEqual(['2050'])
+    expect(byBase.get('pop_gr_pred')?.years).toContain('2020→2035')
+    expect(byBase.get('pop15_64_gr_pred')?.vintages).toEqual([2024])
+    const passenger = categoryDigests().find((digest) => digest.category === 'passenger')
+    const pax = passenger?.baseMetrics.find((base) => base.baseMetric === 'pax')
+    expect(pax?.years).toHaveLength(14) // 2011〜2024 年
+    expect(pax).not.toHaveProperty('vintages') // 推計でない指標には付けない
+  })
+
+  it('カテゴリの年・推計時点は、どのファミリでもファミリの詳細と同じ（言うことを割らない）', () => {
+    for (const digest of categoryDigests()) {
+      for (const base of digest.baseMetrics) {
+        const detail = baseMetricDetail(base.baseMetric)
+        expect(base.years, base.baseMetric).toEqual(detail.years)
+        expect(base.vintages, base.baseMetric).toEqual(detail.vintages)
+      }
+    }
+    // 年の無い指標（バス）は空
+    const bus = categoryDigests().find((digest) => digest.category === 'bus')
+    expect(bus?.baseMetrics.every((base) => base.years.length === 0)).toBe(true)
+  })
+
+  it('カテゴリの応答は小さいまま（変種を列挙しない・どのカテゴリも 2,000 字未満）・無指定の一覧には年を載せない', () => {
+    for (const digest of categoryDigests()) {
+      const size = JSON.stringify(metricsCatalogDigest({ category: digest.category })).length
+      expect(size, digest.category).toBeLessThan(2000)
+    }
+    const top = metricsCatalogDigest({})
+    if (!('categories' in top)) throw new Error('カテゴリ一覧ではない')
+    for (const category of top.categories) {
+      for (const base of category.baseMetrics) {
+        expect(Object.keys(base).sort()).toEqual(['baseMetric', 'labelJa'])
+      }
+    }
+  })
+
   it('metricsCatalogDigest：baseMetric 指定で詳細、無指定で categories', () => {
     const byBase = JSON.stringify(metricsCatalogDigest({ baseMetric: 'pop_gr' }))
     expect(byBase).toContain('pop_gr_2020_2015_1km') // 既定キー

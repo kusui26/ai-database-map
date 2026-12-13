@@ -91,6 +91,7 @@ const LISTED: StationListItem = {
   lon: 139.617,
   lat: 35.508,
   nOp: 3,
+  operators: null,
   paxLatest: 362683,
   distM: 1234,
 }

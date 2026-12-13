@@ -47,11 +47,21 @@ export type DatasetColumnsOk = {
   readonly notes: readonly string[]
 }
 
+/** 1 指定の解決の失敗（どの指定か・何が悪いか・次の一手）。 */
+export type DatasetColumnProblem = {
+  readonly metric: string
+  readonly error: string
+  readonly hint: string
+  readonly didYouMean: readonly string[]
+}
+
 export type DatasetColumnsError = {
   readonly ok: false
   readonly error: string
   readonly hint: string
   readonly didYouMean: readonly string[]
+  /** 確定できない指定が 2 つ以上のときだけ：指定ごとの失敗（まとめて直して 1 回で呼び直せるように）。 */
+  readonly problems?: readonly DatasetColumnProblem[]
 }
 
 export type DatasetColumnsResult = DatasetColumnsOk | DatasetColumnsError
@@ -80,53 +90,146 @@ type ResolvedItem = {
   readonly notes: readonly string[]
 }
 
+type FailedItem = { readonly ok: false; readonly problems: readonly DatasetColumnProblem[] }
+
+/** years 配列の 1 年の失敗（同じ直し方の年をまとめる前）。 */
+type YearFailure = {
+  readonly year: number
+  readonly error: string
+  readonly hint: string
+  readonly didYouMean: readonly string[]
+}
+
+/** 直し方（hint と候補）が同じなら、同じ失敗とみなす。 */
+function fixOf(failure: YearFailure): string {
+  return JSON.stringify([failure.hint, failure.didYouMean])
+}
+
+/** 同じ直し方の年の失敗 → 1 件（最初の年の言い方はそのまま・残りの年を「同じ理由で」と添える）。 */
+function mergedYearProblem(
+  item: string,
+  group: readonly YearFailure[],
+): readonly DatasetColumnProblem[] {
+  const [first, ...rest] = group
+  if (first === undefined) return []
+  const others =
+    rest.length === 0 ? '' : `。同じ理由で ${rest.map((failure) => failure.year).join('・')}年も`
+  const { error, hint, didYouMean } = first
+  return [
+    { metric: item, error: `${error}（${item} × ${first.year}年${others}）`, hint, didYouMean },
+  ]
+}
+
+/**
+ * 年ごとの失敗 → 直し方ごとに 1 件。年ごとに 1 件だと、years に 2011〜2024 年を渡して pop（5 年ごと）を頼んだだけで、
+ * 同じ hint（利用できる年）が 12 回並んだ（2026-12-13）。
+ */
+function yearProblemsOf(
+  item: string,
+  failures: readonly YearFailure[],
+): readonly DatasetColumnProblem[] {
+  const fixes = [...new Set(failures.map(fixOf))]
+  return fixes.flatMap((fix) =>
+    mergedYearProblem(
+      item,
+      failures.filter((failure) => fixOf(failure) === fix),
+    ),
+  )
+}
+
+/** 年ごとに展開した 1 指定（years 配列）。確定できない年は全部集める（最初の 1 つで止めない）。 */
+function resolveYears(
+  item: string,
+  radiusM: number | undefined,
+  years: readonly number[],
+): ResolvedItem | FailedItem {
+  const resolutions = years.map((year) => ({
+    year,
+    resolution: resolveMetricKey({ metric: item, radiusM, year }),
+  }))
+  const failures = resolutions.flatMap(({ year, resolution }): readonly YearFailure[] =>
+    resolution.ok
+      ? []
+      : [
+          {
+            year,
+            error: resolution.error,
+            hint: resolution.hint,
+            didYouMean: resolution.didYouMean,
+          },
+        ],
+  )
+  if (failures.length > 0) return { ok: false, problems: yearProblemsOf(item, failures) }
+  const resolved = resolutions.flatMap(({ resolution }) => (resolution.ok ? [resolution] : []))
+  return {
+    ok: true,
+    keys: resolved.map((resolution) => resolution.key),
+    notes: resolved.flatMap((resolution) =>
+      resolution.note === null ? [] : [`${item}: ${resolution.note}`],
+    ),
+  }
+}
+
 /** 1 指定（キーまたはファミリ）→ カタログキー列。フラグ列の直接指定は誤用として弾く。 */
 function resolveOne(
   item: string,
   radiusM: number | undefined,
   years: readonly number[],
-): ResolvedItem | DatasetColumnsError {
+): ResolvedItem | FailedItem {
   const exact = getEntry(item)
   if (exact !== undefined && exact.kind === 'flag') {
-    return {
-      ok: false,
+    const problem = {
+      metric: item,
       error: `フラグ列は直接指定できません: ${item}`,
       hint: '信頼性フラグ列は値列に自動で同伴します。値の指標（水準・増減率）だけを指定してください。',
       didYouMean: suggestMetricKeys(exact.baseMetric),
     }
+    return { ok: false, problems: [problem] }
   }
   if (exact !== undefined) return { ok: true, keys: [exact.key], notes: [] }
-  if (years.length > 0) {
-    const keys: string[] = []
-    const notes: string[] = []
-    for (const year of years) {
-      const resolution = resolveMetricKey({ metric: item, radiusM, year })
-      if (!resolution.ok) {
-        return {
-          ok: false,
-          error: `${resolution.error}（${item} × ${year}年）`,
-          hint: resolution.hint,
-          didYouMean: resolution.didYouMean,
-        }
-      }
-      keys.push(resolution.key)
-      if (resolution.note !== null) notes.push(`${item}: ${resolution.note}`)
-    }
-    return { ok: true, keys, notes }
-  }
+  if (years.length > 0) return resolveYears(item, radiusM, years)
   const resolution = resolveMetricKey({ metric: item, radiusM })
   if (!resolution.ok) {
-    return {
-      ok: false,
-      error: resolution.error,
-      hint: resolution.hint,
-      didYouMean: resolution.didYouMean,
-    }
+    const { error, hint, didYouMean } = resolution
+    return { ok: false, problems: [{ metric: item, error, hint, didYouMean }] }
   }
   return {
     ok: true,
     keys: [resolution.key],
     notes: resolution.note === null ? [] : [`${item}: ${resolution.note}`],
+  }
+}
+
+/** まとめた候補の上限（指定ごとの候補を足し合わせても応答を要約に保つ）。 */
+const MAX_COMBINED_SUGGESTIONS = 16
+
+/** 指定ごとの候補を 1 つずつ交互に並べる（上限で切っても、どの指定の候補も先頭のほうに残る）。 */
+function interleaveSuggestions(lists: readonly (readonly string[])[]): readonly string[] {
+  const longest = Math.max(0, ...lists.map((list) => list.length))
+  const rounds = Array.from({ length: longest }, (_, index) =>
+    lists.flatMap((list) => list.slice(index, index + 1)),
+  )
+  return [...new Set(rounds.flat())].slice(0, MAX_COMBINED_SUGGESTIONS)
+}
+
+/**
+ * 確定できない指定 → 1 つのエラー（2026-12-13・プラグイン 0.8.26）。1 つなら以前と同じ形。2 つ以上なら全部を言い、
+ * 指定ごとの失敗を problems に並べる——以前は最初の 1 つで止めていたので、無い年の指標を 2〜3 個頼んだモデルは、
+ * 1 つ直すたびに呼び直していた（東急東横線の需要分析で build_dataset を最大 4 回）。
+ */
+function columnsErrorOf(problems: readonly DatasetColumnProblem[]): DatasetColumnsError {
+  const [only] = problems
+  if (problems.length === 1 && only !== undefined) {
+    return { ok: false, error: only.error, hint: only.hint, didYouMean: only.didYouMean }
+  }
+  return {
+    ok: false,
+    error: `指標を ${problems.length} 件確定できませんでした: ${problems.map((each) => each.error).join(' ／ ')}`,
+    hint:
+      `${problems.map((each) => `${each.metric}: ${each.hint}`).join(' ／ ')}` +
+      '（ほかの指標はそのままでよい。全部を直して 1 回で呼び直す）',
+    didYouMean: interleaveSuggestions(problems.map((each) => each.didYouMean)),
+    problems,
   }
 }
 
@@ -161,7 +264,8 @@ function withCompanionColumns(valueKeys: readonly string[]): {
  * metrics（キー／ファミリ混在可）→ CSV 列の確定。
  *
  * ①完全一致キーはそのまま（フラグ列の直接指定だけ弾く）。②ファミリは resolveMetricKey で
- * 確定し、years 配列なら年ごとに展開。③重複は落とし、値列が上限を超えたら確定させない。
+ * 確定し、years 配列なら年ごとに展開。確定できない指定は**全部**集めて 1 つのエラーで返す（最初の 1 つで止めない）。
+ * ③重複は落とし、値列が上限を超えたら確定させない。
  * ④値列に添える列（70㎡換算の件数・平均築年数）をその値列のすぐ後に足す。⑤値列の信頼性フラグ列を末尾に自動で付ける。
  */
 export function resolveDatasetColumns(
@@ -180,18 +284,13 @@ export function resolveDatasetColumns(
   }
   const yearList = years === undefined || years === 'latest' ? [] : [...new Set(years)]
 
-  const valueKeys: string[] = []
-  const notes: string[] = []
-  for (const item of items) {
-    const resolved = resolveOne(item, radiusM, yearList)
-    if (!resolved.ok) return resolved
-    for (const key of resolved.keys) {
-      if (!valueKeys.includes(key)) valueKeys.push(key)
-    }
-    for (const note of resolved.notes) {
-      if (!notes.includes(note)) notes.push(note)
-    }
-  }
+  const results = items.map((item) => resolveOne(item, radiusM, yearList))
+  const problems = results.flatMap((result) => (result.ok ? [] : result.problems))
+  if (problems.length > 0) return columnsErrorOf(problems)
+  const resolved = results.flatMap((result) => (result.ok ? [result] : []))
+  // 重複は最初に出た順で落とす（Set は挿入順を保つ）
+  const valueKeys = [...new Set(resolved.flatMap((each) => each.keys))]
+  const notes = [...new Set(resolved.flatMap((each) => each.notes))]
   if (valueKeys.length > DATASET_MAX_VALUE_COLUMNS) {
     return {
       ok: false,

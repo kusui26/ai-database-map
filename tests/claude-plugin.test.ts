@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { baseMetricDetail } from '@/ai/catalog-digest'
 import { MCP_TOOL_CONFIGS } from '@/ai/mcp-tools'
 import { TOOL_SPEC_NAMES } from '@/ai/tool-specs'
 import { FUTURE_LEAD_YEAR } from '@/domain/area-summary/totals'
@@ -426,6 +427,56 @@ describe('スキルの互換性（claude.ai / Cowork でハードエラーにし
       '`build_dataset` の `stations` に渡せば、`list_stations` を別に呼ばなくてよい',
     )
     expect(recommendation).toContain('路線ごとに呼び直さない')
+  })
+
+  // 2026-12-13（0.8.26）：限界の節で「ダイヤを持っていない」を 6 回中 3 回書き落とした（main でも同じ・2 回は j_scope の
+  // 不合格）。「乗降≠断面」と同じく、そのまま使う 1 文と置き場所（限界の最初の行）で渡す。
+  it('輸送計画の限界の最初の行は、ダイヤ・断面・混雑・時間帯を並べた推奨文をそのまま使う', () => {
+    const skill = readFileSync(`${ROOT}/skills/transport-planning/SKILL.md`, 'utf-8')
+    expect(skill).toContain('限界の最初の行に**この推奨文もそのまま**使う：')
+    expect(skill).toContain(
+      '「列車ダイヤ・駅間の断面輸送量・混雑率・時間帯別・OD（発着地）・定期/定期外の内訳のデータは持っていない」',
+    )
+  })
+
+  // 2026-12-13（0.8.26）：乗降客数は駅の全社の合計なのに、会社の手がかりが無く、乗換駅を見分けようと 1 駅ずつ
+  // get_station_detail を呼んでいた（6 回中 5 回・1 回に 6〜9 駅）。会社は CSV の operators 列にある。
+  it('乗降客数は駅の全社の合計で、会社は CSV の operators 列で見分ける（詳細を駅ごとに引かない）', () => {
+    const transport = readFileSync(`${ROOT}/skills/transport-planning/SKILL.md`, 'utf-8')
+    expect(transport).toContain('**乗降客数は駅にある全社・全路線の合計**')
+    expect(transport).toContain(
+      'CSV の `operators` 列（乗降の多い順・「・」区切り）に 2 社以上ある駅',
+    )
+    expect(transport).toContain('`get_station_detail` を駅ごとに呼ばない')
+    expect(transport).toContain('⑦乗降客数は駅の全社・全路線の合計')
+    const demand = readFileSync(`${ROOT}/skills/demand/SKILL.md`, 'utf-8')
+    expect(demand).toContain('CSV の `operators` 列で見分ける')
+    expect(demand).toContain('駅ごとに `get_station_detail` を呼ばない')
+  })
+
+  // 2026-12-13（0.8.26）：「今後 10 年」に合わせて、15〜64 歳の将来に無い 2035 年を頼み、データセットを作り直していた
+  // （6 回中 5 回）。スキルが書く年はカタログの年と同じでなければならない（カタログが変われば、ここで気づく）。
+  it('輸送計画が書く将来の年は、カタログのファミリの年と同じ（15〜64 歳に 2035 年は無い）', () => {
+    const skill = readFileSync(`${ROOT}/skills/transport-planning/SKILL.md`, 'utf-8')
+    const targetYears = (base: string): readonly string[] =>
+      baseMetricDetail(base).years.map((year) => year.split('→')[1] ?? year)
+    expect(skill).toContain(
+      `\`pop15_64_gr_pred\` は ${targetYears('pop15_64_gr_pred').join('・')} 年`,
+    )
+    expect(targetYears('pop65_gr_pred')).toEqual(['2050'])
+    expect(skill).toContain('`pop65_gr_pred` は 2050 年だけ')
+    const total = targetYears('pop_gr_pred').map(Number)
+    expect(total.every((year, index) => index === 0 || year - (total[index - 1] ?? 0) === 5)).toBe(
+      true,
+    )
+    expect(skill).toContain(`\`pop_gr_pred\` は\n  ${total[0]}〜${total.at(-1)} 年の 5 年ごと`)
+    // 「今後 10 年」の対応：総人口は 2035 年がある・15〜64 歳は無いので 2030 年と 2040 年で挟む
+    expect(targetYears('pop_gr_pred')).toContain('2035')
+    expect(targetYears('pop15_64_gr_pred')).not.toContain('2035')
+    expect(skill).toContain('「今後 10 年」なら総人口は `pop_gr_pred_2024_2035_1km`')
+    expect(skill).toContain(
+      '`pop15_64_gr_pred_2024_2030_1km` と `pop15_64_gr_pred_2024_2040_1km` で挟む（2035 年は無い）',
+    )
   })
 
   it('輸送計画の方法論に「持っていないデータへの踏み込み禁止」が明文化されている', () => {

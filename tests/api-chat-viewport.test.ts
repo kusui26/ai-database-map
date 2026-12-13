@@ -55,6 +55,7 @@ function station(): StationListItem {
     lon: 135.5,
     lat: 34.68,
     nOp: 1,
+    operators: null,
     paxLatest: null,
   }
 }

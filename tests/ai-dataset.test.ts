@@ -6,6 +6,7 @@ import {
   type DatasetColumn,
 } from '@/ai/dataset/columns'
 import { buildDatasetCsv, datasetNotes, datasetPreview, datasetRowCount } from '@/ai/dataset/csv'
+import { passengerColumnNotes } from '@/ai/dataset/column-notes'
 import {
   DATASET_URL_TTL_MS,
   datasetQuerySchema,
@@ -57,6 +58,18 @@ describe('resolveDatasetColumns（列解決＝カタログが単一の真実）'
     const result = resolveDatasetColumns(['pop', 'pop_2020_1km'], undefined, undefined)
     if (!result.ok) throw new Error(result.error)
     expect(result.valueKeys).toEqual(['pop_2020_1km'])
+  })
+
+  it('重複は最初に出た順で落とす（値の列も、既定の注記も 1 つずつ）', () => {
+    const result = resolveDatasetColumns(
+      ['pop_2020_1km', 'pax_2024', 'pop', 'pax_2024', 'pop_gr', 'pop_gr'],
+      undefined,
+      undefined,
+    )
+    if (!result.ok) throw new Error(result.error)
+    expect(result.valueKeys).toEqual(['pop_2020_1km', 'pax_2024', 'pop_gr_2020_2015_1km'])
+    const popGrNotes = result.notes.filter((note) => note.startsWith('pop_gr: '))
+    expect(popGrNotes).toHaveLength(1)
   })
 
   it('未知の指標は確定させず候補を返す', () => {
@@ -132,6 +145,111 @@ describe('resolveDatasetColumns（列解決＝カタログが単一の真実）'
   })
 })
 
+/**
+ * 確定できない指定は**全部**まとめて返す（2026-12-13・プラグイン 0.8.26）。以前は最初の 1 つで止めていたので、無い年の
+ * 指標を 2〜3 個頼んだモデルは、1 つ直すたびに build_dataset を呼び直していた（東急東横線の需要分析で最大 4 回）。
+ */
+describe('resolveDatasetColumns：確定できない指定は全部まとめて返す', () => {
+  // 黄金テストの 1 回目の呼び出しから（2026-12-13 の main・「今後 10 年」に合わせて 2035 年を頼んだ）。
+  const ASKED = [
+    'pax_2019',
+    'pax_2024',
+    'rate_covid',
+    'pop_gr_pred_2024_2035_1km', // 総人口の将来は 2035 年がある（5 年ごと）
+    'pop15_64_gr_pred_2024_2035_1km', // 15〜64 歳は 2030・2040・2050 年だけ
+    'pop65_gr_pred_2024_2035_1km', // 65 歳以上は 2050 年だけ
+    'pop65_share_2020_1km',
+  ]
+
+  it('無い年の指標が 2 つ → 1 つのエラーで両方を言い、指定ごとの失敗を problems に並べる', () => {
+    const result = resolveDatasetColumns(ASKED, undefined, undefined)
+    if (result.ok) throw new Error('確定してしまった')
+    expect(result.problems?.map((each) => each.metric)).toEqual([
+      'pop15_64_gr_pred_2024_2035_1km',
+      'pop65_gr_pred_2024_2035_1km',
+    ])
+    expect(result.error).toContain('指標を 2 件確定できませんでした')
+    expect(result.error).toContain('pop15_64_gr_pred_2024_2035_1km（2024・2035）')
+    expect(result.error).toContain('pop65_gr_pred_2024_2035_1km（2024・2035）')
+    // 使える年は指定ごとに言う
+    expect(result.hint).toContain(
+      'pop15_64_gr_pred_2024_2035_1km: 利用できる年: 2020→2030・2020→2040・2020→2050',
+    )
+    expect(result.hint).toContain('pop65_gr_pred_2024_2035_1km: 利用できる年: 2020→2050')
+    expect(result.hint).toContain('1 回で呼び直す')
+    // 確定できた指標（2035 年のある総人口の将来など）は失敗に入れない
+    expect(result.error).not.toContain(' pop_gr_pred_2024_2035_1km')
+  })
+
+  it('まとめた候補は指定ごとに交互に並べる（上限で切っても、どちらの指標の候補も残る）', () => {
+    const result = resolveDatasetColumns(ASKED, undefined, undefined)
+    if (result.ok) throw new Error('確定してしまった')
+    expect(result.didYouMean).toContain('pop15_64_gr_pred_2024_2030_1km')
+    expect(result.didYouMean).toContain('pop65_gr_pred_2024_2050_1km')
+    expect(result.didYouMean[0]?.startsWith('pop15_64_gr_pred')).toBe(true)
+    expect(result.didYouMean[1]?.startsWith('pop65_gr_pred')).toBe(true)
+    expect(result.didYouMean.length).toBeLessThanOrEqual(16)
+    expect(new Set(result.didYouMean).size).toBe(result.didYouMean.length)
+    // 指定ごとの候補は problems に全部残る
+    expect(result.problems?.[1]?.didYouMean).toContain('pop65_gr_pred_2024_2050_20km')
+  })
+
+  it('1 つだけなら以前と同じ形（problems は付けない）', () => {
+    const result = resolveDatasetColumns(
+      ['pax_2024', 'pop15_64_gr_pred_2024_2035_1km'],
+      undefined,
+      undefined,
+    )
+    if (result.ok) throw new Error('確定してしまった')
+    expect(result.error).toBe(
+      '指定した年の指標がありません: pop15_64_gr_pred_2024_2035_1km（2024・2035）',
+    )
+    expect(result.hint).toBe('利用できる年: 2020→2030・2020→2040・2020→2050')
+    expect(result).not.toHaveProperty('problems')
+  })
+
+  it('years 配列で展開した年も、無い年を全部言う（最初の年で止めず・同じ指標の年は 1 件にまとめる）', () => {
+    const result = resolveDatasetColumns(['pop65_gr_pred', 'pop'], undefined, [2030, 2040])
+    if (result.ok) throw new Error('確定してしまった')
+    // pop は 2030・2040 年が無い・pop65_gr_pred も 2050 年だけ＝指標ごとに 1 件（年ごとの 4 件にしない）
+    expect(result.problems?.map((each) => each.error)).toEqual([
+      expect.stringContaining('（pop65_gr_pred × 2030年。同じ理由で 2040年も）'),
+      expect.stringContaining('（pop × 2030年。同じ理由で 2040年も）'),
+    ])
+    expect(result.error).toContain('指標を 2 件確定できませんでした')
+    // 使える年は指標ごとに 1 回だけ
+    expect(result.hint.match(/pop65_gr_pred: 利用できる年/gu)).toHaveLength(1)
+    expect(result.hint.match(/(^|／ )pop: 利用できる年/gu)).toHaveLength(1)
+  })
+
+  it('years に 2011〜2024 年を渡して pop（5 年ごと）を頼んでも、使える年を 1 回だけ言う（以前と同じ形）', () => {
+    // 2026-11-25 の輸送計画で実際にあった頼み方（pax の年ごとの列を作るつもりで、years が pop にも効いた）
+    const years = Array.from({ length: 14 }, (_, index) => 2011 + index)
+    const result = resolveDatasetColumns(['pax', 'pop'], 1000, years)
+    if (result.ok) throw new Error('確定してしまった')
+    expect(result).not.toHaveProperty('problems')
+    expect(result.error).toBe(
+      '指定した年の指標がありません: pop（2011）（pop × 2011年。同じ理由で ' +
+        '2012・2013・2014・2016・2017・2018・2019・2021・2022・2023・2024年も）',
+    )
+    expect(result.hint.match(/利用できる年/gu)).toHaveLength(1)
+  })
+
+  it('種類の違う失敗（未知の指標・フラグ列の直接指定）も一緒に言う', () => {
+    const flagEntry = entries.find((entry) => entry.kind === 'flag')
+    if (flagEntry === undefined) throw new Error('フラグ列がカタログに無い')
+    const result = resolveDatasetColumns(
+      ['xyz_abc', 'pop_2020_1km', flagEntry.key],
+      undefined,
+      undefined,
+    )
+    if (result.ok) throw new Error('確定してしまった')
+    expect(result.problems?.map((each) => each.metric)).toEqual(['xyz_abc', flagEntry.key])
+    expect(result.error).toContain('未知の指標')
+    expect(result.error).toContain('フラグ列は直接指定できません')
+  })
+})
+
 describe('columnsFromKeys（署名トークンからの再構成）', () => {
   it('実在キーはカタログの kind から role を導く', () => {
     const result = columnsFromKeys(['pop_2020_1km', 'pop_lowbase_2015_1km'])
@@ -159,6 +277,7 @@ const stationA: StationListItem = {
   lon: 139.7,
   lat: 35.6,
   nOp: 2,
+  operators: '東急電鉄・東京地下鉄',
   paxLatest: 100,
 }
 const stationB: StationListItem = {
@@ -167,6 +286,7 @@ const stationB: StationListItem = {
   label: 'ビー,"引用"', // RFC 4180 の引用が要る駅名
   municipality: null,
   municipalityCode: null,
+  operators: null, // 会社の分からない駅は空欄（値の欠損と同じ）
 }
 const valueColumn: DatasetColumn = {
   key: 'pop_2020_1km',
@@ -198,13 +318,31 @@ describe('buildDatasetCsv（欠損の非対称と引用）', () => {
     const csv = buildDatasetCsv([stationA, stationB], values, columns, 'wide')
     expect(csv).toBe(
       [
-        'grp,station_name,prefecture,municipality,municipality_code,lon,lat,pop_2020_1km,pop_flag',
-        'A#0,エー,東京都,千代田区,13101,139.7,35.6,5000,1',
-        'B#0,"ビー,""引用""",東京都,,,139.7,35.6,,0',
+        'grp,station_name,prefecture,municipality,municipality_code,lon,lat,operators,pop_2020_1km,pop_flag',
+        'A#0,エー,東京都,千代田区,13101,139.7,35.6,東急電鉄・東京地下鉄,5000,1',
+        'B#0,"ビー,""引用""",東京都,,,139.7,35.6,,,0',
         '',
       ].join('\n'),
     )
     expect(datasetRowCount([stationA, stationB], values, columns, 'wide')).toBe(2)
+  })
+
+  it('operators に「,」が入っていても引用して 1 列のまま（識別列も RFC 4180）', () => {
+    const csv = buildDatasetCsv(
+      [{ ...stationA, operators: '会社A,会社B' }],
+      values,
+      columns,
+      'wide',
+    )
+    expect(csv.split('\n')[1]).toBe(
+      'A#0,エー,東京都,千代田区,13101,139.7,35.6,"会社A,会社B",5000,1',
+    )
+  })
+
+  it('long：識別列は以前のまま（operators は wide だけ）', () => {
+    const csv = buildDatasetCsv([stationA], values, columns, 'long')
+    expect(csv.split('\n')[0]).toBe('grp,station_name,prefecture,key,value')
+    expect(csv).not.toContain('東急電鉄')
   })
 
   it('long：値の欠損は行を作らない・フラグは 0 の行を作る', () => {
@@ -229,6 +367,43 @@ describe('buildDatasetCsv（欠損の非対称と引用）', () => {
     expect(notes.join('\n')).toContain('pop_2020_1km=1')
     expect(notes.join('\n')).toContain('1=注意')
     expect(notes.join('\n')).toContain('pop_flag=1')
+  })
+})
+
+/**
+ * 乗降客数は駅にある全社・全路線の合計（2026-12-13・プラグイン 0.8.26）。それを言わずにいたら、沿線の需要を見るモデルは
+ * 乗換駅を見分けようと駅ごとに詳細を引いた（東急東横線で 6 回中 5 回・1 回に 6〜9 駅）。会社は CSV の operators 列にある。
+ */
+describe('passengerColumnNotes（乗降客数は駅の全社の合計・会社は operators 列）', () => {
+  function columnsOf(metrics: readonly string[]): readonly DatasetColumn[] {
+    const result = resolveDatasetColumns(metrics, undefined, undefined)
+    if (!result.ok) throw new Error(result.error)
+    return result.columns
+  }
+
+  it('wide：乗降客数の列があれば、合計であることと operators 列を言う（1 行だけ）', () => {
+    const notes = passengerColumnNotes(columnsOf(['pax_2019', 'pax_2024', 'rate_covid']), 'wide')
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toContain('駅にある全社・全路線の合計')
+    expect(notes[0]).toContain('会社別・路線別の内訳は無い')
+    expect(notes[0]).toContain('operators 列（乗降の多い順')
+    expect(notes[0]).toContain('getStationDetail で駅ごとに確かめても、同じ値と会社名しか返らない')
+  })
+
+  it('long：会社の列は wide にあると言う（long には無い列を指さない）', () => {
+    const [note] = passengerColumnNotes(columnsOf(['pax_2024']), 'long')
+    expect(note).toContain('駅にある全社・全路線の合計')
+    expect(note).toContain('shape: "wide" の operators 列')
+    expect(note).not.toContain('getStationDetail')
+  })
+
+  it('乗降客数の値の列が無ければ何も言わない（人口だけ・乗降のフラグ列だけ）', () => {
+    expect(passengerColumnNotes(columnsOf(['pop_2020_1km', 'pop_gr']), 'wide')).toEqual([])
+    const flagsOnly = columnsOf(['rate_covid', 'pop_2020_1km']).filter(
+      (column) => column.key !== 'rate_covid',
+    )
+    expect(flagsOnly.some((column) => column.category === 'passenger')).toBe(true) // flag_covid が残る
+    expect(passengerColumnNotes(flagsOnly, 'wide')).toEqual([])
   })
 })
 

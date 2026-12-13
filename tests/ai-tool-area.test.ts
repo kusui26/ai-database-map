@@ -81,6 +81,7 @@ const LISTED: StationListItem = {
   lon: 139.75,
   lat: 35.695,
   nOp: 2,
+  operators: '東京地下鉄・東京都',
   paxLatest: 100_000,
   distM: 850,
 }

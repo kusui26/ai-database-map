@@ -160,6 +160,31 @@ describe('起点からの距離（dist_m）', () => {
   })
 })
 
+/**
+ * 駅に乗り入れる会社（operators・2026-12-13）。データセットの識別列の元。SQL の list_stations が返すようにしたのは
+ * migration 20261213120000——当てる前の DB（列が無い）でも一覧は壊さず、会社は null にする。
+ */
+describe('一覧の会社（operators）', () => {
+  it('DB の operators をそのまま運ぶ', async () => {
+    client.rpc.mockResolvedValueOnce({
+      data: [{ ...listRow(849.5), operators: '東京地下鉄・東京都' }],
+      error: null,
+    })
+    const [item] = await listStations(FILTER)
+    expect(item?.operators).toBe('東京地下鉄・東京都')
+    expect(item?.nOp).toBe(2)
+  })
+
+  it('列が無い（migration の前）・null なら null（一覧は壊さない）', async () => {
+    client.rpc.mockResolvedValueOnce({
+      data: [listRow(849.5), { ...listRow(10), grp: '竹橋#0', operators: null }],
+      error: null,
+    })
+    const items = await listStations(FILTER)
+    expect(items.map((item) => item.operators)).toEqual([null, null])
+  })
+})
+
 describe('全駅の索引（station_catalog）', () => {
   it('jsonb 1 つ（1,000 行の上限を超えて全駅）を読み、名前を揃える', async () => {
     client.rpc.mockResolvedValueOnce({

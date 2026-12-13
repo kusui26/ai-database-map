@@ -73,6 +73,7 @@ function station(index: number): StationListItem {
     lon: 139.7,
     lat: 35.6,
     nOp: 1,
+    operators: null,
     paxLatest: null,
   }
 }

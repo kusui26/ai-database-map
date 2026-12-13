@@ -405,6 +405,29 @@ describe('スキルの互換性（claude.ai / Cowork でハードエラーにし
     expect(skill).toContain('uncovered')
   })
 
+  // 2026-12-13：型⑦の「各対象に効いた要因と弱点」が、住まいでは 3 回に 1 回、観点（予算）の話に流れて 5 駅の一部を
+  // 飛ばした（黄金テストの c7・main でも同じ）。言い方ではなく 1 駅 1 行の形で渡す。
+  it('おすすめ駅の答えは、上位 5 駅を 1 駅 1 行（要因と弱点）で書き、観点の話はそのあと', () => {
+    const skill = readFileSync(`${ROOT}/skills/station-recommendation/SKILL.md`, 'utf-8')
+    expect(skill).toContain('上位 5 駅を順位の順に 1 駅 1 行')
+    expect(skill).toContain('——効いた要因：◯◯（値・単位）、◯◯（値・単位）。弱点：◯◯（値・単位）')
+    expect(skill).toContain('この 5 行の**あと**に書く')
+    expect(skill).toContain('`presentDocument` の本文に入れる')
+  })
+
+  // 2026-12-13：build_dataset の stations は list_stations と同じセレクタで、件数・truncated・0 件の案内も同じものが
+  // 返る（src/ai/tool-specs.ts）。list_stations を飛ばして 1 回で済ませる道を、型とレシピに書く。
+  it('対象集合は list_stations か、同じ条件を build_dataset の stations に（型②・住まいのレシピ）', () => {
+    const analysis = readFileSync(`${ROOT}/skills/station-analysis/SKILL.md`, 'utf-8')
+    expect(analysis).toContain('同じ条件を `build_dataset` の `stations` に渡すだけでよい')
+    expect(analysis).toContain('`list_stations` を先に呼ばなくてよい')
+    const recommendation = readFileSync(`${ROOT}/skills/station-recommendation/SKILL.md`, 'utf-8')
+    expect(recommendation).toContain(
+      '`build_dataset` の `stations` に渡せば、`list_stations` を別に呼ばなくてよい',
+    )
+    expect(recommendation).toContain('路線ごとに呼び直さない')
+  })
+
   it('輸送計画の方法論に「持っていないデータへの踏み込み禁止」が明文化されている', () => {
     const skill = readFileSync(`${ROOT}/skills/transport-planning/SKILL.md`, 'utf-8')
     expect(skill).toContain('断面輸送量')
@@ -513,6 +536,7 @@ describe('母艦（Canvas）対応・PR-14', () => {
     expect(script).toContain('限界と出典を必ず置く')
     expect(script).toContain('正規化してから重み付け')
     expect(script).toContain('list_stations を 1 回')
+    expect(script).toContain('同じ条件を build_dataset の stations に渡すなら不要')
     // JSON 1 行として壊れていないこと（単一引用符の中なので ' は書けない）。
     const context = JSON.parse(
       execFileSync('sh', [`${ROOT}/scripts/session-context.sh`], { encoding: 'utf-8' }),

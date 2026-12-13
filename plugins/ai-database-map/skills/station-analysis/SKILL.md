@@ -19,9 +19,9 @@ AI Database Map の MCP ツール（`station-data` サーバ）で駅周辺の�
 1. **駅の特定**：駅名は `search_stations` で解決し、
    返った `grp` を以後のツールに渡す。同名駅（例：三田・府中）は候補の都道府県で確認する。
    「横浜市の駅」のような**地域から対象集合を作る**ときは
-   `list_stations`（municipality は前方一致・
-   「横浜市」で全区を束ねる）。ランキング・散布も `municipality` と `near`（「竹橋から 5km 以内」）で
-   直接絞れる（都道府県で代用しない。`near` は集計半径 `radiusM` とは別物）。
+   `list_stations`（municipality は前方一致・「横浜市」で全区を束ねる。データセットを作るなら
+   同じ条件を `build_dataset` の `stations` に）。ランキング・散布も `municipality` と `near`
+   （「竹橋から 5km 以内」）で直接絞れる（都道府県で代用しない。`near` は集計半径 `radiusM` とは別物）。
 2. **多数の駅を比べる・合成するなら CSV**：おおむね 10 駅を超える比較・スコアリング・相関は
    `build_dataset` で駅×指標の CSV（短命 URL）を
    1 回で作り、ローカルの pandas で分析する（実務は [analyze-csv](../analyze-csv/SKILL.md)）。
@@ -64,7 +64,9 @@ AI Database Map の MCP ツール（`station-data` サーバ）で駅周辺の�
    残る曖昧さは**聞き直さず、合理的な既定を宣言して**同じ応答の中で最後まで実行する
    （「進めてよいですか」で止めない。聞き直してよいのは、回答どうしが矛盾して
    どの既定でも危険な誤解になるときだけ）。
-2. **対象集合**：`list_stations`（operators / routes は**複数まとめて 1 回**）。件数を言い、
+2. **対象集合**：`list_stations`（operators / routes は**複数まとめて 1 回**）。データセットを作るなら、
+   同じ条件を `build_dataset` の `stations` に渡すだけでよい——同じセレクタで、名前の解決・件数（`stationCount`）・
+   `truncated`・0 件の案内も同じものが返るので、`list_stations` を先に呼ばなくてよい。件数を言い、
    `truncated: true` なら漏れの可能性も言う。0 件のときは応答の `note` に従う
    （名称の当てずっぽうを重ねない——再試行は**合計 2 回まで**）。
 3. **データセットは 1 回**：`build_dataset` に必要な指標を**まとめて 1 回**で渡す

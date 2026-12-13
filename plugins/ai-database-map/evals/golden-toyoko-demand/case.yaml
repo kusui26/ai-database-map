@@ -5,13 +5,14 @@ schema_version: '1.1'
 name: golden-toyoko-demand
 tags: [golden, transport]
 runs: 3
-max_turns: 30
-timeout_seconds: 900
-allowed_tools: ['Bash', 'Write', 'Read']
 
 context:
-  history_file: history.md
+  history_file: history.jsonl
 
-prompt: |
-  対象は東急東横線でお願いします。目的は今後10年の需要維持性の把握（中期計画の材料）です。
-  コロナからの回復と将来人口の両方を見たいです。
+execution:
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: ['Bash', 'Write', 'Read']
+  prompt: |
+    対象は東急東横線でお願いします。目的は今後10年の需要維持性の把握（中期計画の材料）です。
+    コロナからの回復と将来人口の両方を見たいです。

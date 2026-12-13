@@ -1,6 +1,6 @@
 ---
 type: tool_used
-tool: mcp__station-data__build_dataset
+tool: mcp__plugin_ai-database-map_station-data__build_dataset
 min: 1
 ---
 

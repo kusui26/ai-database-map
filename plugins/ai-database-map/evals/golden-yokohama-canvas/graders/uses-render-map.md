@@ -1,6 +1,6 @@
 ---
 type: tool_used
-tool: mcp__station-data__render_map
+tool: mcp__plugin_ai-database-map_station-data__render_map
 min: 1
 ---
 

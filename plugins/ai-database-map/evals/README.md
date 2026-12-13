@@ -5,22 +5,32 @@
 
 ## 実行方法
 
-### A. `claude plugin eval`（公式ランナー・early access）
+### A. `claude plugin eval`（公式ランナー）
 
 ```bash
 cd plugins/ai-database-map
-claude plugin eval . --runs 5 --threshold 1.0
+claude plugin eval . --ablation none --mocks off --no-publish --allow-tools Bash Write \
+  "mcp__plugin_ai-database-map_station-data__*" "WebFetch(domain:ai-database-map.vercel.app)"
 ```
 
-ケースはこのディレクトリの公式フォーマット（`case.yaml`＋`graders/*.md`）で書いてある。
-アカウントで plugin eval が有効化されていれば、そのまま動く。
+ケースはこのディレクトリの公式フォーマット（`case.yaml`＋`graders/*.md`）で書いてある（CLI 2.1.346 で確認）。
 
-> ⚠ 2026-12-13（CLI 2.1.346）：今の CLI では、`context.history_file` を使うケース（`golden-yokohama-full`・
-> `golden-yokohama-canvas`・`golden-toyoko-demand`・`golden-cafe-market`）が読み込めない（「`context.history_file`
-> requires `execution.prompt`」）。`--allow-tools` も `mcp__*` を受けず、道具の名前を並べる必要がある。直すまでは
-> B のローカルランナーを使う。
+- `--mocks off`：station-data（本番の http MCP）を本物のまま使う。既定の `record` は、モックの無いサーバを起動しない
+- `--allow-tools`：`Bash`・`Write` と MCP の道具は、ここで渡さないと使えない（ケースの `allowed_tools` では足せない）。
+  MCP は `mcp__plugin_<プラグイン>_<サーバ>__*`
+- `WebFetch(domain:…)`：`Bash` はサンドボックスで動き、通信できるのはここで渡したドメインだけ。`build_dataset` の
+  CSV を落とすのに要る（無いと、17 駅の住まいの本走は CSV を読めずに止まる）
+- `--ablation none`：プラグイン無しの腕を走らせない（既定の `with-without` は回数が 2 倍）
+- 回数はケースの `runs`（5 か 3）。`--runs N` で上書きできる
+- 会話の続きのケースは、ターン 1 を `history.jsonl`（`context.history_file`・会話記録の JSONL）で渡し、
+  `execution.prompt` が次のターンになる。記録は 1 行 1 メッセージ（利用者→Claude・`parentUuid` で親子をつなぐ）。
+  書き換えるときは `message` の本文だけを変える（形は `python3 pipeline/eval_graders_test.py` が確かめる）
+- `golden-yokohama-canvas` はプレゼンタ（`presentChart` など）を持つホストでしか成立しない。公式ランナーでは
+  プレゼンタの 3 つの採点が通らない（ほかの 2 つは通る）ので、B の `--scenario canvas` を使う
+- 採点の `tool_used` は道具の正式名（`mcp__plugin_ai-database-map_station-data__build_dataset`）で書く。
+  「呼ばない」は `min: 0` と `max: 0` の両方（`min` の既定は 1）
 
-### B. ローカルランナー（early access 未有効の間の代替・同じ判定基準）
+### B. ローカルランナー（同じ判定基準・Canvas のスタブとローカルサーバへの向け替えはこちら）
 
 ```bash
 python3 pipeline/eval_recommend.py --runs 5
@@ -29,8 +39,11 @@ python3 pipeline/eval_recommend.py --runs 5
 #   python3 pipeline/eval_recommend.py --runs 5 --mcp-url http://localhost:3120/api/mcp
 ```
 
-`claude -p --bare --plugin-dir plugins/ai-database-map` で**同じ 2 ターン会話**を実走し、
+`claude -p --plugin-dir plugins/ai-database-map` で**同じ 2 ターン会話**を実走し、
 同じ決定的グレーダ＋LLM 判定（haiku）で採点する（結果は scratch へ・リポジトリを汚さない）。
+子の claude は **claude.ai のコネクタを読まない**（`ENABLE_CLAUDEAI_MCP_SERVERS=false`）。claude.ai に同じ本番 URL の
+「AI Database Map」をつないでいると、プラグインの station-data が重複として外れ、道具の名前が変わって採点が数えられない
+（2026-12-13）。プラグインの station-data が使えない回は、採点せずに止める。
 どちらのランナーも **5 回中 5 回合格**が受け入れ条件（§11）。
 
 ## ケース（3 ユースケース＝CLAUDE.md §1 の想定ユーザー ＋ 母艦）

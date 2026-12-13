@@ -92,6 +92,51 @@ type ResolvedItem = {
 
 type FailedItem = { readonly ok: false; readonly problems: readonly DatasetColumnProblem[] }
 
+/** years 配列の 1 年の失敗（同じ直し方の年をまとめる前）。 */
+type YearFailure = {
+  readonly year: number
+  readonly error: string
+  readonly hint: string
+  readonly didYouMean: readonly string[]
+}
+
+/** 直し方（hint と候補）が同じなら、同じ失敗とみなす。 */
+function fixOf(failure: YearFailure): string {
+  return JSON.stringify([failure.hint, failure.didYouMean])
+}
+
+/** 同じ直し方の年の失敗 → 1 件（最初の年の言い方はそのまま・残りの年を「同じ理由で」と添える）。 */
+function mergedYearProblem(
+  item: string,
+  group: readonly YearFailure[],
+): readonly DatasetColumnProblem[] {
+  const [first, ...rest] = group
+  if (first === undefined) return []
+  const others =
+    rest.length === 0 ? '' : `。同じ理由で ${rest.map((failure) => failure.year).join('・')}年も`
+  const { error, hint, didYouMean } = first
+  return [
+    { metric: item, error: `${error}（${item} × ${first.year}年${others}）`, hint, didYouMean },
+  ]
+}
+
+/**
+ * 年ごとの失敗 → 直し方ごとに 1 件。年ごとに 1 件だと、years に 2011〜2024 年を渡して pop（5 年ごと）を頼んだだけで、
+ * 同じ hint（利用できる年）が 12 回並んだ（2026-12-13）。
+ */
+function yearProblemsOf(
+  item: string,
+  failures: readonly YearFailure[],
+): readonly DatasetColumnProblem[] {
+  const fixes = [...new Set(failures.map(fixOf))]
+  return fixes.flatMap((fix) =>
+    mergedYearProblem(
+      item,
+      failures.filter((failure) => fixOf(failure) === fix),
+    ),
+  )
+}
+
 /** 年ごとに展開した 1 指定（years 配列）。確定できない年は全部集める（最初の 1 つで止めない）。 */
 function resolveYears(
   item: string,
@@ -102,19 +147,19 @@ function resolveYears(
     year,
     resolution: resolveMetricKey({ metric: item, radiusM, year }),
   }))
-  const problems = resolutions.flatMap(({ year, resolution }) =>
+  const failures = resolutions.flatMap(({ year, resolution }): readonly YearFailure[] =>
     resolution.ok
       ? []
       : [
           {
-            metric: item,
-            error: `${resolution.error}（${item} × ${year}年）`,
+            year,
+            error: resolution.error,
             hint: resolution.hint,
             didYouMean: resolution.didYouMean,
           },
         ],
   )
-  if (problems.length > 0) return { ok: false, problems }
+  if (failures.length > 0) return { ok: false, problems: yearProblemsOf(item, failures) }
   const resolved = resolutions.flatMap(({ resolution }) => (resolution.ok ? [resolution] : []))
   return {
     ok: true,

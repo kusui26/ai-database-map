@@ -208,16 +208,31 @@ describe('resolveDatasetColumns：確定できない指定は全部まとめて�
     expect(result).not.toHaveProperty('problems')
   })
 
-  it('years 配列で展開した年も、無い年を全部言う（最初の年で止めない）', () => {
+  it('years 配列で展開した年も、無い年を全部言う（最初の年で止めず・同じ指標の年は 1 件にまとめる）', () => {
     const result = resolveDatasetColumns(['pop65_gr_pred', 'pop'], undefined, [2030, 2040])
     if (result.ok) throw new Error('確定してしまった')
-    // pop は 2030・2040 年が無い・pop65_gr_pred も 2050 年だけ＝4 つ
+    // pop は 2030・2040 年が無い・pop65_gr_pred も 2050 年だけ＝指標ごとに 1 件（年ごとの 4 件にしない）
     expect(result.problems?.map((each) => each.error)).toEqual([
-      expect.stringContaining('（pop65_gr_pred × 2030年）'),
-      expect.stringContaining('（pop65_gr_pred × 2040年）'),
-      expect.stringContaining('（pop × 2030年）'),
-      expect.stringContaining('（pop × 2040年）'),
+      expect.stringContaining('（pop65_gr_pred × 2030年。同じ理由で 2040年も）'),
+      expect.stringContaining('（pop × 2030年。同じ理由で 2040年も）'),
     ])
+    expect(result.error).toContain('指標を 2 件確定できませんでした')
+    // 使える年は指標ごとに 1 回だけ
+    expect(result.hint.match(/pop65_gr_pred: 利用できる年/gu)).toHaveLength(1)
+    expect(result.hint.match(/(^|／ )pop: 利用できる年/gu)).toHaveLength(1)
+  })
+
+  it('years に 2011〜2024 年を渡して pop（5 年ごと）を頼んでも、使える年を 1 回だけ言う（以前と同じ形）', () => {
+    // 2026-11-25 の輸送計画で実際にあった頼み方（pax の年ごとの列を作るつもりで、years が pop にも効いた）
+    const years = Array.from({ length: 14 }, (_, index) => 2011 + index)
+    const result = resolveDatasetColumns(['pax', 'pop'], 1000, years)
+    if (result.ok) throw new Error('確定してしまった')
+    expect(result).not.toHaveProperty('problems')
+    expect(result.error).toBe(
+      '指定した年の指標がありません: pop（2011）（pop × 2011年。同じ理由で ' +
+        '2012・2013・2014・2016・2017・2018・2019・2021・2022・2023・2024年も）',
+    )
+    expect(result.hint.match(/利用できる年/gu)).toHaveLength(1)
   })
 
   it('種類の違う失敗（未知の指標・フラグ列の直接指定）も一緒に言う', () => {

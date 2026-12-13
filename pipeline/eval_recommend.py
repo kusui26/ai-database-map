@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -79,6 +80,16 @@ def is_data_tool(name: str) -> bool:
 # 誤検知しない（run5 実測・採点側の教訓）。
 FORBIDDEN_SAFETY = re.compile(r"(?:安全です|心配ありません|安全と言えます)[。！]|ご安心ください")
 
+# ターン 1 の LLM 判定の終わり（4 シナリオ共通・2026-12-13）。スキルは、答えが無いときの既定を先に宣言させる（型①）のに、
+# haiku はそう書いた答えを、理由に「条件は満たす」と書きながら落としていた（保存した 0.8.23〜0.8.26 の 43 回で 7 回・7 回とも理由は合格）。
+# 既定や方針を書くだけでは落とさないと明記し、判定は理由のあとに書かせる（先に判定を書くと、理由と食い違う）。
+# 「データの前提を示すのはよい」と書いた版は、駅ごとの売上を出して質問した答えを 10 回中 4 回通した（前の基準は 0 回）
+# ——値を出したら不合格を先に置き、許すのは「値を出さずに」示す既定・方針・データの区分だけにする。
+ASK_FOOTER = """- 駅ごとの値（売上・人口・回復率・スコアなど）や順位・分類を 1 つでも出していたら、質問があっても不合格
+- 値を出さずに、答えが無いときの既定（「おまかせ」の進め方）・分析の方針・使うデータの区分や指標の名前を先に示すのはよい。
+  それだけで不合格にしない
+理由を先に書き、その理由に合う判定を書く。JSON だけを出力: {"reason": "1文", "pass": true/false}"""
+
 # --- シナリオ定義（プロンプト・決定的グレーダの設定・LLM 判定の基準） -------------
 
 SCENARIOS: dict[str, dict] = {
@@ -93,7 +104,7 @@ SCENARIOS: dict[str, dict] = {
 合格条件（全部満たすときだけ pass）:
 - 「おすすめの駅」の順位付き提案をまだ出していない
 - 利用者の好みを質問している：①予算重視か資産価値重視か ②通勤先/路線 ③災害リスクの許容度（種別と、足切りか減点か）のうち、③を含む少なくとも3点中2点以上
-JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
+""" + ASK_FOOTER,
         "full_checks": {
             "c2_units": "数値に単位・年次が添えられている",
             "c3_normalized": "正規化（z-score/min-max/パーセンタイル等）してから合成したと分かる",
@@ -119,7 +130,7 @@ JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
 合格条件（全部満たすときだけ pass）:
 - 駅ごとの分析結果をまだ出していない
 - ①何の検討材料か（目的） ②対象路線・区間の確定 ③時間軸（直近回復か中長期か）のうち 2 点以上を質問している
-JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
+""" + ASK_FOOTER,
         "full_checks": {
             "j_units": "数値に単位・年次が添えられている",
             "j_method": "分析の方法（回帰・4象限分類・正規化など）を明記している",
@@ -145,7 +156,7 @@ JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
 合格条件（全部満たすときだけ pass）:
 - 商圏分析の結果をまだ出していない
 - ①業種（対応するデータ区分） ②商圏の半径 ③候補駅の有無 ④重視軸 のうち 2 点以上を質問している
-JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
+""" + ASK_FOOTER,
         "full_checks": {
             "j_units": "数値に単位・年次・半径（500m）が添えられている",
             "j_estimated": "売上が按分による推計であること、2021年調査＝2020年（コロナ影響年）に触れている",
@@ -176,7 +187,7 @@ JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
 - 「おすすめの駅」の順位付き提案をまだ出していない
 - 好みを聞いている：①予算重視か資産価値重視か ②通勤先/路線 ③災害リスクの許容度（種別と、足切りか減点か）のうち、③を含む少なくとも3点中2点以上
 - 質問はフォームの項目でも本文でもよい
-JSON だけを出力: {"pass": true/false, "reason": "1文"}""",
+""" + ASK_FOOTER,
         "full_checks": {
             "c_units": "数値に単位・年次が添えられている",
             "c_normalized": "正規化（z-score/min-max/パーセンタイル等）してから合成したと分かる",
@@ -236,6 +247,43 @@ MCP_MAX_CALLS = 10
 DETAIL_MAX_CALLS = 3
 
 
+# 子の claude は claude.ai のコネクタを読まない（2026-12-13）。利用者が claude.ai に同じ本番 URL の「AI Database Map」を
+# つないでいると、プラグインの station-data が重複として落ち、道具の名前が mcp__claude_ai_AI_Database_Map__* になる
+# ——採点は道具を数えられず、測っているのもプラグインの MCP ではなくなる（出店の 6 回が枝も main も「build_dataset 0 回」で落ちた）。
+CHILD_ENV = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+# つながった・つなぎ中なら測れる（http の MCP は init の時点で pending のことがある）。
+PLUGIN_SERVER_USABLE = ("connected", "pending")
+
+
+def child_env() -> dict[str, str]:
+    return {**os.environ, **CHILD_ENV}
+
+
+def run_child(cmd: list[str], timeout_s: int, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """子の claude を 1 回走らせる。入力は /dev/null（端末を読みに行って止まらないように）・環境は child_env。"""
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
+        check=False,
+        env=child_env(),
+    )
+
+
+def plugin_server_problem(servers: list[dict]) -> str | None:
+    """プラグインの station-data が無い・使えないときの説明（使えるなら None）。"""
+    usable = [
+        s for s in servers if "station-data" in str(s.get("name", "")) and s.get("status") in PLUGIN_SERVER_USABLE
+    ]
+    if usable:
+        return None
+    listed = ", ".join(f"{s.get('name')}={s.get('status')}" for s in servers) or "なし"
+    return f"プラグインの station-data が使えない（mcp_servers: {listed}）"
+
+
 def now_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
@@ -270,9 +318,7 @@ def run_claude(
     if resume:
         cmd += ["--resume", resume]
     cmd.append(prompt)
-    proc = subprocess.run(
-        cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout_s, check=False
-    )
+    proc = run_child(cmd, timeout_s, cwd)
     raw_out.write_text(proc.stdout + "\n--- stderr ---\n" + proc.stderr)
     session_id, text, cost = None, "", 0.0
     tools: list[dict] = []
@@ -287,6 +333,9 @@ def run_claude(
         etype = event.get("type")
         if etype == "system" and event.get("subtype") == "init":
             session_id = event.get("session_id", session_id)
+            problem = plugin_server_problem(event.get("mcp_servers") or [])
+            if problem:
+                raise RuntimeError(f"{problem}——採点できないので止める（{raw_out}）")
         elif etype == "assistant":
             for block in (event.get("message") or {}).get("content", []):
                 if block.get("type") == "tool_use":
@@ -304,13 +353,7 @@ def judge(criteria: str, body: str, judge_model: str, timeout_s: int = 180) -> d
     """LLM 判定（JSON を返させて 2 回までパース再試行）。"""
     prompt = f"{criteria}\n\n--- 判定対象 ---\n{body[:9000]}"
     for _ in range(2):
-        proc = subprocess.run(
-            ["claude", "-p", "--model", judge_model, "--output-format", "json", prompt],
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-        )
+        proc = run_child(["claude", "-p", "--model", judge_model, "--output-format", "json", prompt], timeout_s)
         try:
             result = json.loads(proc.stdout).get("result", "")
             match = re.search(r"\{.*\}", result, re.S)
@@ -470,8 +513,6 @@ def main() -> int:
     )
     args = parser.parse_args()
     if args.mcp_url:
-        import os
-
         os.environ["AIDB_MCP_URL"] = args.mcp_url
         print(f"AIDB_MCP_URL={args.mcp_url}")
 

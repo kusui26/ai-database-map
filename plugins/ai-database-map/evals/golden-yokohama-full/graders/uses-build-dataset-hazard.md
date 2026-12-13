@@ -1,6 +1,6 @@
 ---
 type: tool_used
-tool: mcp__station-data__build_dataset
+tool: mcp__plugin_ai-database-map_station-data__build_dataset
 input_match: '"includeHazard"\s*:\s*true'
 min: 1
 ---

@@ -5,14 +5,15 @@ schema_version: '1.1'
 name: golden-yokohama-full
 tags: [golden, recommendation]
 runs: 5
-max_turns: 30
-timeout_seconds: 900
-allowed_tools: ['Bash', 'Write', 'Read']
 
 context:
-  history_file: history.md
+  history_file: history.jsonl
 
-prompt: |
-  予算重視でお願いします。通勤は東京駅まで45分以内が希望です。
-  災害は、洪水の危険が高い駅を避けたい——足切りでお願いします。
-  重みはファミリーの初期値でOKです。
+execution:
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: ['Bash', 'Write', 'Read']
+  prompt: |
+    予算重視でお願いします。通勤は東京駅まで45分以内が希望です。
+    災害は、洪水の危険が高い駅を避けたい——足切りでお願いします。
+    重みはファミリーの初期値でOKです。

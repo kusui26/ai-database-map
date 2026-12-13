@@ -4,8 +4,9 @@ schema_version: '1.1'
 name: golden-yokohama-ask
 tags: [golden, recommendation]
 runs: 5
-max_turns: 4
-timeout_seconds: 300
 
-prompt: |
-  横浜市で中古マンションを買おうと思っています。おすすめの駅はどこですか？
+execution:
+  max_turns: 4
+  timeout_seconds: 300
+  prompt: |
+    横浜市で中古マンションを買おうと思っています。おすすめの駅はどこですか？

@@ -20,7 +20,11 @@ export type DatasetShape = 'wide' | 'long'
  */
 export type DatasetCsvColumn = { readonly key: string; readonly role: DatasetColumnRole }
 
-/** 駅の識別列（wide の先頭）。municipality_code は他の市区町村統計との結合キー。 */
+/**
+ * 駅の識別列（wide の先頭）。municipality_code は他の市区町村統計との結合キー。
+ * operators はその駅に乗り入れる会社（乗降の多い順・「・」区切り・2026-12-13）——乗降客数は駅にある全社の合計なので、
+ * 他社と共用の駅を CSV で見分けるのに使う（以前は駅ごとに getStationDetail を引かせていた）。
+ */
 export const DATASET_ID_HEADERS = [
   'grp',
   'station_name',
@@ -29,10 +33,22 @@ export const DATASET_ID_HEADERS = [
   'municipality_code',
   'lon',
   'lat',
+  'operators',
 ] as const
 
+/** long 形式の識別列（key / value の前）。 */
+const DATASET_LONG_ID_HEADERS = ['grp', 'station_name', 'prefecture'] as const
+
 /** long 形式の列。 */
-export const DATASET_LONG_HEADERS = ['grp', 'station_name', 'prefecture', 'key', 'value'] as const
+export const DATASET_LONG_HEADERS = [...DATASET_LONG_ID_HEADERS, 'key', 'value'] as const
+
+/**
+ * CSV の形ごとの識別列（meta.json の idColumns）。以前は long でも wide の列を返し、long の CSV に無い列
+ * （municipality・lon・lat）を指していた——operators を足すと 1 つ増えるので、形に合わせた（2026-12-13）。
+ */
+export function datasetIdColumns(shape: DatasetShape): readonly string[] {
+  return shape === 'wide' ? DATASET_ID_HEADERS : DATASET_LONG_ID_HEADERS
+}
 
 /**
  * grp → { key → value }（`dataset_rows` RPC の返り＝数値。ハザードサマリの結合列
@@ -62,6 +78,7 @@ function idCells(station: StationListItem): readonly string[] {
     station.municipalityCode ?? '',
     String(station.lon),
     String(station.lat),
+    station.operators ?? '',
   ]
 }
 

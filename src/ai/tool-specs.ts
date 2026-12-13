@@ -58,9 +58,11 @@ import { mapActionSchema } from '@/shared/protocol'
 import {
   DATASET_MAX_VALUE_COLUMNS,
   resolveDatasetColumns,
+  type DatasetColumnProblem,
   type DatasetColumnsError,
   type DatasetColumnsOk,
 } from './dataset/columns'
+import { passengerColumnNotes } from './dataset/column-notes'
 import {
   datasetNotes,
   datasetPreview,
@@ -694,13 +696,22 @@ function listStationsForLlm(
   }
 }
 
-/** 列解決の失敗 → LLM 向けの構造化エラー（ok を落として次の一手だけ渡す）。 */
+/**
+ * 列解決の失敗 → LLM 向けの構造化エラー（ok を落として次の一手だけ渡す）。確定できない指定が 2 つ以上なら、
+ * 指定ごとの失敗（problems）も渡す——全部を直して 1 回で呼び直せる（2026-12-13）。
+ */
 function columnsError(result: DatasetColumnsError): {
   error: string
   hint: string
   didYouMean: readonly string[]
+  problems?: readonly DatasetColumnProblem[]
 } {
-  return { error: result.error, hint: result.hint, didYouMean: result.didYouMean }
+  return {
+    error: result.error,
+    hint: result.hint,
+    didYouMean: result.didYouMean,
+    ...(result.problems === undefined ? {} : { problems: result.problems }),
+  }
 }
 
 /** include_hazard の結合結果（事前計算テーブル由来・欠けは missing に列挙）。 */
@@ -835,6 +846,7 @@ function buildDatasetForLlm(args: {
     preview: datasetPreview(stations, values, csvColumns, shape),
     notes: [
       ...resolved.notes,
+      ...passengerColumnNotes(resolved.columns, shape),
       ...datasetNotes(stations, values, csvColumns),
       ...(hazard === null ? [] : hazardJoinNotes(hazard)),
       ...args.extraNotes,

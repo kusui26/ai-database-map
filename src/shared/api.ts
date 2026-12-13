@@ -262,6 +262,9 @@ export const stationListItemSchema = z.object({
   lon: z.number(),
   lat: z.number(),
   nOp: z.number().nullable(),
+  // 運営会社名（乗降の多い順・「・」連結・2026-12-13）。乗降客数は駅にある全社の合計なので、build_dataset の CSV の
+  // 識別列 operators にして、他社と共用の駅を CSV で見分けられるようにする（駅ごとに詳細を引かせない）。
+  operators: z.string().nullable(),
   paxLatest: z.number().nullable(),
   distM: z.number().optional(), // 起点からの距離（m・近傍で絞ったときだけ・261008 B2）
 })

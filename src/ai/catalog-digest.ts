@@ -36,12 +36,20 @@ export type BaseMetricDetail = {
   readonly usage: string
 }
 
-/** baseMetric（指標ファミリ）の要約。 */
+/**
+ * baseMetric（指標ファミリ）の要約。年（years）はファミリの詳細と同じ形（2026-12-13）：カテゴリで引いたモデルは
+ * ファミリごとに引き直さないので、年が無いと推測した——「今後 10 年」で、15〜64 歳の将来（2030・2040・2050 年だけ）に
+ * 無い 2035 年を頼み、build_dataset を作り直していた（東急東横線の需要分析で 6 回中 5 回）。
+ */
 export type BaseMetricDigest = {
   readonly baseMetric: string
   readonly labelJa: string
   readonly exampleKey: string
   readonly radii: readonly number[]
+  /** 対象年（増減率は `2020→2030` 形式・ファミリの詳細と同じ）。空＝年の無い指標。 */
+  readonly years: readonly string[]
+  /** 将来推計の推計時点（キーの最初の年・2024=R6 / 2018=H30）。無い指標では省略。 */
+  readonly vintages?: readonly number[]
 }
 
 /** カテゴリの要約（rankable な baseMetric の一覧）。 */
@@ -80,12 +88,15 @@ function baseMetricsFor(category: Category): BaseMetricDigest[] {
   return [...groups.entries()].flatMap(([baseMetric, entries]) => {
     const example = entries[0]
     if (example === undefined) return []
+    const vintages = vintagesOf(entries)
     return [
       {
         baseMetric,
         labelJa: baseMetricLabel(baseMetric),
         exampleKey: defaultKeyForBaseMetric(baseMetric) ?? example.key,
         radii: radiiOf(entries),
+        years: yearsOf(entries),
+        ...(vintages.length > 0 ? { vintages } : {}),
       },
     ]
   })
@@ -162,7 +173,7 @@ export type MetricsCatalogDigest =
 /**
  * getMetricsCatalog ツールの返却本体。
  * - baseMetric 指定：半径一覧 × 年一覧 ＋ 既定キー（**変種は列挙しない**）。
- * - category 指定：その配下の baseMetric 一覧（次に baseMetric で絞り込む）。
+ * - category 指定：その配下の baseMetric 一覧（例キー・半径・年。変種は列挙しない）。
  * - 無指定：カテゴリ一覧。
  */
 export function metricsCatalogDigest(input: {

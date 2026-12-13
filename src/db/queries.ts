@@ -139,6 +139,8 @@ const listRowSchema = z.object({
   lon: z.number(),
   lat: z.number(),
   n_op: z.number().nullable(),
+  // 運営会社名（migration 20261213120000 で一覧が返すようになった。当てる前の DB では列が無い＝null として扱う）。
+  operators: z.string().nullable().optional(),
   pax_latest: z.number().nullable(),
   dist_m: z.number().nullable().optional(), // 起点からの距離（近傍のときだけ・261008 B2）
 })
@@ -172,6 +174,7 @@ export async function listStations(filter: ListStationsFilter): Promise<StationL
     lon: row.lon,
     lat: row.lat,
     nOp: row.n_op,
+    operators: row.operators ?? null,
     paxLatest: row.pax_latest,
     ...distanceOf(row.dist_m),
   }))

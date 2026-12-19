@@ -23,6 +23,7 @@ import { z } from 'zod'
 import { mapResponseSchema } from '@/shared/protocol'
 import { RADII_M, type RadiusM } from '@/shared/constants'
 import { formatMapPoint, mapPointFromTuple, roundMapPoint, type MapPoint } from '@/shared/map-point'
+import { type SelectionSubject } from '@/shared/selection-subject'
 import { TOWN_CODE_PATTERN, townPointLabelJa, type Town } from '@/shared/town'
 import { nearbyStationsOf, type NearbyStation } from '@/shared/nearby-stations'
 import { viewportFromTuple, type Viewport } from '@/shared/viewport'
@@ -370,6 +371,19 @@ function selectedPointOf(
   return { point: pointContext.point, radiusM: mapRadiusOf(radiusM), townCode }
 }
 
+/**
+ * 地図で選んでいるもの（アプリの案内の答えのあとの候補が、それについて聞く・2026-12-19・`docs/261219_user_feedback_chat_station_bug.md`
+ * §7）。選んでいる駅が読めた回は駅、地図で選んだ地点の回は地点。読めない駅（存在しない grp）は「この駅」を決められないので例のまま。
+ * 地点は地図で選んだものだけを見る（問いの住所の町丁目は、選んでいるものではない）。
+ */
+function selectionSubjectFor(
+  stationContext: string,
+  mapPoint: PointContext | null,
+): SelectionSubject {
+  if (stationContext.length > 0) return 'station'
+  return mapPoint === null ? 'none' : 'point'
+}
+
 /** 地点の節（町丁目の代表点なら町丁目の節）。`aroundShown`＝エリアの要約の「選んだ地点」を見せる回か。 */
 function pointPromptOf(context: PointContext, aroundShown: boolean): string {
   const { point, stations, town } = context
@@ -506,6 +520,8 @@ export async function POST(request: Request): Promise<Response> {
     pointPlaceJa: pointTown === null ? undefined : townPointLabelJa(pointTown.town),
     selectedPoint,
     showRankRange: rankRangeQuestion,
+    // アプリの案内の答えのあとの候補だけが使う（道具の説明・型・結果は変えない・261219 §7）。
+    selectionSubject: selectionSubjectFor(mapContext, mapPointContext),
   }
   // 案内の道具は、アプリそのものについての問いの回だけモデルに見せる（2026-12・261128 §6.4）。ほかの問いに
   // 見える道具は main と同じ（見せるだけで、関係の無い問いの道具の選び方が変わった）。

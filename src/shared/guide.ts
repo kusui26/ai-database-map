@@ -17,6 +17,7 @@
 
 import { z } from 'zod'
 import { CATEGORIES, CATEGORY_LABELS_JA, RADII_M, radiusLabel } from './constants'
+import { type SelectionSubject } from './selection-subject'
 
 // --- 形 -------------------------------------------------------------------------------
 
@@ -38,6 +39,27 @@ export const guideExampleSchema = z.object({
 })
 export type GuideExample = z.infer<typeof guideExampleSchema>
 
+/** 選んでいる駅を指す言い方（サーバの地図文脈が、選んでいる駅に決める・`ai/system-prompt.ts` の `mapContextPrompt`）。 */
+export const SELECTED_STATION_JA = 'この駅'
+/** 選んでいる地点を指す言い方（サーバの地図文脈が、地図で選んだ地点に決める・`pointContextPrompt`）。 */
+export const SELECTED_POINT_JA = 'この場所'
+
+/**
+ * 駅・地点を選んでいるときに聞く質問（最初の画面のボタン・アプリの案内の答えのあとの候補・2026-12-19・
+ * `docs/261219_user_feedback_chat_station_bug.md` §4.1）。**駅名を入れない**——「この駅」「この場所」で始め、サーバが選んでいる駅・
+ * 地点に決める。駅名を書くと、質問に書いた駅が選んでいる駅より優先され（青山一丁目を選んだまま「亀有駅は…」を送った・
+ * 261219 §3）、同じ名前の駅（日吉は神奈川県と京都府）では聞き返しうる。
+ */
+export const guideSelectedQuestionsSchema = z.object({
+  station: z.string().startsWith(SELECTED_STATION_JA, {
+    error: `駅を選んでいるときの質問は「${SELECTED_STATION_JA}」で始める（駅名を入れない）`,
+  }),
+  point: z.string().startsWith(SELECTED_POINT_JA, {
+    error: `地点を選んでいるときの質問は「${SELECTED_POINT_JA}」で始める`,
+  }),
+})
+export type GuideSelectedQuestions = z.infer<typeof guideSelectedQuestionsSchema>
+
 /** できること 1 つ。主語は利用者、データの名前は「分かること」（`learnsJa`）の中に入れる。 */
 export const guideJobSchema = z.object({
   id: guideJobIdSchema,
@@ -45,8 +67,10 @@ export const guideJobSchema = z.object({
   /** 分かること（1 行）。カタログ・災害の図・エリアの要約にあるものだけを書く。 */
   learnsJa: z.string().min(1),
   icon: guideIconSchema,
-  /** 1 つ目が代表（最初の画面のボタンが聞く）。2 つ目からは説明用ページにだけ出す。 */
+  /** 1 つ目が代表（何も選んでいないときに最初の画面のボタンが聞く）。2 つ目からは説明用ページにだけ出す。 */
   examples: z.array(guideExampleSchema).min(1),
+  /** 駅・地点を選んでいるときに、最初の画面のボタンが聞く質問（例の代わり）。 */
+  selectedQuestionsJa: guideSelectedQuestionsSchema,
 })
 export type GuideJob = z.infer<typeof guideJobSchema>
 
@@ -131,6 +155,9 @@ const TAGLINE = {
   shortJa: '駅のまわりを、公的なデータで調べて比べる',
 } as const
 
+// 選んでいるときの質問（`selectedQuestionsJa`）は、どれも評価の問で答えを確かめた言い方（`src/ai/eval/cases.ts`・
+// `tests/guide.test.ts`）。駅の「探す」は選んだ駅を起点に 5km（道具の説明の例「竹橋から 5km 範囲で」と同じ・郊外でも数駅は入る）、
+// 地点の「探す」は近い駅（地点を起点に絞る順位表は無い・`near` の起点は駅だけ）。
 const JOBS: readonly GuideJob[] = [
   {
     id: 'know',
@@ -138,6 +165,10 @@ const JOBS: readonly GuideJob[] = [
     learnsJa: '人口と年齢・所得・地価・働く人・売上（推計）・乗降客数・バス停と、県内での位置',
     icon: 'bars',
     examples: [{ id: 'know', questionJa: '武蔵小杉駅の周辺はどんなエリア？' }],
+    selectedQuestionsJa: {
+      station: 'この駅の周辺はどんなエリア？',
+      point: 'この場所の周りの人口は？',
+    },
   },
   {
     id: 'find',
@@ -145,6 +176,10 @@ const JOBS: readonly GuideJob[] = [
     learnsJa: '指標で駅を並べて、市区町村・路線・駅からの距離で絞る',
     icon: 'filter',
     examples: [{ id: 'find', questionJa: '横浜市で人口が増えている駅は？' }],
+    selectedQuestionsJa: {
+      station: 'この駅から 5km 以内で、人口が増えている駅は？',
+      point: 'この場所に近い駅は？',
+    },
   },
   {
     id: 'hazard',
@@ -152,6 +187,10 @@ const JOBS: readonly GuideJob[] = [
     learnsJa: '浸水・土砂災害・津波・高潮の想定区域、いまの警報、近くの避難場所',
     icon: 'waves',
     examples: [{ id: 'hazard', questionJa: '亀有駅は浸水しますか？' }],
+    selectedQuestionsJa: {
+      station: 'この駅の水害リスクは？',
+      point: 'この場所の水害リスクは？',
+    },
   },
   {
     id: 'future',
@@ -162,6 +201,10 @@ const JOBS: readonly GuideJob[] = [
       { id: 'future', questionJa: '東急東横線の沿線の人口は、2050年までにどうなる？' },
       { id: 'future-compare', questionJa: '横浜市と川崎市の将来の人口を比べて' },
     ],
+    selectedQuestionsJa: {
+      station: 'この駅のまわりの人口は、2050年までにどうなる？',
+      point: 'この場所の周りの人口は2050年にどうなる？',
+    },
   },
 ]
 
@@ -249,7 +292,7 @@ export const TRY_PARAM = 'try'
 export const guideExamples: readonly GuideExample[] = appGuide.jobs.flatMap((job) => job.examples)
 
 /**
- * できることの代表の例の質問（1 つ目）。最初の画面のボタンと携帯の初回の案内が聞く。
+ * できることの代表の例の質問（1 つ目）。何も選んでいないときに、最初の画面のボタンと携帯の初回の案内が聞く。
  * 形の検査（1 つ目の例の id ＝ できることの id）を通っているので必ずある。無ければガイドが壊れている。
  */
 export function primaryExample(job: GuideJob): GuideExample {
@@ -257,6 +300,21 @@ export function primaryExample(job: GuideJob): GuideExample {
   if (example === undefined)
     throw new Error(`できること ${job.id} に例の質問が無い（src/shared/guide.ts）`)
   return example
+}
+
+/**
+ * できることの、いま聞く質問（最初の画面のボタン・アプリの案内の答えのあとの候補・2026-12-19・261219 §5）。
+ * 駅・地点を選んでいれば、それについて聞く（「この駅…」「この場所…」）。選んでいなければ代表の例。
+ */
+export function jobQuestionJa(job: GuideJob, subject: SelectionSubject): string {
+  if (subject === 'station') return job.selectedQuestionsJa.station
+  if (subject === 'point') return job.selectedQuestionsJa.point
+  return primaryExample(job).questionJa
+}
+
+/** できること 4 つの、いま聞く質問（できることの順）。 */
+export function jobQuestionsJa(subject: SelectionSubject): readonly string[] {
+  return appGuide.jobs.map((job) => jobQuestionJa(job, subject))
 }
 
 /**

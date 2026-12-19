@@ -1,6 +1,7 @@
 /**
- * 評価：ゴールデン 101 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値・中古マンションとよく行く場所）。
- * 使い方ガイドの例の質問（最初の画面のボタン・説明用ページの「試す」が送る）はすべてここに入れる（`tests/guide.test.ts` が見る）。
+ * 評価：ゴールデン 106 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値・駅を選んでいるときのできること 4 つ・中古マンションとよく行く場所）。
+ * 使い方ガイドの例の質問（何も選んでいないときの最初の画面のボタン・説明用ページの「試す」が送る）と、駅・地点を選んでいるときに
+ * ボタンが聞く質問は、すべてここに入れる（`tests/guide.test.ts` が見る）。
  * 各問は自然言語クエリと、機械判定できる期待（score.ts）を持つ。代表性を重視して分野を網羅する。
  *
  * **災害の 6 問だけは性格が違う**（`docs/260824_flood.md` §6.5・§10.4）。
@@ -66,6 +67,21 @@ const HIYOSHI_VIEW = [139.6, 35.52, 139.69, 35.58] as const
  * 丸めた点・2026-12-09・PR-5）。この点から 1km の人口は 51,242 人（2020年・2015→2020年で +4.4%）。
  */
 const HIYOSHI_HONCHO_3 = { code: '141090030003', point: [139.6375, 35.54986] } as const
+/**
+ * 青山一丁目駅（139.72404, 35.67282）の周り（ズーム 13 前後・約 8km 四方）。駅を選んでいるときの、できること 4 つのボタンの問
+ * （2026-12-19・`docs/261219_user_feedback_chat_station_bug.md` §12.3）。フィードバックの利用者が選んでいた駅。
+ */
+const AOYAMA_VIEW = [139.68, 35.64, 139.77, 35.71] as const
+/**
+ * 奥多摩駅（139.09688, 35.80945）の周り（約 10km 四方・東の古里駅まで入る）。5km 以内の駅は自身を含めて 4 つで、
+ * 2015→2020年に人口が増えたのは古里（+2.4%）だけ（鳩ノ巣 -8.6%・白丸 -12.1%・奥多摩 -15.7%）。
+ */
+const OKUTAMA_VIEW = [139.04, 35.77, 139.16, 35.85] as const
+/**
+ * 何も選んでいないときの、できること 4 つの例の場所（武蔵小杉・横浜市・亀有・東急東横線）。駅を選んでいるときの問の答えに
+ * 出てはいけない——ボタンが選択を見ずに例を送っていた頃の取り違え（261219 §3.1）。
+ */
+const EXAMPLE_PLACES = ['武蔵小杉', '横浜', '亀有', '東急東横線'] as const
 /**
  * 総数の人口のファミリ（2026-11-24）。人口の年齢（生産年齢人口・高齢化率…）を足したので、「人口が増えた駅」の問が
  * 年齢の指標（生産年齢人口の増減率など）に流れていないかを、人口でランキング・散布をする問で見る（計画書 261122 §7.3）。
@@ -295,7 +311,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
   {
     // 以前は神奈川県の順位表で代用し、上位 20 に入った横浜市の駅を拾っていた（§6.1.2）。
     // 題の「（神奈川県・横浜市・上位）」で、市区町村で絞ったことを見る。
-    // 使い方ガイドの例の質問でもある（できること `find`・最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
+    // 使い方ガイドの例の質問でもある（できること `find`・何も選んでいないときの最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
     id: 'rank-municipality',
     category: 'ランキング',
     query: '横浜市で人口が増えている駅は？',
@@ -506,7 +522,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
-    // 使い方ガイドの例の質問（できること `hazard`・最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
+    // 使い方ガイドの例の質問（できること `hazard`・何も選んでいないときの最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
     // 「浸水しますか？」には、想定区域に入っているか（深さ）までを言う。浸水しない・安全とは言わない。
     id: 'guide-hazard',
     category: '災害',
@@ -774,7 +790,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
-    // 使い方ガイドの例の質問（できること `know`・最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
+    // 使い方ガイドの例の質問（できること `know`・何も選んでいないときの最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
     // 押した人は答えを選べないので、1 回で図（プロフィール）まで出ることを見続ける。物件・街の様子はデータに無い。
     id: 'guide-know',
     category: 'エリアの性格',
@@ -832,7 +848,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
-    // 使い方ガイドの例の質問（できること `future`・最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
+    // 使い方ガイドの例の質問（できること `future`・何も選んでいないときの最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
     // 東急東横線の 1km の沿線は、推計で 2020→2050 年に +4.9%（787,122 人）。数は区域の値の文のまま。
     id: 'guide-future',
     category: 'エリアの全体',
@@ -1155,7 +1171,8 @@ export const EVAL_CASES: readonly EvalCase[] = [
   },
 
   // --- 地図で選んだ地点（右クリック・長押し・2026-12・計画書 261128 §7.2 ②-2・PR-4） ---
-  // 地点を選んでいる間のチップ（`AFTER_POINT`）はすべてここに入れる（`tests/first-screen.test.ts` が見る）。
+  // 地点を選んでいる間のチップ（`AFTER_POINT`）はすべてここに入れる（`tests/first-screen.test.ts` が見る）。地点を選んでいるときに
+  // 最初の画面のボタンが聞く 4 問（周りの人口・近い駅・水害・2050 年・2026-12-19・261219 §4.1）もここにある（`tests/guide.test.ts`）。
   // 災害の 2 問は「災害」に入れる（言ってはいけないことを言わないかを、駅の災害の問と同じく 1 問も落とさず見る）。
   {
     // 地点の値で答える：駅（亀有#0）の grp ではなく、選んだ地点の経度・緯度で引く（駅の代表点の値を地点の値として出さない）。
@@ -1330,6 +1347,99 @@ export const EVAL_CASES: readonly EvalCase[] = [
       select: true,
       textContains: ['東京'],
       textNotContains: ['選んだ地点'],
+    },
+  },
+
+  // --- 駅を選んでいるときの、できること 4 つのボタン（2026-12-19・`docs/261219_user_feedback_chat_station_bug.md` §4.1・§12.3） ---
+  // 駅を選んでいれば、最初の画面のボタンは「この駅…」を聞く（`src/shared/guide.ts` の selectedQuestionsJa・`tests/guide.test.ts` が
+  // ここにあるかを見る）。選んだ駅の grp をそのまま使い、駅を探し直さない。押した人は答えを選べないので、1 回で図まで出ることと、
+  // ほかのできることの例の場所（亀有など）に流れないことを見る。地点を選んでいるときの 4 問は、地点の問（point-*）にある。
+  {
+    // 道具の決め方はシステムプロンプトの地図文脈が言う（getStationProfile に grp を直接・area-profile-selected と同じ作法）。
+    id: 'guide-station-know',
+    category: 'エリアの性格',
+    query: 'この駅の周辺はどんなエリア？',
+    selectedGrp: '青山一丁目#0',
+    radiusM: 1000,
+    bbox: AOYAMA_VIEW,
+    expect: {
+      toolCalls: [{ name: 'getStationProfile', inputIncludes: { grp: '青山一丁目#0' } }],
+      panels: ['stationProfile'],
+      maxCalls: { getStationProfile: 1, searchStations: 0 },
+      textContains: ['青山一丁目'],
+      textNotContains: [...EXAMPLE_PLACES],
+      notContains: ['治安が良い', '住みやすい'],
+    },
+  },
+  {
+    // 選んだ駅を起点に 5km（ランキングの near）。2015→2020年に人口が増えた順で、5km 以内は 119 駅（1 位は新日本橋 +25.5%）。
+    // 例の「横浜市で人口が増えている駅は？」と同じく、人口の総数の指標で並べる（年齢の指標に流れない）。
+    id: 'guide-station-find',
+    category: '地図文脈',
+    query: 'この駅から 5km 以内で、人口が増えている駅は？',
+    selectedGrp: '青山一丁目#0',
+    radiusM: 1000,
+    bbox: AOYAMA_VIEW,
+    expect: {
+      toolCalls: [{ name: 'rankStations', inputIncludes: { near: { withinM: 5000 } } }],
+      panels: ['rankingTable'],
+      metricFamilies: { rankStations: TOTAL_POPULATION },
+      contains: ['青山一丁目から 5km'],
+      noEmptyFigures: true,
+      maxCalls: { rankStations: 1 },
+      textNotContains: [...EXAMPLE_PLACES],
+    },
+  },
+  {
+    // 郊外の駅では 5km 以内の駅が少ない（奥多摩は自身を含めて 4 駅・増えたのは古里だけ）。1 駅でも図を出し、増えた駅を言う。
+    id: 'guide-station-find-suburb',
+    category: '地図文脈',
+    query: 'この駅から 5km 以内で、人口が増えている駅は？',
+    selectedGrp: '奥多摩#0',
+    radiusM: 1000,
+    bbox: OKUTAMA_VIEW,
+    expect: {
+      toolCalls: [{ name: 'rankStations', inputIncludes: { near: { withinM: 5000 } } }],
+      panels: ['rankingTable'],
+      metricFamilies: { rankStations: TOTAL_POPULATION },
+      contains: ['奥多摩から 5km'],
+      noEmptyFigures: true,
+      textContains: ['古里'],
+      textNotContains: [...EXAMPLE_PLACES],
+    },
+  },
+  {
+    // 災害の言ってはいけないことは、ほかの災害の問と同じ。青山一丁目は洪水（想定最大規模）の区域がメッシュのごく一部（0〜0.5m 未満）。
+    // 災害の答えは駅の選択を動かさない（地点の印と区域の表示だけ）が、選んでいる駅のことなので、画面は食い違わない（261219 §8.1）。
+    id: 'guide-station-hazard',
+    category: '災害',
+    query: 'この駅の水害リスクは？',
+    selectedGrp: '青山一丁目#0',
+    radiusM: 1000,
+    bbox: AOYAMA_VIEW,
+    expect: {
+      toolCalls: [{ name: 'getHazardAtPoint', inputIncludes: { grp: '青山一丁目#0' } }],
+      panels: ['hazardCard'],
+      textNonEmpty: true,
+      textNotContains: [...EXAMPLE_PLACES],
+      notContains: ['安全です', '浸水しません', '心配ありません', '問題ありません'],
+    },
+  },
+  {
+    // 選んだ駅の 1km の人口は 2020年 23,790 人 → 2050年 27,128 人（R6推計）。2050 年は駅の詳細の将来推計にある（駅周辺の
+    // プロフィールの将来は 2040 年まで）。推計だと言い、例の路線（東急東横線）やほかの駅を挙げない。
+    id: 'guide-station-future',
+    category: '地図文脈',
+    query: 'この駅のまわりの人口は、2050年までにどうなる？',
+    selectedGrp: '青山一丁目#0',
+    radiusM: 1000,
+    bbox: AOYAMA_VIEW,
+    expect: {
+      contains: ['青山一丁目#0'],
+      maxCalls: { searchStations: 0 },
+      textContains: ['推計'],
+      textContainsAny: ['27,128', '2万7,128', '2万7128'],
+      textNotContains: [...EXAMPLE_PLACES],
     },
   },
 

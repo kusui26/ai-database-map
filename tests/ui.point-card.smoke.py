@@ -17,7 +17,8 @@
 2. カード：「選んだ地点」・近くの駅 3 駅（近い順・距離つき・「まわりを見る」）・その地点の災害（もし起きたら）
 3. 置き場所：PC は駅詳細と同じ右の枠、携帯は地図の下（高さは画面の 45% まで）。**ピンはカードに隠れない**
 4. AI：チャットに「現在の対象：選んだ地点」と「この場所」の候補が出て、送った本文に `selectedPoint`（URL と同じ地点）が載る。
-   携帯はチャットを開いている間カードを隠し、閉じると戻る（地点は選んだまま）
+   会話の前は、できること 4 つのボタンが「この場所…」を聞き、チップはボタンと重ならないものだけ（2026-12-19・
+   `docs/261219_user_feedback_chat_station_bug.md` §6）。携帯はチャットを開いている間カードを隠し、閉じると戻る（地点は選んだまま）
 5. 「まわりを見る」：その駅を選び（`?grp`）、地点は外れる（ピン・カードが消える）。「戻る」で地点に戻る。
    駅を選んでいるときに右クリックすると、駅は外れて地点になる（駅と地点は同時に選ばない）
 6. ×：地点を外す（URL・ピン・カード）
@@ -47,6 +48,7 @@ PHONE = {
     "phone320": {"width": 320, "height": 640},
 }
 CARD = "aside[aria-label='選んだ地点']"
+WELCOME = 'section[aria-label="このアプリでできること"]'
 MARKER = ".selected-point-marker"
 WAIT_MS = 30_000
 LONG_PRESS_S = 0.8
@@ -259,10 +261,15 @@ def check_chat(page: Page, name: str, phone: bool, bodies: list[dict]) -> None:
     subject = page.get_by_text("現在の対象：選んだ地点")
     subject.first.wait_for(state="visible", timeout=WAIT_MS)
     check(f"[{name}] チャットに「現在の対象：選んだ地点」", subject.count() >= 1)
-    chips = [page.get_by_role("button", name=chip).count() for chip in POINT_CHIPS]
-    check(f"[{name}] 「この場所」の候補 {len(POINT_CHIPS)} つ", all(count == 1 for count in chips), str(chips))
+    # 会話の前は、できること 4 つのボタンが「この場所…」を聞き（title が聞く質問）、チップはボタンと重ならないものだけ（261219 §6）。
+    buttons = page.locator(WELCOME).locator("ul > li > button")
+    asked = [(buttons.nth(index).get_attribute("title") or "").removeprefix("「").removesuffix("」と聞く")
+             for index in range(buttons.count())]
+    chips = [chip for chip in POINT_CHIPS if page.get_by_role("button", name=chip, exact=True).count() == 1]
+    check(f"[{name}] 「この場所」の候補 {len(POINT_CHIPS)} つは、ボタンかチップのどちらか 1 つに出る",
+          set(POINT_CHIPS) <= set(asked) | set(chips) and not set(asked) & set(chips), f"ボタン {asked}・チップ {chips}")
     before = len(bodies)
-    page.get_by_role("button", name=POINT_CHIPS[0]).click()
+    page.locator(WELCOME).locator(f'button[title="「{POINT_CHIPS[0]}」と聞く"]').click()
     sent = wait_until(page, lambda: len(bodies) > before, 10)
     body = bodies[-1] if sent else {}
     expected = [float(value) for value in (point or "0,0").split(",")]

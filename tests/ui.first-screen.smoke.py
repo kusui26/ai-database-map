@@ -29,6 +29,18 @@
 10. 記憶を読めない端末（localStorage が投げる）：案内は出て、× で閉じられ、画面のエラーは無い
 11. 駅を選んでいる（`?grp=`）・「試す」（`?try=`）で来たときは出さない
 12. 画面のエラーなし
+
+## 選んでいるとき（2026-12-19・`docs/261219_user_feedback_chat_station_bug.md` §12.2・PR-1）
+
+駅（`?grp=青山一丁目#0`・携帯は AI が駅を選んだあとと同じ `&sheet=closed`）と地点（`?pt=`）を選んだまま、チャットの最初の画面を開く
+（1440・1024・390）。フィードバック（青山一丁目を選んだまま、災害のボタンが亀有について聞いた）の再現を、そのまま検査にする。
+
+13. 「現在の対象」が選んでいるものを言う。最初の画面の文字（ひとこと・ボタンの名前・入口）は、選んでいないときと同じ
+14. ボタンの title は、選んでいるものについての質問（「この駅…」「この場所…」）
+15. 最初の画面が出ている間のチップは、ボタンと同じ質問を除く（駅は 7 つ・地点は「この場所の近くの避難場所は？」だけ）
+16. 4 つのボタンを 1 つずつ押す（間は「会話をクリア」）：その質問を 1 回だけ、選んでいる駅（`selectedGrp`）か地点
+    （`selectedPoint`）と一緒に送る。送ると最初の画面は消え、チップは全部に戻る（ボタンと同じ質問も出る）
+17. 画面のエラーなし
 """
 
 import json
@@ -86,15 +98,18 @@ def question_of(request: Request) -> str:
 
 
 class ChatTap:
-    """`/api/chat` を差し替え、送られた質問を記録する（文脈ごと＝再読み込みをまたいで数える）。"""
+    """`/api/chat` を差し替え、送られた質問と、一緒に送った選択を記録する（文脈ごと＝再読み込みをまたいで数える）。"""
 
     def __init__(self, page: Page) -> None:
         self.page = page
         self.questions: list[str] = []
+        self.selections: list[dict] = []
         page.context.route("**/api/chat", self._handle)
 
     def _handle(self, route: Route) -> None:
+        body = route.request.post_data_json or {}
         self.questions.append(question_of(route.request))
+        self.selections.append({"selectedGrp": body.get("selectedGrp"), "selectedPoint": body.get("selectedPoint")})
         route.fulfill(status=200, headers=STREAM_HEADERS, body=answer_stream("（スモーク）受け取りました。"))
 
     def settle(self, count: int) -> list[str]:
@@ -205,6 +220,120 @@ def wide(browser: Browser, name: str, viewport: dict, guide: dict) -> None:
     page.screenshot(path=f"{OUT}/first-{name}-after.png")
     check(f"[{name}] 画面のエラーなし", not errors, "; ".join(errors)[:200])
     context.close()
+
+
+# --- 選んでいるとき（2026-12-19・261219 PR-1） ----------------------------------------------------------------
+
+AOYAMA = "青山一丁目#0"
+AOYAMA_POINT = [139.72404, 35.67282]
+# 選んでいる間のチップ（`SuggestionChips.tsx` の AFTER_STATION・AFTER_POINT の並び）。最初の画面が出ている間は、ボタンと同じ質問を除く。
+STATION_CHIPS = ["この駅の人口推移は？", "この駅の地価の推移は？", "この駅の水害リスクは？", "この駅の近くの避難場所は？",
+                 "この駅のバス停の数は？", "この駅の事業所数は？", "この駅の従業者数は？", "半径5kmで詳しく"]
+POINT_CHIPS = ["この場所の周りの人口は？", "この場所の水害リスクは？", "この場所の近くの避難場所は？", "この場所に近い駅は？"]
+SELECTIONS = {
+    "station": {"label": "駅", "query": f"grp={urllib.parse.quote(AOYAMA)}", "subject": "青山一丁目駅", "chips": STATION_CHIPS,
+                "before": [chip for chip in STATION_CHIPS if chip != "この駅の水害リスクは？"],
+                "sent": {"selectedGrp": AOYAMA, "selectedPoint": None}},
+    "point": {"label": "地点", "query": f"pt={AOYAMA_POINT[0]},{AOYAMA_POINT[1]}", "subject": "選んだ地点", "chips": POINT_CHIPS,
+              "before": ["この場所の近くの避難場所は？"], "sent": {"selectedGrp": None, "selectedPoint": AOYAMA_POINT}},
+}
+
+
+def chip_texts(page: Page) -> list[str]:
+    """チャットの下（入力欄の上）に出ているチップの文字（並びのまま）。"""
+    return page.evaluate("""() => {
+      const area = document.querySelector('textarea[aria-label="チャット入力"]')?.closest('form')?.parentElement
+      return [...(area?.querySelectorAll('div.flex-wrap > button') ?? [])].map((button) => button.textContent.trim())
+    }""")
+
+
+CURRENT_SUBJECT_JS = """() => [...document.querySelectorAll('span')]
+  .map((span) => span.textContent ?? '').find((text) => text.startsWith('現在の対象：')) ?? ''"""
+
+
+def current_subject(page: Page, expected: str) -> str:
+    """「現在の対象：…」の行。駅の名前は駅の詳細を読み終えてから出る（それまでは「選択中の駅」）ので、出るまで待つ。"""
+    try:
+        page.wait_for_function(f"() => ({CURRENT_SUBJECT_JS})().includes({json.dumps(expected)})", timeout=WAIT_MS)
+    except PlaywrightTimeoutError:
+        pass
+    return page.evaluate(CURRENT_SUBJECT_JS)
+
+
+def open_chat(page: Page) -> None:
+    """携帯はチャットが閉じているので ✦ AI で開く（広い画面は最初から開いている）。"""
+    if not visible(page, 'textarea[aria-label="チャット入力"]'):
+        page.get_by_role("button", name="AI チャットを開閉（⌘K）").click()
+    page.locator(WELCOME).wait_for(timeout=WAIT_MS)
+    page.wait_for_timeout(500)
+
+
+def unselected_welcome(browser: Browser, viewport: dict) -> str:
+    """何も選んでいないときの、最初の画面の文字（選んでいるときと比べる）。"""
+    context = browser.new_context(viewport=viewport)
+    page = context.new_page()
+    ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    open_chat(page)
+    text = page.locator(WELCOME).inner_text()
+    context.close()
+    return text
+
+
+def press_each_job(page: Page, name: str, guide: dict, kind: str, tap: ChatTap) -> None:
+    """16：4 つのボタンを 1 つずつ押す。選んでいるものと一緒に 1 回だけ送り、送るとチップは全部に戻る。間は「会話をクリア」。"""
+    selection = SELECTIONS[kind]
+    for index, job in enumerate(guide["jobs"]):
+        question = job["selectedQuestionsJa"][kind]
+        page.locator(WELCOME).get_by_role("button", name=job["nameJa"]).click()
+        questions = tap.settle(index + 1)
+        sent = {"question": questions[-1], **tap.selections[-1]} if questions else {}
+        check(f"[{name}] {selection['label']}：「{job['nameJa']}」は「{question}」を 1 回だけ、選んでいるものと一緒に送る",
+              len(questions) == index + 1 and sent == {"question": question, **selection["sent"]}, f"{sent}")
+        after = chip_texts(page)
+        check(f"[{name}] {selection['label']}：送ると最初の画面は消え、チップは全部に戻る（「{job['nameJa']}」）",
+              page.locator(WELCOME).count() == 0 and after == selection["chips"], f"{after}")
+        page.get_by_role("button", name="会話をクリア").click()
+        page.locator(WELCOME).wait_for(timeout=WAIT_MS)
+
+
+def selected_first_screen(browser: Browser, name: str, viewport: dict, guide: dict, kind: str, plain: str) -> None:
+    """13〜17：駅・地点を選んだまま開いた、チャットの最初の画面。"""
+    selection = SELECTIONS[kind]
+    phone = viewport["width"] < 640
+    # 携帯で駅を選んだまま AI に聞けるのは、AI の答えで駅が選ばれたあと（シートは閉じたまま・`keepSheetClosed`）。
+    query = selection["query"] + ("&sheet=closed" if phone and kind == "station" else "")
+    context = browser.new_context(viewport=viewport)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    tap = ChatTap(page)
+    page.goto(f"{BASE}/?{query}", wait_until="domcontentloaded")
+    wait_for_app(page)
+    open_chat(page)
+    label = selection["label"]
+    welcome = page.locator(WELCOME)
+    subject = current_subject(page, selection["subject"])
+    check(f"[{name}] {label}：「現在の対象」が選んでいるものを言う", selection["subject"] in subject, subject)
+    check(f"[{name}] {label}：最初の画面の文字は、選んでいないときと同じ", welcome.inner_text() == plain, welcome.inner_text()[:80])
+    questions = [job["selectedQuestionsJa"][kind] for job in guide["jobs"]]
+    titles = [button["title"] for button in job_buttons(welcome)]
+    check(f"[{name}] {label}：ボタンの title は選んでいるものについての質問", titles == [f"「{question}」と聞く" for question in questions],
+          f"{titles}")
+    before = chip_texts(page)
+    check(f"[{name}] {label}：最初の画面の間のチップは、ボタンと同じ質問を除く", before == selection["before"], f"{before}")
+    page.screenshot(path=f"{OUT}/first-{name}-{kind}.png")
+    press_each_job(page, name, guide, kind, tap)
+    check(f"[{name}] {label}：画面のエラーなし", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def selected(browser: Browser, name: str, viewport: dict, guide: dict) -> None:
+    print(f"■ {name}（{viewport['width']}×{viewport['height']}）選んでいるとき")
+    plain = unselected_welcome(browser, viewport)
+    for kind in SELECTIONS:
+        selected_first_screen(browser, name, viewport, guide, kind, plain)
 
 
 # --- 携帯 -------------------------------------------------------------------------------------------------
@@ -358,8 +487,10 @@ def main() -> None:
         guide = response.json()
         for viewport_name, size in WIDE.items():
             wide(browser, viewport_name, size, guide)
+            selected(browser, viewport_name, size, guide)
         for viewport_name, size in PHONES.items():
             phone(browser, viewport_name, size, guide, full=viewport_name == "phone")
+        selected(browser, "phone", PHONES["phone"], guide)
         browser.close()
 
     print()

@@ -71,8 +71,10 @@ const BASE_URL = process.env.CHAT_BASE_URL ?? 'http://localhost:3000'
  * address-chome は期待を「町丁目の代表点の円」に替えた）。同じ理由で 91 へ上げる。
  * 2026-12-12：中古マンションとよく行く場所の 8 問（駅の値・近い順と上限・安い駅・2 駅の比較・所要時間・家賃・70㎡換算の意味・
  * 10 年の推移）を足して 101 問（計画書 261210 PR-5）。同じ理由で 99 へ上げる。
+ * 2026-12-19：駅を選んでいるときの、できること 4 つのボタンの 5 問（周辺・5km 以内で探す・郊外の駅で探す・水害・2050 年）を足して
+ * 106 問（計画書 261219 PR-1）。同じ理由で 104 へ上げる。
  */
-const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '99')
+const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '104')
 
 /**
  * **1 問でも落としてはいけない分野。**

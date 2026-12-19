@@ -18,6 +18,7 @@
 import { tool, type InferUITools, type UIMessage } from 'ai'
 import { type PanelPromotions } from '@/shared/promotion'
 import { type MapResponse } from '@/shared/protocol'
+import { type SelectionSubject } from '@/shared/selection-subject'
 import { type AnswerSuggestions } from '@/shared/suggestions'
 import { type Viewport } from '@/shared/viewport'
 import { withAddressNote } from './address-question'
@@ -30,7 +31,7 @@ import {
   CHAT_WARD_INPUT_SCHEMA as CHAT_WARD_AREA_SUMMARY_INPUT_SCHEMA,
   CHAT_WARD_POINT_INPUT_SCHEMA as CHAT_WARD_POINT_AREA_SUMMARY_INPUT_SCHEMA,
 } from './area-summary/tool'
-import { APP_GUIDE_TOOL } from './guide/tool'
+import { APP_GUIDE_TOOL, appGuideToolFor } from './guide/tool'
 
 /** `executeFromSpec` が要る最小の形（スキーマには触れない＝推論を壊さない）。 */
 type RunnableSpec<In, Out> = {
@@ -98,6 +99,12 @@ export type ChatToolOptions = {
    * 同じ。外すのは見せる型だけで、解く型（Spec）は変えない。
    */
   readonly showRankRange?: boolean
+  /**
+   * 地図で選んでいるもの（選んでいる駅が読めた回は駅・地図で選んだ地点の回は地点・2026-12-19・
+   * `docs/261219_user_feedback_chat_station_bug.md` §7）。アプリの案内の答えのあとの候補が、それについて聞く。無ければ例のまま。
+   * 変えるのは候補（副産物）だけで、道具の説明・型・モデルに返す結果は変えない。
+   */
+  readonly selectionSubject?: SelectionSubject
 }
 
 /** ランキングの範囲と近い順の引数（見せない回は型から外す）。 */
@@ -262,11 +269,11 @@ export function createTools(
       execute: executeFromSpec(s.getMetricsCatalog, collector, ctx),
     }),
     // アプリの案内（アプリのチャットだけ・MCP には instructions で同じ中身を渡す・`guide/tool.ts`）。
-    // モデルに見せるのは、アプリそのものについての問いの回だけ（下の activeToolNames）。
+    // モデルに見せるのは、アプリそのものについての問いの回だけ（下の activeToolNames）。答えのあとの候補は、選んでいるものについて聞く。
     getAppGuide: tool({
       description: APP_GUIDE_TOOL.description,
       inputSchema: APP_GUIDE_TOOL.inputSchema,
-      execute: executeFromSpec(APP_GUIDE_TOOL, collector, ctx),
+      execute: executeFromSpec(appGuideToolFor(options.selectionSubject ?? 'none'), collector, ctx),
     }),
   }
 }

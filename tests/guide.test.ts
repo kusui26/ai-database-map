@@ -8,6 +8,8 @@
  * - **分かることはデータにあるものだけ**（計画 §5.1）：書いた言葉の元が、カタログ・災害の図・エリアの要約に実在する
  * - 例の質問と `?try`：ガイドにある id だけを受ける（空・大文字・前後の空白・`__proto__` などは受けない）
  * - **例の質問は評価の問に入っている**（計画 §5.2）：最初の画面のボタンと「試す」が送る問の答えを、評価で見続ける
+ * - **選んでいるときの質問**（2026-12-19・`docs/261219_user_feedback_chat_station_bug.md` §4.1）：駅・地点を選んでいれば、ボタンは
+ *   「この駅…」「この場所…」を聞く（駅名を入れない）。その問も、駅・地点を選んだ文脈で評価にある
  * - **最初の画面の言葉は前より増やさない**：ひとこと＋できることの名前は、前の 1 文と例のチップ 4 つを超えない
  * - **1 つの源**：ひとことと できることの名前は `guide.ts` にしか書かれていない（画面・メタ情報はガイドから読む）
  */
@@ -21,7 +23,11 @@ import {
   exampleForTry,
   guideExamples,
   guideJobIdSchema,
+  jobQuestionJa,
+  jobQuestionsJa,
   primaryExample,
+  SELECTED_POINT_JA,
+  SELECTED_STATION_JA,
   TRY_PARAM,
   tryHref,
   type AppGuide,
@@ -41,6 +47,7 @@ import {
 } from '@/shared/constants'
 import { MAX_INPUT_CHARS } from '@/ai/client'
 import { FUTURE_LEAD_YEAR } from '@/domain/area-summary/totals'
+import { type SelectionSubject } from '@/shared/selection-subject'
 import { BANNED_WORDS, ONLY_IN_LIMITS_WORDS } from './fixtures/wording'
 
 /** ガイドの中の文をすべて（場所つきで）。 */
@@ -315,9 +322,84 @@ describe('代表の例の質問（最初の画面のボタン・携帯の案内�
       learnsJa: '分かること',
       icon: 'bars',
       examples: [],
+      selectedQuestionsJa: { station: 'この駅の質問', point: 'この場所の質問' },
     }
     expect(() => primaryExample(broken)).toThrow('know')
+    expect(() => jobQuestionJa(broken, 'none')).toThrow('know')
   })
+})
+
+describe('選んでいるときの質問（最初の画面のボタン・答えのあとの候補・2026-12-19・261219 §4.1）', () => {
+  const SUBJECTS: readonly SelectionSubject[] = ['none', 'station', 'point']
+  // 何も選んでいないときの例の場所。選んでいるときの質問に持ち込むと、選んでいない場所について聞く（261219 §3.1 の取り違え）。
+  const EXAMPLE_PLACES = ['武蔵小杉', '横浜', '亀有', '東急東横線']
+
+  it('できることごとに、選んでいない（代表の例）・駅・地点の質問を返す', () => {
+    appGuide.jobs.forEach((job) => {
+      expect(jobQuestionJa(job, 'none'), job.id).toBe(primaryExample(job).questionJa)
+      expect(jobQuestionJa(job, 'station'), job.id).toBe(job.selectedQuestionsJa.station)
+      expect(jobQuestionJa(job, 'point'), job.id).toBe(job.selectedQuestionsJa.point)
+    })
+  })
+
+  it(`駅は「${SELECTED_STATION_JA}」、地点は「${SELECTED_POINT_JA}」で始まり、例の場所を入れない`, () => {
+    appGuide.jobs.forEach((job) => {
+      expect(job.selectedQuestionsJa.station.startsWith(SELECTED_STATION_JA), job.id).toBe(true)
+      expect(job.selectedQuestionsJa.point.startsWith(SELECTED_POINT_JA), job.id).toBe(true)
+    })
+    const selected = SUBJECTS.filter((subject) => subject !== 'none').flatMap(jobQuestionsJa)
+    expect(
+      selected.filter((question) => EXAMPLE_PLACES.some((place) => question.includes(place))),
+    ).toEqual([])
+  })
+
+  it('できること 4 つの質問を、できることの順に返す（ボタンと答えのあとの候補が同じ並び）', () => {
+    SUBJECTS.forEach((subject) => {
+      expect(jobQuestionsJa(subject), subject).toEqual(
+        appGuide.jobs.map((job) => jobQuestionJa(job, subject)),
+      )
+    })
+    expect(jobQuestionsJa('none')).toEqual(
+      appGuide.jobs.map((job) => primaryExample(job).questionJa),
+    )
+  })
+
+  it('同じ組の中で、2 つのできることに同じ質問を使わない', () => {
+    SUBJECTS.forEach((subject) => {
+      const questions = jobQuestionsJa(subject)
+      expect(new Set(questions).size, subject).toBe(questions.length)
+    })
+  })
+
+  it('チャットに送れる長さ（サーバの上限以下）', () => {
+    SUBJECTS.flatMap(jobQuestionsJa).forEach((question) => {
+      expect(question.length, question).toBeGreaterThan(0)
+      expect(question.length, question).toBeLessThanOrEqual(MAX_INPUT_CHARS)
+    })
+  })
+})
+
+describe('選んでいるときの質問は、選んだ文脈で評価の問に入っている（261219 §12.1）', () => {
+  // 押した人は答えを選べない（例の質問と同じ）。駅は selectedGrp、地点は selectedPoint を同送した問で、答えを評価で見続ける。
+  it.each(appGuide.jobs.map((job) => [job.id, job.selectedQuestionsJa.station] as const))(
+    '駅：%s（「%s」）の問が、駅を選んだ文脈で評価にある',
+    (_id, question) => {
+      const evalCase = EVAL_CASES.find(
+        (testCase) => testCase.query === question && testCase.selectedGrp !== undefined,
+      )
+      expect(evalCase, question).toBeDefined()
+    },
+  )
+
+  it.each(appGuide.jobs.map((job) => [job.id, job.selectedQuestionsJa.point] as const))(
+    '地点：%s（「%s」）の問が、地点を選んだ文脈で評価にある',
+    (_id, question) => {
+      const evalCase = EVAL_CASES.find(
+        (testCase) => testCase.query === question && testCase.selectedPoint !== undefined,
+      )
+      expect(evalCase, question).toBeDefined()
+    },
+  )
 })
 
 describe('最初の画面の言葉は前より増やさない（計画 §6.3・2026-12 の PR-2）', () => {
@@ -363,6 +445,35 @@ describe('形（Zod）', () => {
       expect(appGuideSchema.safeParse(guide).success).toBe(false)
     },
   )
+
+  it.each([
+    ['station', '青山一丁目駅の水害リスクは？', SELECTED_STATION_JA],
+    ['station', '亀有駅は浸水しますか？', SELECTED_STATION_JA],
+    ['point', '選んだ地点の水害リスクは？', SELECTED_POINT_JA],
+  ] as const)(
+    '選んでいるときの質問（%s）が「この駅」「この場所」で始まらないと落ちる（「%s」）',
+    (subject, question, lead) => {
+      const guide = cloneGuide()
+      const job = guide.jobs[2]
+      if (job === undefined) throw new Error('できることが足りない')
+      job.selectedQuestionsJa[subject] = question
+      const result = appGuideSchema.safeParse(guide)
+      expect(result.success).toBe(false)
+      expect(result.error?.issues.map((issue) => issue.message).join()).toContain(lead)
+    },
+  )
+
+  it('選んでいるときの質問が無いできることは落ちる', () => {
+    const guide = cloneGuide()
+    const [first, ...rest] = guide.jobs
+    if (first === undefined) throw new Error('できることが足りない')
+    const withoutSelected = Object.fromEntries(
+      Object.entries(first).filter(([key]) => key !== 'selectedQuestionsJa'),
+    )
+    expect(appGuideSchema.safeParse({ ...guide, jobs: [withoutSelected, ...rest] }).success).toBe(
+      false,
+    )
+  })
 
   it('できることは 4 つちょうど・入っていないものは 3 つまで・手順は 3 つ', () => {
     const fewer = cloneGuide()

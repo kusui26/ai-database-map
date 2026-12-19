@@ -20,6 +20,17 @@
 4. 候補を押すと、その質問を 1 回だけ送る
 5. 次の答え（候補なし）のあとは、いつもの候補に戻る（前の答えの候補を残さない）
 6. 画面のエラーなし
+
+## 答えのあとに選択が変わったとき（1440・1024・2026-12-19・`docs/261219_user_feedback_chat_station_bug.md` §7）
+
+候補は、質問を送ったときの選択でサーバが作る（駅を選んでいれば「この駅…」、何も選んでいなければ駅名の入った例）。差し替えの答えも、
+その回のサーバと同じ候補を返す。
+
+7. 駅を選んだまま聞く → 「この駅…」の 4 つ。「地図をリセット」で駅を外すと、その 4 つは消え、会話のあとのいつもの候補に戻る
+   （選んでいない駅について「この駅…」を聞かせない）。検索で駅を選び直すと、また出る（「この駅」は、いま選んでいる駅）
+8. 何も選ばずに聞く → 例の 4 つ（亀有など）。検索で駅を選ぶと、例は消え、その駅を掘り下げる候補に替わる
+   （選んでいる駅と別の駅の例を押させない）
+9. 画面のエラーなし
 """
 
 import json
@@ -42,6 +53,9 @@ VIEWPORTS = {
 STREAM_HEADERS = {"content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1", "cache-control": "no-cache"}
 QUESTION = "このアプリで何ができますか？"
 GENERAL_CHIP = "いま警報は出ていますか？"
+STATION_CHIP = "この駅の人口推移は？"
+SEARCH_PLACEHOLDER = "駅名・住所で検索…"
+AOYAMA = "青山一丁目"
 STAGE_DELAY_MS = 2_500
 WAIT_MS = 30_000
 MARGIN_PX = 12
@@ -226,6 +240,17 @@ def questions_sent(page: Page) -> list[str]:
     return page.evaluate("() => window.__questions ?? []")
 
 
+def search_and_select(page: Page, name: str) -> None:
+    """地図の検索欄で駅を選ぶ（`tests/ui.detail-tab.smoke.py` と同じ手順）。"""
+    box = page.get_by_placeholder(SEARCH_PLACEHOLDER)
+    box.click()
+    box.fill(name)
+    page.locator("[cmdk-item]").first.wait_for(state="visible", timeout=WAIT_MS)
+    page.locator("[cmdk-item]").first.click()
+    page.wait_for_function(f"() => new URL(location.href).searchParams.get('grp')?.startsWith({json.dumps(name)})", timeout=WAIT_MS)
+    page.wait_for_timeout(800)
+
+
 # --- 場面 ---------------------------------------------------------------------------------------------------
 
 
@@ -289,6 +314,59 @@ def scenario(browser: Browser, name: str, viewport: dict, guide: dict) -> None:
     context.close()
 
 
+def open_with(browser: Browser, viewport: dict, plans: list[dict], path: str) -> tuple:
+    context = browser.new_context(viewport=viewport)
+    context.add_init_script(chat_script(plans))
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(f"{BASE}{path}", wait_until="domcontentloaded")
+    page.get_by_role("button", name="AI チャットを開閉（⌘K）").wait_for(timeout=WAIT_MS)
+    page.wait_for_timeout(1_500)
+    return context, page, errors
+
+
+def asked_with_station(browser: Browser, name: str, viewport: dict, guide: dict) -> None:
+    """7：駅を選んだまま聞いた候補は、駅を外すと消え、選び直すとまた出る。"""
+    suggestions = [job["selectedQuestionsJa"]["station"] for job in guide["jobs"]]
+    answer = guide_answer(guide, suggestions)
+    context, page, errors = open_with(browser, viewport, [answer], f"/?grp={AOYAMA}%230")
+    send(page, QUESTION)
+    finished = answered(page, answer["text"])
+    shown = chips_shown(page, suggestions)
+    check(f"[{name}] 駅を選んだまま聞く → 「この駅…」の 4 つ", finished and shown == suggestions, f"{shown}")
+    page.get_by_role("button", name="地図をリセット").click()
+    page.wait_for_function("() => new URL(location.href).searchParams.get('grp') === null", timeout=WAIT_MS)
+    page.wait_for_timeout(500)
+    leftover = chips_shown(page, suggestions)
+    check(f"[{name}] 駅を外すと「この駅…」は消え、いつもの候補（「{GENERAL_CHIP}」）に戻る",
+          leftover == [] and chip(page, GENERAL_CHIP).count() == 1, f"{leftover}")
+    page.screenshot(path=f"{OUT}/guide-{name}-station-cleared.png")
+    search_and_select(page, AOYAMA)
+    back = chips_shown(page, suggestions)
+    check(f"[{name}] 検索で駅を選び直すと、「この駅…」の 4 つがまた出る", back == suggestions, f"{back}")
+    check(f"[{name}] 駅を選んだまま聞く：画面のエラーなし", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def asked_without_selection(browser: Browser, name: str, viewport: dict, guide: dict) -> None:
+    """8：何も選ばずに聞いた例は、駅を選ぶと消え、その駅を掘り下げる候補に替わる。"""
+    suggestions = [job["examples"][0]["questionJa"] for job in guide["jobs"]]
+    answer = guide_answer(guide, suggestions)
+    context, page, errors = open_with(browser, viewport, [answer], "/")
+    send(page, QUESTION)
+    finished = answered(page, answer["text"])
+    shown = chips_shown(page, suggestions)
+    check(f"[{name}] 何も選ばずに聞く → 例の 4 つ", finished and shown == suggestions, f"{shown}")
+    search_and_select(page, AOYAMA)
+    leftover = chips_shown(page, suggestions)
+    check(f"[{name}] 駅を選ぶと例（亀有など）は消え、その駅を掘り下げる候補（「{STATION_CHIP}」）に替わる",
+          leftover == [] and chip(page, STATION_CHIP).count() == 1, f"{leftover}")
+    page.screenshot(path=f"{OUT}/guide-{name}-station-picked.png")
+    check(f"[{name}] 何も選ばずに聞く：画面のエラーなし", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
 def main() -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -297,6 +375,10 @@ def main() -> None:
         guide = response.json()
         for name, viewport in VIEWPORTS.items():
             scenario(browser, name, viewport, guide)
+        for name in ("wide", "mid"):
+            print(f"■ {name}（{VIEWPORTS[name]['width']}×{VIEWPORTS[name]['height']}）答えのあとに選択が変わる")
+            asked_with_station(browser, name, VIEWPORTS[name], guide)
+            asked_without_selection(browser, name, VIEWPORTS[name], guide)
         browser.close()
 
     print()

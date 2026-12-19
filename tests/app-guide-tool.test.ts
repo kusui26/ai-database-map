@@ -6,7 +6,9 @@
  *   データの名前・地図の言葉
  * - **返り値はガイドの言葉のまま**（作文させない・画面と同じ源）。答えはサーバが文案ごと渡す（ひとこと＋入っていないもの →
  *   できること 4 つ → どう始めるか）。質問に合わせて替えるのは 2 文目だけ（データの種類・使われ方）
- * - **答えのあとの候補**：できること 4 つの代表の質問を、できることの順に副産物で運ぶ（画面のチップ・data-suggestions の形）
+ * - **答えのあとの候補**：できること 4 つの代表の質問を、できることの順に副産物で運ぶ（画面のチップ・data-suggestions の形）。
+ *   駅・地点を選んでいる回は、それについて聞く質問（2026-12-19・`docs/261219_user_feedback_chat_station_bug.md` §7）。
+ *   **変わるのは候補だけ**で、モデルに返すもの（名前・説明・型・結果）は選択に依らず同じ（今の答え方を変えない）
  */
 
 import { describe, expect, it } from 'vitest'
@@ -15,6 +17,7 @@ import {
   APP_GUIDE_DESCRIPTION_JA,
   APP_GUIDE_TOOL,
   appGuideForLlm,
+  appGuideToolFor,
   guideAnswerJa,
   guideSuggestionsJa,
 } from '@/ai/guide/tool'
@@ -23,7 +26,8 @@ import { MCP_TOOL_CONFIGS } from '@/ai/mcp-tools'
 import { TOOL_SPEC_NAMES } from '@/ai/tool-specs'
 import { createCollector } from '@/ai/types'
 import { CATEGORY_LABELS_JA } from '@/shared/constants'
-import { appGuide, primaryExample } from '@/shared/guide'
+import { appGuide, jobQuestionsJa, primaryExample } from '@/shared/guide'
+import { type SelectionSubject } from '@/shared/selection-subject'
 import { answerSuggestionsSchema, MAX_ANSWER_SUGGESTIONS } from '@/shared/suggestions'
 import { BANNED_WORDS } from './fixtures/wording'
 
@@ -152,18 +156,58 @@ describe('答え方（answerGuide・計画 §6.4）', () => {
 })
 
 describe('副産物（答えのあとの候補・data-suggestions）', () => {
-  it('できること 4 つの代表の質問を、できることの順に返す', () => {
+  const SUBJECTS: readonly SelectionSubject[] = ['none', 'station', 'point']
+
+  it('できること 4 つの代表の質問を、できることの順に返す（何も選んでいない回・既定）', () => {
     expect(guideSuggestionsJa()).toEqual(appGuide.jobs.map((job) => primaryExample(job).questionJa))
+    expect(guideSuggestionsJa('none')).toEqual(guideSuggestionsJa())
   })
 
-  it(`候補は data-suggestions の形を通る（${MAX_ANSWER_SUGGESTIONS} つまで・空の文字列なし）`, () => {
-    expect(answerSuggestionsSchema.parse(guideSuggestionsJa())).toEqual(guideSuggestionsJa())
+  it('駅・地点を選んでいる回は、最初の画面のボタンと同じ「この駅…」「この場所…」（261219 §7）', () => {
+    expect(guideSuggestionsJa('station')).toEqual(jobQuestionsJa('station'))
+    expect(guideSuggestionsJa('point')).toEqual(jobQuestionsJa('point'))
+    expect(guideSuggestionsJa('station').every((question) => question.startsWith('この駅'))).toBe(
+      true,
+    )
+    expect(guideSuggestionsJa('point').every((question) => question.startsWith('この場所'))).toBe(
+      true,
+    )
   })
+
+  it.each(SUBJECTS)(
+    `候補は data-suggestions の形を通る（${MAX_ANSWER_SUGGESTIONS} つまで・空の文字列なし・%s）`,
+    (subject) => {
+      expect(answerSuggestionsSchema.parse(guideSuggestionsJa(subject))).toEqual(
+        guideSuggestionsJa(subject),
+      )
+    },
+  )
 
   it('実行すると、案内の副産物を 1 つだけ記録し、返り値はガイドの返り値', async () => {
     const collector = createCollector()
     const execute = executeFromSpec(APP_GUIDE_TOOL, collector, { origin: 'http://origin' })
     expect(await execute({})).toEqual(appGuideForLlm())
     expect(collector.drain()).toEqual([{ kind: 'guide', suggestionsJa: guideSuggestionsJa() }])
+  })
+
+  it.each(SUBJECTS)(
+    '選んでいるもの（%s）の道具：候補はそれについて聞き、モデルに返すものは同じ',
+    async (subject) => {
+      const collector = createCollector()
+      const spec = appGuideToolFor(subject)
+      const execute = executeFromSpec(spec, collector, { origin: 'http://origin' })
+      expect(await execute({})).toEqual(appGuideForLlm())
+      expect(collector.drain()).toEqual([
+        { kind: 'guide', suggestionsJa: guideSuggestionsJa(subject) },
+      ])
+      // 名前・説明・入力の型も同じ（モデルに見せる道具の形を、選択で変えない）
+      expect(spec.name).toBe(APP_GUIDE_TOOL.name)
+      expect(spec.description).toBe(APP_GUIDE_TOOL.description)
+      expect(spec.inputSchema).toBe(APP_GUIDE_TOOL.inputSchema)
+    },
+  )
+
+  it('モデルに返す例（exampleJa）は、選んでいるときも代表の例のまま（答え方を変えない）', () => {
+    expect(appGuideForLlm().jobs.map((job) => job.exampleJa)).toEqual(jobQuestionsJa('none'))
   })
 })

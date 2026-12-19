@@ -20,6 +20,7 @@ import { chatErrorMessageJa } from '@/shared/chat-errors'
 import { cn } from '@/lib/utils'
 import { PANEL_WIDTH_CSS, radiusLabel } from '@/shared/constants'
 import { MAP_POINT_LABEL_JA } from '@/shared/map-point'
+import { selectionSubjectOf, type SelectionSubject } from '@/shared/selection-subject'
 import { townPointLabelJa } from '@/shared/town'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useIsWide } from '@/hooks/useIsWide'
@@ -34,7 +35,7 @@ import { chatBody } from './sendContext'
 import { ChatMessage } from './ChatMessage'
 import { JumpToLatest } from './JumpToLatest'
 import { viewportOf, type Viewport } from './presentation'
-import { SuggestionChips } from './SuggestionChips'
+import { liveAnswerSuggestions, SuggestionChips } from './SuggestionChips'
 import { answerSuggestionsOf } from './messageParts'
 import { GuideWelcome } from '@/components/guide/GuideWelcome'
 import { useApplyDetailFocus } from './useApplyDetailFocus'
@@ -141,12 +142,17 @@ function ChatBody() {
 
   const [input, setInput] = useState('')
   const busy = status === 'submitted' || status === 'streaming'
+  // 地図でいま選んでいるもの（最初の画面のボタンとチップが、何について聞くかを決める・261219 §6）。
+  const subject = selectionSubjectOf(grp, point !== null)
+  // 最後の質問を送ったときに選んでいたもの。答えのあとの候補はそのときの選択で作られるので、選択が変わったら出さない（§7）。
+  const [askedSubject, setAskedSubject] = useState<SelectionSubject>('none')
 
   const send = (text: string): void => {
     const trimmed = text.trim()
     if (trimmed.length === 0 || trimmed.length > MAX_INPUT_CHARS || busy) return
     detailFocus.reset() // 新しい回答の焦点は、前の回答と同じでも当て直す
     answerHistory.reset() // 新しい回答は、最初に URL を書くときに履歴を 1 つ積む
+    setAskedSubject(subject)
     // 地図で駅を選択中なら、その選択を文脈として同送する（「この駅」等の解決に使う・P8e）。地図で地点を選んでいれば、
     // その地点を送る（「ここ」「この場所」・2026-12・②-2）。
     // 地図の表示範囲も同送する（同じ名前の路線を決める・2026-10-08 L3、「このあたり」・B3）。送る瞬間の値を読む
@@ -220,8 +226,9 @@ function ChatBody() {
           <div ref={scroll.contentRef}>
             {!hasMessages ? (
               // 最初の画面：ひとこと＋できること 4 つ（言葉はガイドから・`guide/GuideWelcome.tsx`）。
+              // 駅・地点を選んでいれば、ボタンはそれについて聞く（261219 §4.1）。
               <div className="mt-1">
-                <GuideWelcome onPick={send} disabled={busy} />
+                <GuideWelcome onPick={send} disabled={busy} subject={subject} />
               </div>
             ) : (
               <Thread messages={messages} busy={busy} viewport={viewport} />
@@ -262,8 +269,13 @@ function ChatBody() {
         )}
         {/* 回答を待つ間も消さない（押せないだけ）。消すとスレッドの枠が伸び縮みし、回答の末尾が隠れる。 */}
         <SuggestionChips
+          subject={subject}
           hasMessages={hasMessages}
-          answerSuggestions={answerSuggestionsOf(messages)}
+          answerSuggestions={liveAnswerSuggestions(
+            answerSuggestionsOf(messages),
+            askedSubject,
+            subject,
+          )}
           onPick={send}
           disabled={busy}
         />

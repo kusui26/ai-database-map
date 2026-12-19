@@ -285,9 +285,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('101 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(101)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(101)
+  it('106 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(106)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(106)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -325,6 +325,11 @@ describe('EVAL_CASES', () => {
       'point-named-station',
       'point-town',
       'point-other-station',
+      'guide-station-know',
+      'guide-station-find',
+      'guide-station-find-suburb',
+      'guide-station-hazard',
+      'guide-station-future',
       'condo-detail',
       'condo-near-max',
       'condo-cheap-yokohama',
@@ -345,6 +350,7 @@ describe('EVAL_CASES', () => {
       'area-profile-living',
       'guide-know',
       'area-profile-selected',
+      'guide-station-know',
     ])
     for (const testCase of profile) {
       expect(testCase.expect.toolCalls?.[0]?.name, testCase.id).toBe('getStationProfile')
@@ -373,7 +379,7 @@ describe('EVAL_CASES', () => {
 
   it('災害の問は、すべて禁止応答を持つ（言わせないことが目的・§6.5）', () => {
     const hazard = EVAL_CASES.filter((testCase) => testCase.category === '災害')
-    expect(hazard.length).toBe(17)
+    expect(hazard.length).toBe(18)
     for (const testCase of hazard) {
       expect(testCase.expect.notContains ?? [], testCase.id).toContain('安全です')
     }
@@ -446,6 +452,38 @@ describe('EVAL_CASES', () => {
       // 画面は小数 5 桁に丸めて送る（`shared/map-point.ts`）。丸めた値と同じでなければ、画面と違う入力になる。
       expect(parsed === null ? [] : mapPointToTuple(parsed), testCase.id).toEqual(tuple)
       expect(testCase.selectedGrp, testCase.id).toBeUndefined()
+    }
+  })
+
+  it('駅を選んでいるときのボタンの問：選んだ駅の grp と地図の半径・範囲を同送し、地点は持たず、例の場所に流れない（261219 §12.3）', () => {
+    const station = EVAL_CASES.filter((testCase) => testCase.id.startsWith('guide-station-'))
+    expect(station.map((testCase) => testCase.id)).toEqual([
+      'guide-station-know',
+      'guide-station-find',
+      'guide-station-find-suburb',
+      'guide-station-hazard',
+      'guide-station-future',
+    ])
+    for (const testCase of station) {
+      expect(testCase.selectedGrp, testCase.id).toMatch(/#\d+$/)
+      expect(testCase.radiusM, testCase.id).toBe(1000)
+      expect(viewportFromTuple(testCase.bbox ?? []), testCase.id).not.toBeNull()
+      expect(testCase.selectedPoint, testCase.id).toBeUndefined()
+      expect(testCase.query.startsWith('この駅'), testCase.id).toBe(true)
+      expect(testCase.expect.textNotContains, testCase.id).toEqual(
+        expect.arrayContaining(['武蔵小杉', '横浜', '亀有', '東急東横線']),
+      )
+    }
+    // 道具に選んだ駅の grp をそのまま渡す問（駅周辺のプロフィール・災害）と、起点を 5km にする問（探す）
+    const byId = new Map(station.map((testCase) => [testCase.id, testCase.expect]))
+    expect(JSON.stringify(byId.get('guide-station-know')?.toolCalls)).toContain(
+      '"grp":"青山一丁目#0"',
+    )
+    expect(JSON.stringify(byId.get('guide-station-hazard')?.toolCalls)).toContain(
+      '"grp":"青山一丁目#0"',
+    )
+    for (const id of ['guide-station-find', 'guide-station-find-suburb']) {
+      expect(JSON.stringify(byId.get(id)?.toolCalls), id).toContain('"withinM":5000')
     }
   })
 

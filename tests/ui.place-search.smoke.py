@@ -188,9 +188,11 @@ def check_chat_subject(page: Page, name: str, phone: bool, bodies: list[dict]) -
     except Exception:  # noqa: BLE001 — 出なければ失敗として記録する
         shown = False
     check(f"[{name}] チャットの対象は「{TOWN_TITLE}」", shown)
-    chip = page.get_by_role("button", name="この場所の周りの人口は？")
-    if chip.count() > 0:
-        chip.first.click()
+    # 「この場所の周りの人口は？」を聞く。会話の前は、できることのボタンが聞く（チップはボタンと重ねない・2026-12-19・
+    # `docs/261219_user_feedback_chat_station_bug.md` §6）。
+    ask = page.locator('button[title="「この場所の周りの人口は？」と聞く"]')
+    if ask.count() > 0:
+        ask.first.click()
         wait_until(page, lambda: len(bodies) > 0, 10)
     body = bodies[-1] if bodies else {}
     check(f"[{name}] 送った本文に selectedTown（URL と同じコード）と代表点", body.get("selectedTown") == TOWN_CODE and body.get("selectedPoint") == [139.6375, 35.54986], json.dumps({k: body.get(k) for k in ("selectedTown", "selectedPoint")}))

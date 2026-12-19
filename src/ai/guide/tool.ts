@@ -6,8 +6,10 @@
  * どのようなデータをご覧になりますか？」と、データの名前を並べて聞き返していた（計画 §2.2）。
  *
  * - **聞かれたときだけ読む**（システムプロンプトに段落を足さない）。答え方は返却の `answerGuide` で縛る（B4・B5 で効いた形）
- * - 答えのあとの候補（チップ）は、できること 4 つの代表の質問。画面が推し量らないよう、副産物（`guide`）でサーバが決める
- *   （`assemble.ts` の `suggestionsFor` → `/api/chat` の `data-suggestions`）
+ * - 答えのあとの候補（チップ）は、できること 4 つの質問。画面が推し量らないよう、副産物（`guide`）でサーバが決める
+ *   （`assemble.ts` の `suggestionsFor` → `/api/chat` の `data-suggestions`）。**選んでいる駅・地点があれば、それについて聞く**
+ *   （2026-12-19・`docs/261219_user_feedback_chat_station_bug.md` §7・最初の画面のボタンと同じ `jobQuestionsJa`）。
+ *   変わるのは候補だけで、モデルに返すもの（`appGuideForLlm`）は選択に依らず同じ——今の答え方を変えない
  * - **MCP には出さない**——外の AI には同じ中身を MCP の `instructions` で渡す（`ai/mcp-instructions.ts`）。だから
  *   `TOOL_SPECS`（Gemini と MCP の共通の名簿）には入れず、チャットの道具（`tools.ts`）にだけ登録する
  *
@@ -18,7 +20,8 @@
  */
 
 import { z } from 'zod'
-import { appGuide, primaryExample } from '@/shared/guide'
+import { appGuide, jobQuestionsJa, primaryExample } from '@/shared/guide'
+import { type SelectionSubject } from '@/shared/selection-subject'
 // 型だけ（`tool-specs.ts` の型を借りる。実行時の依存は作らない）。
 import type { ToolRunResult } from '@/ai/tool-specs'
 
@@ -55,9 +58,12 @@ export type AppGuideForLlm = {
   readonly answerGuide: string
 }
 
-/** 答えのあとの候補（できること 4 つの代表の質問・できることの順）。 */
-export function guideSuggestionsJa(): readonly string[] {
-  return appGuide.jobs.map((job) => primaryExample(job).questionJa)
+/**
+ * 答えのあとの候補（できること 4 つの質問・できることの順）。選んでいる駅・地点があれば、それについて聞く
+ * （「この駅…」「この場所…」）。選んでいなければ代表の例。
+ */
+export function guideSuggestionsJa(subject: SelectionSubject = 'none'): readonly string[] {
+  return jobQuestionsJa(subject)
 }
 
 /**
@@ -90,15 +96,28 @@ export function appGuideForLlm(): AppGuideForLlm {
   }
 }
 
-/** 道具の定義（`tools.ts` が AI SDK の `tool()` に包む。ToolSpec と同じ形）。入力は無い。 */
+/** 道具の実行（入力は無い）。候補だけが選んでいるもので変わり、モデルに返すものは同じ。 */
+function runGuide(subject: SelectionSubject): () => Promise<ToolRunResult<AppGuideForLlm>> {
+  return async () => ({
+    effects: [{ kind: 'guide', suggestionsJa: guideSuggestionsJa(subject) }],
+    forLlm: appGuideForLlm(),
+  })
+}
+
+/** 道具の定義（`tools.ts` が AI SDK の `tool()` に包む。ToolSpec と同じ形）。入力は無い。何も選んでいない回の形。 */
 export const APP_GUIDE_TOOL = {
   name: 'getAppGuide',
   description: APP_GUIDE_DESCRIPTION_JA,
   inputSchema: z.object({}),
   // 純粋な照会（ガイドはビルド時に確定）。捕捉せず、投げたらそのまま上へ。
   errorFallbackJa: null,
-  run: async (): Promise<ToolRunResult<AppGuideForLlm>> => ({
-    effects: [{ kind: 'guide', suggestionsJa: guideSuggestionsJa() }],
-    forLlm: appGuideForLlm(),
-  }),
+  run: runGuide('none'),
 } as const
+
+/**
+ * その回の道具（チャットが回ごとに作る・`tools.ts`）。名前・説明・入力の型は同じで、答えのあとの候補だけが、
+ * 選んでいるもの（`/api/chat` が地図の選択から決める）について聞く。
+ */
+export function appGuideToolFor(subject: SelectionSubject): typeof APP_GUIDE_TOOL {
+  return { ...APP_GUIDE_TOOL, run: runGuide(subject) }
+}

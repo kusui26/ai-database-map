@@ -8,12 +8,16 @@
  * そのときの最初の画面は、ひとこと＋できること 4 つのボタン（`guide/GuideWelcome.tsx`）が担う——以前ここにあった
  * 最初の 4 問（東京駅の人口推移・亀有駅の浸水・神奈川県の乗降・品川駅）は、データの例であって、何ができるかを言っていなかった。
  *
+ * **最初の画面（会話の前）は、ボタンが聞く質問をチップに重ねない**（2026-12-19・`docs/261219_user_feedback_chat_station_bug.md` §6）。
+ * 駅を選んでいればボタンが「この駅の水害リスクは？」を聞くので、チップからは外す（地点も同じ）。会話が始まれば全部に戻る。
+ *
  * ⚠ **災害の問いを必ず 1 つ入れる。** AI は災害に答えられる（`getHazardAtPoint` ほか）のに、
  * サジェストが人口・地価・バスだけだった頃は**そもそも聞かれなかった**。
  * 「何が聞けるか」を示すのがこのチップの役目なので、答えられることは出す（最初の画面は、できることの `hazard` のボタンが担う）。
  */
 
-import { useMapUrlState } from '@/components/map/useMapUrlState'
+import { jobQuestionsJa } from '@/shared/guide'
+import { type SelectionSubject } from '@/shared/selection-subject'
 
 // 駅選択中の掘り下げ（「この駅」はサーバの地図文脈が選択駅に解決＝P8e）。
 const AFTER_STATION: readonly string[] = [
@@ -46,39 +50,53 @@ const AFTER_GENERAL: readonly string[] = [
   'いま警報は出ていますか？',
 ]
 
-/** 地図でいま選んでいるもの（駅と地点は同時に選ばない・`useMapUrlState.ts`）。 */
-export type ChipSubject = 'station' | 'point' | 'none'
-
-/**
- * 出すチップ。**直前の答えに候補があればそれ**（アプリの案内のあとの、できること 4 つの代表の質問・サーバが決める・
- * 2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）。無ければ、駅・地点を選んでいる間は会話の有無に依らず掘り下げ
- * （選んですぐ「ポチポチ」探索できる・P8e）、会話後は文脈の候補。
- */
-export function chipsFor(
-  subject: ChipSubject,
-  hasMessages: boolean,
-  answerSuggestions: readonly string[] = [],
-): readonly string[] {
-  if (answerSuggestions.length > 0) return answerSuggestions
+/** いつもの候補：駅・地点を選んでいる間は会話の有無に依らず掘り下げ（選んですぐ「ポチポチ」探索できる・P8e）、会話後は文脈の候補。 */
+function usualChips(subject: SelectionSubject, hasMessages: boolean): readonly string[] {
   if (subject === 'station') return AFTER_STATION
   if (subject === 'point') return AFTER_POINT
   return hasMessages ? AFTER_GENERAL : []
 }
 
-/** 地図の選択 → チップの対象。 */
-function chipSubjectOf(grp: string | null, pointSelected: boolean): ChipSubject {
-  if (grp !== null) return 'station'
-  return pointSelected ? 'point' : 'none'
+/**
+ * 出すチップ。**直前の答えに候補があればそれ**（アプリの案内のあとの、できること 4 つの質問・サーバが決める・
+ * 2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）。無ければいつもの候補。会話の前は、最初の画面のボタンが聞く質問を除く。
+ */
+export function chipsFor(
+  subject: SelectionSubject,
+  hasMessages: boolean,
+  answerSuggestions: readonly string[] = [],
+): readonly string[] {
+  if (answerSuggestions.length > 0) return answerSuggestions
+  const chips = usualChips(subject, hasMessages)
+  if (hasMessages) return chips
+  const askedByButtons = new Set(jobQuestionsJa(subject))
+  return chips.filter((chip) => !askedByButtons.has(chip))
+}
+
+/**
+ * 直前の答えの候補のうち、いま出せるもの（2026-12-19・261219 §7）。候補は、質問を送ったときの選択に合わせてサーバが作る
+ * （駅を選んでいれば「この駅…」、何も選んでいなければ駅名の入った例）。そのあと選択が変わったら（駅を外した・駅や地点を
+ * 選んだ）出さず、いつもの候補に戻す——選んでいない駅について「この駅…」を聞かせない・選んでいる駅と別の駅の例を押させない。
+ */
+export function liveAnswerSuggestions(
+  suggestions: readonly string[],
+  askedSubject: SelectionSubject,
+  subject: SelectionSubject,
+): readonly string[] {
+  return askedSubject === subject ? suggestions : []
 }
 
 export function SuggestionChips({
+  subject,
   hasMessages,
   answerSuggestions,
   onPick,
   disabled,
 }: {
+  /** 地図でいま選んでいるもの（チャットが地図の選択から決める）。 */
+  subject: SelectionSubject
   hasMessages: boolean
-  /** 直前の答えに付いてきた候補（`data-suggestions`・無ければ空）。 */
+  /** 直前の答えに付いてきた候補のうち、いま出せるもの（`liveAnswerSuggestions`・無ければ空）。 */
   answerSuggestions: readonly string[]
   onPick: (text: string) => void
   /**
@@ -87,8 +105,7 @@ export function SuggestionChips({
    */
   disabled: boolean
 }) {
-  const { grp, point } = useMapUrlState()
-  const chips = chipsFor(chipSubjectOf(grp, point !== null), hasMessages, answerSuggestions)
+  const chips = chipsFor(subject, hasMessages, answerSuggestions)
   if (chips.length === 0) return null
 
   return (

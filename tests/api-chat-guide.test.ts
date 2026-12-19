@@ -2,7 +2,9 @@
  * `/api/chat` の、アプリの案内と住所の問い（`docs/261128_fix_PLAN_app_description.md` §6.4・§7.2 ②-1・PR-3）を、ルートごと確かめる。
  *
  * - **答えのあとの候補**：モデルがアプリの案内（getAppGuide）を呼んだ回だけ、できること 4 つの代表の質問を `data-suggestions` で
- *   送る。図（パネル・地図の操作）は作らない。ほかの道具の回・道具を呼ばない回には送らない（画面はいつもの候補を出す）
+ *   送る。図（パネル・地図の操作）は作らない。ほかの道具の回・道具を呼ばない回には送らない（画面はいつもの候補を出す）。
+ *   駅を選んでいる回（駅が読めた）は「この駅…」、地図で地点を選んでいる回は「この場所…」を送り、モデルに返す案内は変えない
+ *   （2026-12-19・`docs/261219_user_feedback_chat_station_bug.md` §7）
  * - **住所の問いの断り方**：住所らしい言い方（丁目・番地）のある回だけ、システムプロンプトに節を足す。ほかの回は 1 文字も変えない
  * - **モデルに見せる道具**：getAppGuide（アプリのチャットだけの道具）を見せるのは、アプリそのものについての問いの回だけ。
  *   ほかの回に見える道具は main と同じ 12 本・同じ並び（見せるだけで 2 駅の比較の道具の選び方が変わった・2026-12-06）
@@ -41,8 +43,13 @@ const RANK_ROWS: RankRow[] = [
   { grp: 'C#0', stationName: 'C駅', prefecture: '千葉県', value: 12.3, flagValue: 0, rank: 1 },
 ]
 
-// 全駅の索引（住所らしい問いの回だけ読む・駅名の「丁目」を外す）。本物の DB に行かせない。
-const db = vi.hoisted(() => ({ stationCatalog: vi.fn() }))
+// 全駅の索引（住所らしい問いの回だけ読む・駅名の「丁目」を外す）と、選んでいる駅・地点の近くの駅（地図の文脈）。
+// 本物の DB に行かせない。
+const db = vi.hoisted(() => ({
+  stationCatalog: vi.fn(),
+  stationByGrp: vi.fn(),
+  nearestStations: vi.fn(),
+}))
 
 vi.mock('@/db/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/db/queries')>()
@@ -119,13 +126,15 @@ function isChunk(value: unknown): value is Chunk {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-async function ask(question: string): Promise<Chunk[]> {
+/** 質問を送る。`selection` は画面が同送する地図の選択（selectedGrp・selectedPoint・radiusM）。 */
+async function ask(question: string, selection: Record<string, unknown> = {}): Promise<Chunk[]> {
   const response = await POST(
     new Request('http://localhost/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-vercel-forwarded-for': '198.51.100.9' },
       body: JSON.stringify({
         messages: [{ role: 'user', parts: [{ type: 'text', text: question }] }],
+        ...selection,
       }),
     }),
   )
@@ -160,6 +169,10 @@ beforeEach(() => {
   // 呼ばれた回数を試験ごとに数え直す（restoreAllMocks は vi.fn の記録を消さない）。
   db.stationCatalog.mockReset()
   db.stationCatalog.mockResolvedValue([...AREA_STATIONS])
+  db.stationByGrp.mockReset()
+  db.stationByGrp.mockResolvedValue(null)
+  db.nearestStations.mockReset()
+  db.nearestStations.mockResolvedValue([])
   vi.spyOn(console, 'info').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -209,6 +222,86 @@ describe('アプリの案内のあとの候補（data-suggestions）', () => {
     current.model = modelAnswering([textStep('駅名を教えてください。')])
     const chunks = await ask('家を買う予定の場所の周りがどんな所か知りたい')
     expect(partsOf(chunks, 'data-suggestions')).toEqual([])
+  })
+})
+
+describe('案内のあとの候補は、選んでいるものについて聞く（2026-12-19・261219 §7）', () => {
+  /** 選んでいる駅（地図の文脈が読む行）。 */
+  const AOYAMA_ROW = {
+    grp: '青山一丁目#0',
+    stationName: '青山一丁目',
+    label: '青山一丁目',
+    searchLabel: '青山一丁目（東京都）',
+    prefecture: '東京都',
+    municipality: '港区',
+    lon: 139.72404,
+    lat: 35.67282,
+    nOp: 2,
+    operators: '東京地下鉄・東京都',
+    paxLatest: 124550,
+    lpNearUse: null,
+    levelComplete: true,
+  }
+  const POINT = [139.72404, 35.67282]
+
+  /** 「何ができますか？」に案内を呼んで答えた回の、候補とモデルに返した案内。 */
+  async function guideTurn(
+    selection: Record<string, unknown>,
+  ): Promise<{ suggestions: readonly string[]; outputs: string }> {
+    current.model = modelAnswering([toolCallStep('getAppGuide', {}), textStep('案内しました。')])
+    const chunks = await ask('このアプリで何ができますか？', selection)
+    return {
+      suggestions: answerSuggestionsSchema.parse(partsOf(chunks, 'data-suggestions').at(-1)?.data),
+      outputs: JSON.stringify(partsOf(chunks, 'tool-output-available').map((part) => part.output)),
+    }
+  }
+
+  it('駅を選んでいる回（駅が読めた）は「この駅…」', async () => {
+    db.stationByGrp.mockResolvedValue(AOYAMA_ROW)
+    const turn = await guideTurn({ selectedGrp: '青山一丁目#0', radiusM: 1000 })
+    expect(turn.suggestions).toEqual(guideSuggestionsJa('station'))
+    expect(db.stationByGrp).toHaveBeenCalledWith('青山一丁目#0')
+  })
+
+  it('地図で地点を選んでいる回は「この場所…」', async () => {
+    const turn = await guideTurn({ selectedPoint: POINT, radiusM: 1000 })
+    expect(turn.suggestions).toEqual(guideSuggestionsJa('point'))
+  })
+
+  it('何も選んでいない回は例のまま', async () => {
+    expect((await guideTurn({})).suggestions).toEqual(guideSuggestionsJa('none'))
+  })
+
+  it('読めない駅（無い grp・DB に届かない）は例のまま（「この駅」を決められない）', async () => {
+    expect((await guideTurn({ selectedGrp: '無い駅#9' })).suggestions).toEqual(
+      guideSuggestionsJa('none'),
+    )
+    db.stationByGrp.mockRejectedValue(new Error('DB に届かない'))
+    expect((await guideTurn({ selectedGrp: '青山一丁目#0' })).suggestions).toEqual(
+      guideSuggestionsJa('none'),
+    )
+  })
+
+  it('壊れた地点（経度・緯度として使えない）は例のまま', async () => {
+    expect((await guideTurn({ selectedPoint: [999, 999] })).suggestions).toEqual(
+      guideSuggestionsJa('none'),
+    )
+  })
+
+  it('駅と地点が両方来たら駅（画面は片方しか送らない・地図の文脈も駅を先に見る）', async () => {
+    db.stationByGrp.mockResolvedValue(AOYAMA_ROW)
+    const turn = await guideTurn({ selectedGrp: '青山一丁目#0', selectedPoint: POINT })
+    expect(turn.suggestions).toEqual(guideSuggestionsJa('station'))
+  })
+
+  it('モデルに返す案内（道具の結果）は、選んでいるものに依らず同じ', async () => {
+    const none = await guideTurn({})
+    db.stationByGrp.mockResolvedValue(AOYAMA_ROW)
+    const station = await guideTurn({ selectedGrp: '青山一丁目#0', radiusM: 1000 })
+    const point = await guideTurn({ selectedPoint: POINT, radiusM: 1000 })
+    expect(none.outputs).toContain('answerJa')
+    expect(station.outputs).toBe(none.outputs)
+    expect(point.outputs).toBe(none.outputs)
   })
 })
 

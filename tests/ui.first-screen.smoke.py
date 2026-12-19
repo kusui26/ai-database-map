@@ -41,6 +41,17 @@
 16. 4 つのボタンを 1 つずつ押す（間は「会話をクリア」）：その質問を 1 回だけ、選んでいる駅（`selectedGrp`）か地点
     （`selectedPoint`）と一緒に送る。送ると最初の画面は消え、チップは全部に戻る（ボタンと同じ質問も出る）
 17. 画面のエラーなし
+
+## 携帯で駅・地点を選んで閉じたあと（2026-12-20・`docs/261219_user_feedback_chat_station_bug.md` §4.2・PR-2）
+
+フィードバックの携帯の道（初めての訪問で駅を選び、シートを閉じると案内がまた出て、亀有について聞く・§2.4 (a)）を、そのまま検査にする（390）。
+
+18. 初めての訪問 → 検索で駅を選ぶ（シートが開き、案内は隠れる）→ シートを閉じる（駅は外れる）→ 案内は出ない。図（ランキング）を
+    開いて閉じても出ない。選んだことは記憶に書かない → 再読み込みで出る
+19. 地図で地点を選ぶ（長押し）→ 地点のカードを閉じる → 案内は出ない → 再読み込みで出る
+20. 駅を選んで来た（共有リンク `?grp=`）→ シートを閉じても出ない
+21. 図（ランキング）・現在地は、閉じればまた出す（今のまま。主語が無いので、例の質問と食い違わない）
+22. 画面のエラーなし
 """
 
 import json
@@ -468,6 +479,177 @@ def phone_not_now(browser: Browser, name: str, viewport: dict) -> None:
         context.close()
 
 
+# --- 携帯で駅・地点を選んで閉じたあと（2026-12-20・261219 §4.2・PR-2） -------------------------------------------
+
+SEARCH_PLACEHOLDER = "駅名・住所で検索…"
+AOYAMA_NAME = "青山一丁目"
+# 携帯の駅のシートと図（ランキング）のモーダルは、どちらも「閉じる」のボタンを持つダイアログ。
+DIALOG_CLOSE = '[role="dialog"] button[aria-label="閉じる"]'
+POINT_CARD = "aside[aria-label='選んだ地点']"
+HINT_STORAGE_KEY = "ai-database-map:guide-hint"
+LONG_PRESS_MS = 800
+# 現在地（測位を差し替える。青山一丁目のそば）。
+HERE = {"latitude": AOYAMA_POINT[1], "longitude": AOYAMA_POINT[0]}
+
+
+def wait_param(page: Page, key: str, present: bool) -> None:
+    script = f"() => new URL(location.href).searchParams.has({json.dumps(key)}) === {json.dumps(present)}"
+    page.wait_for_function(script, timeout=WAIT_MS)
+
+
+def hint_comes(page: Page) -> bool:
+    """案内が出るまで待つ（記憶を読んでから出すので、すぐには出ない）。"""
+    try:
+        page.locator(HINT).wait_for(timeout=WAIT_MS)
+    except PlaywrightTimeoutError:
+        return False
+    return visible(page, HINT)
+
+
+def hint_stays_away(page: Page) -> bool:
+    """しばらく待っても案内が出ない。"""
+    page.wait_for_timeout(QUIET_MS)
+    return page.locator(HINT).count() == 0
+
+
+def remembered(page: Page) -> str | None:
+    """この端末の記憶（済ませたら 'done'）。"""
+    return page.evaluate(f"() => localStorage.getItem({json.dumps(HINT_STORAGE_KEY)})")
+
+
+def search_station(page: Page, name: str) -> None:
+    """検索欄で駅を選ぶ（`tests/ui.guide-answer.smoke.py` と同じ手順）。携帯では駅のシートが開く。"""
+    field = page.get_by_placeholder(SEARCH_PLACEHOLDER)
+    field.click()
+    field.fill(name)
+    page.locator("[cmdk-item]").first.wait_for(state="visible", timeout=WAIT_MS)
+    page.locator("[cmdk-item]").first.click()
+    page.wait_for_function(f"() => new URL(location.href).searchParams.get('grp')?.startsWith({json.dumps(name)})", timeout=WAIT_MS)
+    page.locator(DIALOG_CLOSE).first.wait_for(state="visible", timeout=WAIT_MS)
+
+
+def close_dialog(page: Page, key: str) -> None:
+    """駅のシート・図のモーダルを「閉じる」で閉じ、URL からその値が消えるまで待つ。"""
+    page.locator(DIALOG_CLOSE).first.click()
+    wait_param(page, key, present=False)
+
+
+def ranking_hides_hint(page: Page) -> bool:
+    """図（ランキング）を開いて閉じる。開いている間は案内を出さない（図が下を覆う）。"""
+    page.get_by_role("button", name="ランキング", exact=True).click()
+    wait_param(page, "fig", present=True)
+    page.locator(DIALOG_CLOSE).first.wait_for(state="visible", timeout=WAIT_MS)
+    hidden = page.locator(HINT).count() == 0
+    close_dialog(page, "fig")
+    return hidden
+
+
+def long_press(page: Page, x: float, y: float) -> None:
+    """指で長押しする（`tests/ui.point-card.smoke.py` と同じ。触れる文脈 `has_touch` が要る）。"""
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+    page.wait_for_timeout(LONG_PRESS_MS)
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+
+def reload_shows_hint(page: Page, name: str, what: str) -> None:
+    page.reload(wait_until="domcontentloaded")
+    wait_for_app(page)
+    check(f"[{name}] {what}：再読み込みで案内が出る（選んだことは覚えていない）", hint_comes(page))
+
+
+def phone_station_closed(browser: Browser, name: str, viewport: dict) -> None:
+    """18：初めての訪問で駅を選び、シートを閉じる（フィードバックの携帯の道・261219 §2.4 (a)）。"""
+    context = browser.new_context(viewport=viewport)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    tap = ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    check(f"[{name}] 駅：初めての訪問では案内が出る", hint_comes(page))
+    search_station(page, AOYAMA_NAME)
+    check(f"[{name}] 駅：検索で選ぶとシートが開き、案内は隠れる", page.locator(HINT).count() == 0)
+    close_dialog(page, "grp")
+    check(f"[{name}] 駅：シートを閉じても（駅は外れる）、この訪問では案内を出さない", hint_stays_away(page))
+    page.screenshot(path=f"{OUT}/first-{name}-station-closed.png")
+    check(f"[{name}] 駅：図を開いて閉じても出さない", ranking_hides_hint(page) and hint_stays_away(page))
+    check(f"[{name}] 駅：選んだことは記憶に書かない", remembered(page) is None, f"{remembered(page)}")
+    reload_shows_hint(page, name, "駅")
+    check(f"[{name}] 駅：質問は送っていない", tap.questions == [], f"{tap.questions}")
+    check(f"[{name}] 画面のエラーなし（駅を選んで閉じる）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_point_closed(browser: Browser, name: str, viewport: dict) -> None:
+    """19：地図で地点を選び（長押し）、地点のカードを閉じる。"""
+    context = browser.new_context(viewport=viewport, has_touch=True, is_mobile=True)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    check(f"[{name}] 地点：初めての訪問では案内が出る", hint_comes(page))
+    page.locator(".maplibregl-ctrl-zoom-in").wait_for(state="visible", timeout=WAIT_MS)
+    page.wait_for_timeout(1_000)
+    # 案内（地図の下）とヘッダの間の地図を押す。
+    long_press(page, viewport["width"] * 0.5, viewport["height"] * 0.3)
+    page.locator(POINT_CARD).wait_for(state="visible", timeout=WAIT_MS)
+    check(f"[{name}] 地点：長押しで選ぶとカードが出て、案内は隠れる", page.locator(HINT).count() == 0)
+    page.get_by_role("button", name="選んだ地点を閉じる").click()
+    wait_param(page, "pt", present=False)
+    check(f"[{name}] 地点：カードを閉じても（地点は外れる）、この訪問では案内を出さない", hint_stays_away(page))
+    check(f"[{name}] 地点：選んだことは記憶に書かない", remembered(page) is None, f"{remembered(page)}")
+    reload_shows_hint(page, name, "地点")
+    check(f"[{name}] 画面のエラーなし（地点を選んで閉じる）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_shared_station_closed(browser: Browser, name: str, viewport: dict) -> None:
+    """20：駅を選んで来た（共有リンク）。シートを閉じても出さない（選んだのが自分でなくても、地図はその駅のあたり）。"""
+    context = browser.new_context(viewport=viewport)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    ChatTap(page)
+    page.goto(f"{BASE}/?grp={urllib.parse.quote(AOYAMA)}", wait_until="domcontentloaded")
+    wait_for_app(page)
+    page.locator(DIALOG_CLOSE).first.wait_for(state="visible", timeout=WAIT_MS)
+    close_dialog(page, "grp")
+    check(f"[{name}] 共有リンクで駅を選んで来て、シートを閉じても案内を出さない", hint_stays_away(page))
+    check(f"[{name}] 画面のエラーなし（共有リンクの駅）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_other_panels(browser: Browser, name: str, viewport: dict) -> None:
+    """21：図（ランキング）・現在地は、閉じればまた出す（今のまま）。"""
+    context = browser.new_context(viewport=viewport, geolocation=HERE, permissions=["geolocation"])
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    check(f"[{name}] ほか：初めての訪問では案内が出る", hint_comes(page))
+    check(f"[{name}] ほか：図（ランキング）を開いている間は出さない", ranking_hides_hint(page))
+    check(f"[{name}] ほか：図を閉じれば、また出す", hint_comes(page))
+    page.get_by_role("button", name="現在地", exact=True).click()
+    page.get_by_role("button", name="現在地を閉じる").wait_for(timeout=WAIT_MS)
+    check(f"[{name}] ほか：現在地を見ている間は出さない", page.locator(HINT).count() == 0)
+    page.get_by_role("button", name="現在地を閉じる").click()
+    check(f"[{name}] ほか：現在地を閉じれば、また出す", hint_comes(page))
+    check(f"[{name}] 画面のエラーなし（図・現在地）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_after_selection(browser: Browser, name: str, viewport: dict) -> None:
+    phone_station_closed(browser, name, viewport)
+    phone_point_closed(browser, name, viewport)
+    phone_shared_station_closed(browser, name, viewport)
+    phone_other_panels(browser, name, viewport)
+
+
 def phone(browser: Browser, name: str, viewport: dict, guide: dict, full: bool) -> None:
     print(f"■ {name}（{viewport['width']}×{viewport['height']}）")
     phone_first_visit(browser, name, viewport, guide)
@@ -477,6 +659,7 @@ def phone(browser: Browser, name: str, viewport: dict, guide: dict, full: bool) 
     phone_ai_button(browser, name, viewport)
     phone_no_storage(browser, name, viewport)
     phone_not_now(browser, name, viewport)
+    phone_after_selection(browser, name, viewport)
 
 
 def main() -> None:

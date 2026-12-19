@@ -4,7 +4,8 @@
  * 携帯の初回の案内：地図の下に、ひとことの短い形＋できること 4 つのボタン＋×（`docs/261128_fix_PLAN_app_description.md`
  * §6.3・D-5）。出す・覚えるの決まりは `hint.ts`。
  *
- * - ボタンは、そのできることの代表の質問をチャットで聞く（チャットを開いて送る・`chatStore.askInChat`）
+ * - ボタンは、そのできることの代表の質問をチャットで聞く（チャットを開いて送る・`chatStore.askInChat`）。駅・地点を選んで
+ *   いる間と、この訪問で一度選んだあとは出ないので、ボタンはいつも例を聞く（`docs/261219_user_feedback_chat_station_bug.md` §6）
  * - 置き場は道具のボタン（FAB）と地図の出典・拡大縮小の**上**（下から 7rem）。出典（利用条件）を隠さない
  * - 記憶を読むまでは出さない（覚えている人に、一瞬も出さない）
  */
@@ -18,7 +19,12 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useChatStore } from '@/stores/chatStore'
 import { PHRASE_WRAP_CLASS } from '@/components/panels/phraseWrap'
 import { JobButtons } from './JobButtons'
-import { guideHintVisible, readGuideHintDone, rememberGuideHintDone } from './hint'
+import {
+  guideHintVisible,
+  nextSelectedThisVisit,
+  readGuideHintDone,
+  rememberGuideHintDone,
+} from './hint'
 
 /** 済んだかどうか（この端末の記憶とこの訪問）と、済ませる手続き。記憶は描いたあとに 1 回だけ読む。 */
 function useGuideHintDone(): readonly [boolean, () => void] {
@@ -31,6 +37,18 @@ function useGuideHintDone(): readonly [boolean, () => void] {
     rememberGuideHintDone(browserStorage())
   }, [])
   return [done, finish]
+}
+
+/**
+ * この訪問で駅か地点を選んだか。一度選べば、閉じても true のまま（`hint.ts` の `nextSelectedThisVisit`）。
+ * この部品の中だけに持ち、ブラウザには覚えない——再読み込み・次の訪問では false から始まる。
+ */
+function useSelectedThisVisit(stationSelected: boolean, pointSelected: boolean): boolean {
+  const [selected, setSelected] = useState(false)
+  useEffect(() => {
+    setSelected((previous) => nextSelectedThisVisit(previous, { stationSelected, pointSelected }))
+  }, [stationSelected, pointSelected])
+  return selected
 }
 
 function CloseIcon() {
@@ -67,6 +85,7 @@ export function GuideHint({
   const chatOpen = useChatStore((state) => state.open)
   const askInChat = useChatStore((state) => state.askInChat)
   const [done, finish] = useGuideHintDone()
+  const selectedThisVisit = useSelectedThisVisit(stationSelected, pointSelected)
 
   // AI のチャットを開いたら（✦・「試す」・このボタン）、案内の役目は済んだ——チャットの最初の画面が同じ中身を出す。
   useEffect(() => {
@@ -76,6 +95,7 @@ export function GuideHint({
   const state = {
     phone,
     done,
+    selectedThisVisit,
     chatOpen,
     stationSelected,
     pointSelected,

@@ -138,7 +138,7 @@ export function MapShell() {
       <AppHeader />
       <OfflineBanner />
       <Fab />
-      {/* 携帯の初回の案内（ほかに何か開いているときは出さない・`guide/hint.ts`） */}
+      {/* 携帯の初回の案内（ほかに何か開いているとき・この訪問で駅か地点を選んだあとは出さない・`guide/hint.ts`） */}
       <GuideHint
         stationSelected={grp !== null}
         pointSelected={point !== null}

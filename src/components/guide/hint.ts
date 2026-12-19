@@ -8,6 +8,11 @@
  * とき（チャット・駅の詳細・地図で選んだ地点・図・駅の色分け・現在地・災害の警戒中）は出さない——案内がそれを隠すか、
  * それより大事なものがある。
  *
+ * **駅か地点を一度選んだら、その訪問では出さない**（閉じたあとも・2026-12-20・`docs/261219_user_feedback_chat_station_bug.md`
+ * §4.2）。選んだ人はもう地図を使い始めていて、閉じたあとの地図はその場所のあたりのまま。そこへ例の質問（亀有…）を出すと、
+ * 見ていた場所と食い違う。図・色分け・現在地・警戒中は数えない（主語が無いので、閉じればまた出す）。選んだことは
+ * ブラウザに覚えない——次の訪問では、選ぶまでは出る。
+ *
  * ## いつ覚えるか
  *
  * 閉じた（×）・できることを押した・AI のチャットを開いた、のどれか。チャットの最初の画面は同じ中身（ひとことと
@@ -29,6 +34,8 @@ export type GuideHintState = {
   readonly phone: boolean
   /** もう出さない（覚えている・この訪問で閉じた・押した）か。 */
   readonly done: boolean
+  /** この訪問で駅か地点を選んだ（いまは閉じていても）か。ブラウザには覚えない（`nextSelectedThisVisit`）。 */
+  readonly selectedThisVisit: boolean
   readonly chatOpen: boolean
   readonly stationSelected: boolean
   /** 地図で地点を選んでいる（地点のカードが下を覆う・2026-12・②-2）か。 */
@@ -42,7 +49,7 @@ export type GuideHintState = {
   readonly warning: boolean
 }
 
-/** 案内を出すか。携帯で、まだ済んでいなくて、ほかに何も開いていないときだけ。 */
+/** 案内を出すか。携帯で、まだ済んでいなくて、この訪問で駅も地点も選んでおらず、ほかに何も開いていないときだけ。 */
 export function guideHintVisible(state: GuideHintState): boolean {
   const busy = [
     state.chatOpen,
@@ -53,7 +60,18 @@ export function guideHintVisible(state: GuideHintState): boolean {
     state.locating,
     state.warning,
   ].some(Boolean)
-  return state.phone && !state.done && !busy
+  return state.phone && !state.done && !state.selectedThisVisit && !busy
+}
+
+/**
+ * この訪問で駅か地点を選んだか（前の値と、いま選んでいるものから）。一度選べば、閉じても選んだまま。
+ * 受け取るのは駅と地点だけ——図・色分け・現在地・警戒中は数えない。
+ */
+export function nextSelectedThisVisit(
+  previous: boolean,
+  now: Pick<GuideHintState, 'stationSelected' | 'pointSelected'>,
+): boolean {
+  return previous || now.stationSelected || now.pointSelected
 }
 
 /** 前の訪問で済ませたか。無い・知らない値・読めないときは false（＝まだ）。 */

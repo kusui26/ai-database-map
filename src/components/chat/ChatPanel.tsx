@@ -38,6 +38,7 @@ import { viewportOf, type Viewport } from './presentation'
 import { liveAnswerSuggestions, SuggestionChips } from './SuggestionChips'
 import { answerSuggestionsOf } from './messageParts'
 import { GuideWelcome } from '@/components/guide/GuideWelcome'
+import { SparkleIcon } from './SparkleIcon'
 import { useApplyDetailFocus } from './useApplyDetailFocus'
 import { useApplyMapActions } from './useApplyMapActions'
 import { useCanvasAutoOpen } from './useCanvasAutoOpen'
@@ -52,15 +53,6 @@ const MAX_INPUT_CHARS = 500
  * （ひとこと・できること 4 つ・説明用ページへの入口と合わせて数える・`tests/ui.first-screen.smoke.py`）。
  */
 const INPUT_PLACEHOLDER_JA = '駅名か、質問を入力…'
-
-function SparkleIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden>
-      <path d="M12 2l1.9 5.1L19 9l-5.1 1.9L12 16l-1.9-5.1L5 9l5.1-1.9L12 2Z" />
-      <path d="M19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z" />
-    </svg>
-  )
-}
 
 /** 現在の対象の 1 行（ピンの絵＋「現在の対象：」＋中身）。 */
 function CurrentSubject({ children }: { children: ReactNode }) {

@@ -52,6 +52,23 @@
 20. 駅を選んで来た（共有リンク `?grp=`）→ シートを閉じても出ない
 21. 図（ランキング）・現在地は、閉じればまた出す（今のまま。主語が無いので、例の質問と食い違わない）
 22. 画面のエラーなし
+
+## 携帯の駅のシートから AI に聞く（2026-12-20・`docs/261219_user_feedback_chat_station_bug.md` §8.2・§12.2・PR-3）
+
+携帯（390・360・320）で検索から駅を選び、シートの「✦ AI に聞く」を指で押す。シートが開いている間は覆いがあり、ヘッダの ✦ AI を
+押せない（閉じると駅も外れる）——選んだ駅について聞く道を、そのまま検査にする。境目（639・640）と広い画面（1440・1024）も見る。
+
+23. シートの見出しに「AI に聞く」。「よく行く場所にする」と同じ行・同じ高さで、見出しの列に収まり、× と重ならない。
+    並べても見出しは伸びない（「AI に聞く」を隠した高さと同じ）。横にはみ出さない。字を大きくして（125%）収まらなくなっても、
+    行ごと次の段に回り、どちらのボタンも字を折り返さず、× に重ならない（戻すと 1 行）
+24. 押すと、駅は選んだままシートが閉じ（URL は `?grp=青山一丁目#0&sheet=closed`）、チャットが開く。質問は送らない。
+    文字の入力欄に焦点を移さない（キーボードを出さない）。チャットの入力欄を押せる（シートの覆いが残らない）
+25. 開いたチャットは「現在の対象：青山一丁目駅」と、「この駅の…」について聞くボタン 4 つ・チップ 7 つ（ボタンと同じ質問を除く）
+26. 戻る 1 回で、シートが開いた形に戻る（駅は選んだまま・チャットは下で開いたまま・「AI に聞く」もある）。もう 1 回で、駅を選ぶ前
+27. 押して聞いたあと、戻る（シートがチャットの上に開く）→ もう一度押す：チャットは開いたまま（切り替えて閉じない）、会話は残り、
+    質問を足さない
+28. 639px は出す・640px（広い画面の形）からは出さない。1440・1024 にも無い（チャットが左に開いていて、駅を選んだまま聞ける）
+29. 画面のエラーなし
 """
 
 import json
@@ -650,9 +667,246 @@ def phone_after_selection(browser: Browser, name: str, viewport: dict) -> None:
     phone_other_panels(browser, name, viewport)
 
 
+# --- 携帯の駅のシートから AI に聞く（2026-12-20・261219 PR-3） ------------------------------------------------
+
+ASK_AI = "AI に聞く"
+ORIGIN_PREFIX = "よく行く場所"
+CHAT_FIELD = 'textarea[aria-label="チャット入力"]'
+# 字を大きくした端末の代わり（ルートの字。Tailwind の字・余白は rem なので、ボタンも × も同じ割合で大きくなる）。
+LARGE_TEXT_ROOT = "125%"
+# 広い画面の形に変わる境目（`useIsDesktop` の 640px）。その 1px 手前までが携帯の形（シート）。
+DESKTOP_MIN_WIDTH_PX = 640
+ASK_AI_EDGES = {"edge639": {"width": DESKTOP_MIN_WIDTH_PX - 1, "height": 800},
+                "edge640": {"width": DESKTOP_MIN_WIDTH_PX, "height": 800}}
+
+# 駅のシートの見出し（「よく行く場所…」のあるダイアログの header）を測る。「AI に聞く」を隠した高さとも比べる（並べても伸びない）。
+SHEET_HEADER_JS = """({ origin, ask }) => {
+  const header = [...document.querySelectorAll('[role="dialog"] header')].find((each) => each.textContent.includes(origin))
+  if (!header) return null
+  const buttons = [...header.querySelectorAll('button')]
+  const rect = (element) => (element ? element.getBoundingClientRect().toJSON() : null)
+  const askButton = buttons.find((button) => button.textContent.trim() === ask)
+  const height = header.getBoundingClientRect().height
+  if (askButton) askButton.style.display = 'none'
+  const without = header.getBoundingClientRect().height
+  if (askButton) askButton.style.display = ''
+  return {
+    height, without, ask: rect(askButton), column: rect(header.firstElementChild),
+    origin: rect(buttons.find((button) => button.textContent.includes(origin))),
+    close: rect(buttons.find((button) => button.getAttribute('aria-label') === '閉じる')),
+    overflowX: document.documentElement.scrollWidth - window.innerWidth,
+  }
+}"""
+ASK_AI_COUNT_JS = "(label) => [...document.querySelectorAll('button')].filter((button) => button.textContent.trim() === label).length"
+# チャットのシート（vaul）の開閉の状態：'open'・閉じる途中は 'closed'・閉じ終えると部品ごと消えて 'none'。駅のシートの下に
+# 隠れていても、開いているかが分かる。
+CHAT_STATE_JS = f"""() => document.querySelector('{CHAT_FIELD}')?.closest('[data-vaul-drawer]')?.getAttribute('data-state') ?? 'none'"""
+FOCUS_JS = "() => document.activeElement?.tagName ?? ''"
+# チャットの入力欄の真ん中を押したら、入力欄に届くか（シートの覆いが残っていない）。
+FIELD_REACHABLE_JS = f"""() => {{
+  const field = document.querySelector('{CHAT_FIELD}')
+  if (!field) return false
+  const rect = field.getBoundingClientRect()
+  const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  return hit === field && getComputedStyle(document.body).pointerEvents !== 'none'
+}}"""
+
+
+def query_of(page: Page) -> dict:
+    return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(page.url).query))
+
+
+def sheet_open(page: Page) -> bool:
+    """駅のシート（「よく行く場所…」のある見出し）が見えているか。"""
+    header = page.locator('[role="dialog"] header').filter(has_text=ORIGIN_PREFIX)
+    return header.count() > 0 and header.first.is_visible()
+
+
+def wait_for_sheet_header(page: Page) -> None:
+    """駅のシートの見出しが「よく行く場所…」を出すまで待つ（駅の詳細を読み終えてから出る。立ち上げ直後のサーバは 1 秒を超える）。
+    そのあと、シートが上がりきるまで待つ（vaul は 0.5 秒で動く）。"""
+    try:
+        page.locator('[role="dialog"] header button', has_text=ORIGIN_PREFIX).first.wait_for(state="visible", timeout=WAIT_MS)
+    except PlaywrightTimeoutError:
+        pass
+    page.wait_for_timeout(800)
+
+
+def wait_until_true(page: Page, condition, timeout_ms: int = WAIT_MS) -> bool:
+    """条件が満たされるまで 100ms ごとに見る（来なければ時間切れまで待ち、最後の結果を返す——あとの検査が落ちる）。"""
+    waited = 0
+    while not condition() and waited < timeout_ms:
+        page.wait_for_timeout(100)
+        waited += 100
+    return condition()
+
+
+def sheet_header_row(page: Page, name: str) -> bool:
+    """23：見出しの「AI に聞く」は「よく行く場所にする」と同じ行。並べても見出しは伸びない。ボタンが無ければ False。"""
+    row = page.evaluate(SHEET_HEADER_JS, {"origin": ORIGIN_PREFIX, "ask": ASK_AI})
+    ask = (row or {}).get("ask")
+    check(f"[{name}] AI：シートの見出しに「{ASK_AI}」", ask is not None, f"{row}")
+    if row is None or ask is None:
+        return False
+    origin, column, close = row["origin"], row["column"], row["close"]
+    check(f"[{name}] AI：「よく行く場所にする」と同じ行・同じ高さ（折り返さない）",
+          abs(ask["top"] - origin["top"]) < 1 and abs(ask["height"] - origin["height"]) < 1, f"ask={ask} origin={origin}")
+    spare = column["right"] - ask["right"]
+    check(f"[{name}] AI：見出しの列に収まり、× と重ならない（余り {spare:.1f}px）",
+          spare >= 0 and ask["right"] <= close["left"], f"ask={ask} column={column} close={close}")
+    check(f"[{name}] AI：並べても見出しは伸びない（{row['height']:.1f}px・隠すと {row['without']:.1f}px）",
+          abs(row["height"] - row["without"]) < 0.5)
+    check(f"[{name}] AI：横にはみ出さない", row["overflowX"] <= 0, f"{row['overflowX']}")
+    return True
+
+
+def sheet_header_large_text(page: Page, name: str) -> None:
+    """23 の続き：字を大きくした端末（Android の文字の大きさなど・ルートの字を 125%）で行に収まらなくなっても、「AI に聞く」は行ごと
+    次の段に回る（`flex-wrap`）——どちらのボタンも字を折り返さず、× に重ならず、見出しの列からはみ出さない。戻すと 1 行に戻る。"""
+    page.evaluate(f"() => {{ document.documentElement.style.fontSize = '{LARGE_TEXT_ROOT}' }}")
+    page.wait_for_timeout(300)
+    row = page.evaluate(SHEET_HEADER_JS, {"origin": ORIGIN_PREFIX, "ask": ASK_AI})
+    page.evaluate("() => { document.documentElement.style.fontSize = '' }")
+    page.wait_for_timeout(300)
+    after = page.evaluate(SHEET_HEADER_JS, {"origin": ORIGIN_PREFIX, "ask": ASK_AI})
+    if row is None or row["ask"] is None or after is None or after["ask"] is None:
+        check(f"[{name}] AI：字を大きくしても測れる", False, f"{row}")
+        return
+    ask, origin, column = row["ask"], row["origin"], row["column"]
+    wrapped = ask["top"] >= origin["bottom"]
+    # 行が折り返せないと、縮められる「よく行く場所にする」が押し縮められ、ボタンの中で字が 2 行になる（高さで見る）。
+    check(f"[{name}] AI：字を {LARGE_TEXT_ROOT} にしても、どちらのボタンも字を折り返さず、× に重ならず、列からはみ出さない"
+          f"（{'次の段' if wrapped else '同じ行'}）",
+          abs(ask["height"] - origin["height"]) < 1 and ask["right"] <= column["right"] + 0.5
+          and not overlaps(ask, row["close"]) and row["overflowX"] <= 0, f"{row}")
+    check(f"[{name}] AI：字を戻すと 1 行に戻る", abs(after["ask"]["top"] - after["origin"]["top"]) < 1, f"{after}")
+
+
+def press_ask_ai(page: Page) -> None:
+    """「AI に聞く」を指で押し、シートが閉じてチャットが開くまで待つ（来なければ、あとの検査が落ちる）。"""
+    page.get_by_role("button", name=ASK_AI, exact=True).tap()
+    wait_until_true(page, lambda: not sheet_open(page) and page.evaluate(CHAT_STATE_JS) == "open")
+    page.wait_for_timeout(800)
+
+
+def after_ask_ai(page: Page, name: str, guide: dict, tap: ChatTap) -> None:
+    """24・25：駅は選んだままシートが閉じ、チャットが開く。最初の画面は選んだ駅について聞く。質問は送らない。"""
+    query = query_of(page)
+    check(f"[{name}] AI：押すと駅は選んだまま、シートを閉じる印（?grp={AOYAMA}&sheet=closed）",
+          query == {"grp": AOYAMA, "sheet": "closed"}, f"{query}")
+    check(f"[{name}] AI：シートは閉じ、チャットが開く", not sheet_open(page) and visible(page, CHAT_FIELD))
+    subject = current_subject(page, SELECTIONS["station"]["subject"])
+    check(f"[{name}] AI：「現在の対象：青山一丁目駅」", SELECTIONS["station"]["subject"] in subject, subject)
+    titles = [button["title"] for button in job_buttons(page.locator(WELCOME))]
+    expected = [f"「{job['selectedQuestionsJa']['station']}」と聞く" for job in guide["jobs"]]
+    check(f"[{name}] AI：ボタン 4 つは「この駅の…」について聞く", titles == expected, f"{titles}")
+    chips = chip_texts(page)
+    check(f"[{name}] AI：チップは駅の 7 つ（ボタンと同じ質問を除く）", chips == SELECTIONS["station"]["before"], f"{chips}")
+    focus = page.evaluate(FOCUS_JS)
+    check(f"[{name}] AI：文字の入力欄に焦点を移さない（キーボードを出さない）", focus not in ("TEXTAREA", "INPUT"), focus)
+    check(f"[{name}] AI：チャットの入力欄を押せる（シートの覆いが残らない）", page.evaluate(FIELD_REACHABLE_JS))
+    page.wait_for_timeout(QUIET_MS)
+    check(f"[{name}] AI：質問は送らない", tap.questions == [], f"{tap.questions}")
+
+
+def back_to_sheet(page: Page, name: str) -> None:
+    """26：戻る 1 回で、シートが開いた形に戻る（駅は選んだまま・チャットは下で開いたまま）。もう 1 回で、駅を選ぶ前。"""
+    page.go_back()
+    wait_until_true(page, lambda: sheet_open(page))
+    page.wait_for_timeout(800)
+    query = query_of(page)
+    check(f"[{name}] AI：戻る 1 回で、シートが開いた形に戻る（駅は選んだまま）", query == {"grp": AOYAMA} and sheet_open(page),
+          f"{query}")
+    chat = page.evaluate(CHAT_STATE_JS)
+    check(f"[{name}] AI：戻ってもチャットは下で開いたまま", chat == "open", chat)
+    check(f"[{name}] AI：戻ったシートにも「{ASK_AI}」", page.evaluate(ASK_AI_COUNT_JS, ASK_AI) == 1)
+    page.go_back()
+    wait_until_true(page, lambda: "grp" not in query_of(page))
+    check(f"[{name}] AI：もう 1 回戻ると、駅を選ぶ前", query_of(page) == {}, f"{query_of(page)}")
+
+
+def phone_ask_ai(browser: Browser, name: str, viewport: dict, guide: dict) -> None:
+    """23〜26・29：検索で駅を選び、シートの「AI に聞く」を指で押す。"""
+    context = browser.new_context(viewport=viewport, has_touch=True, is_mobile=True)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    tap = ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    search_station(page, AOYAMA_NAME)
+    wait_for_sheet_header(page)
+    if sheet_header_row(page, name):
+        sheet_header_large_text(page, name)
+        page.screenshot(path=f"{OUT}/first-{name}-ask-ai-sheet.png")
+        press_ask_ai(page)
+        after_ask_ai(page, name, guide, tap)
+        page.screenshot(path=f"{OUT}/first-{name}-ask-ai-chat.png")
+        back_to_sheet(page, name)
+    check(f"[{name}] 画面のエラーなし（AI に聞く）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_ask_ai_again(browser: Browser, name: str, viewport: dict, guide: dict) -> None:
+    """27：AI に聞いて会話したあと、戻る（シートがチャットの上に開く）→ もう一度押す。チャットは開いたまま（切り替えて閉じない）、
+    会話は残り、質問を足さない。"""
+    context = browser.new_context(viewport=viewport, has_touch=True, is_mobile=True)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    tap = ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    search_station(page, AOYAMA_NAME)
+    wait_for_sheet_header(page)
+    if page.evaluate(ASK_AI_COUNT_JS, ASK_AI) != 1:
+        check(f"[{name}] AI（会話のあと）：シートに「{ASK_AI}」", False)
+        context.close()
+        return
+    press_ask_ai(page)
+    job = guide["jobs"][0]
+    question = job["selectedQuestionsJa"]["station"]
+    page.locator(WELCOME).get_by_role("button", name=job["nameJa"]).tap()
+    tap.settle(1)
+    page.go_back()
+    wait_until_true(page, lambda: sheet_open(page))
+    page.wait_for_timeout(800)
+    check(f"[{name}] AI（会話のあと）：戻ると、シートがチャットの上に開く", sheet_open(page) and page.evaluate(CHAT_STATE_JS) == "open")
+    press_ask_ai(page)
+    chat = page.evaluate(CHAT_STATE_JS)
+    check(f"[{name}] AI（会話のあと）：もう一度押しても、チャットは開いたまま（閉じない）", chat == "open" and not sheet_open(page), chat)
+    query = query_of(page)
+    check(f"[{name}] AI（会話のあと）：駅は選んだまま、シートを閉じる印", query == {"grp": AOYAMA, "sheet": "closed"}, f"{query}")
+    subject = current_subject(page, SELECTIONS["station"]["subject"])
+    thread = page.evaluate(f"() => document.querySelector('{CHAT_FIELD}')?.closest('[data-vaul-drawer]')?.innerText ?? ''")
+    check(f"[{name}] AI（会話のあと）：会話は残り、「現在の対象：青山一丁目駅」",
+          question in thread and SELECTIONS["station"]["subject"] in subject, subject)
+    page.wait_for_timeout(QUIET_MS)
+    check(f"[{name}] AI（会話のあと）：質問を足さない", tap.questions == [question], f"{tap.questions}")
+    check(f"[{name}] 画面のエラーなし（会話のあとで AI に聞く）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def ask_ai_by_width(browser: Browser, name: str, viewport: dict) -> None:
+    """28：携帯の形（639px まで）だけに出す。640px からは広い画面の形で、チャットが左に開いている。"""
+    context = browser.new_context(viewport=viewport)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(f"{BASE}/?grp={urllib.parse.quote(AOYAMA)}", wait_until="domcontentloaded")
+    wait_for_app(page)
+    page.locator("button", has_text=ORIGIN_PREFIX).first.wait_for(state="visible", timeout=WAIT_MS)
+    count = page.evaluate(ASK_AI_COUNT_JS, ASK_AI)
+    phone = viewport["width"] < DESKTOP_MIN_WIDTH_PX
+    check(f"[{name}] AI：{viewport['width']}px は「{ASK_AI}」を{'出す' if phone else '出さない'}", count == (1 if phone else 0), f"{count}")
+    check(f"[{name}] 画面のエラーなし（幅ごとの AI に聞く）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
 def phone(browser: Browser, name: str, viewport: dict, guide: dict, full: bool) -> None:
     print(f"■ {name}（{viewport['width']}×{viewport['height']}）")
     phone_first_visit(browser, name, viewport, guide)
+    phone_ask_ai(browser, name, viewport, guide)
     if not full:
         return
     phone_pick(browser, name, viewport, guide)
@@ -660,6 +914,7 @@ def phone(browser: Browser, name: str, viewport: dict, guide: dict, full: bool) 
     phone_no_storage(browser, name, viewport)
     phone_not_now(browser, name, viewport)
     phone_after_selection(browser, name, viewport)
+    phone_ask_ai_again(browser, name, viewport, guide)
 
 
 def main() -> None:
@@ -671,6 +926,9 @@ def main() -> None:
         for viewport_name, size in WIDE.items():
             wide(browser, viewport_name, size, guide)
             selected(browser, viewport_name, size, guide)
+        print("■ 幅ごとの「AI に聞く」（携帯の形だけ）")
+        for viewport_name, size in {**ASK_AI_EDGES, **WIDE}.items():
+            ask_ai_by_width(browser, viewport_name, size)
         for viewport_name, size in PHONES.items():
             phone(browser, viewport_name, size, guide, full=viewport_name == "phone")
         selected(browser, "phone", PHONES["phone"], guide)

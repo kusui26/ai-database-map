@@ -8,7 +8,8 @@
  * 半径依存タブは集計半径セレクタを表示。
  *
  * ヘッダは駅カードと「よく行く場所にする」（2026-12-12・不動産 PR-4・`docs/261210_user_feedback_real_estate.md` §5.1）。
- * 以前は災害のバッジ（「もし起きたら」の 1 行と限界の 1 文）を添え、災害タブへの入口にしていたが、外した（2026-11-11・
+ * 携帯は同じ行に「✦ AI に聞く」も置く（駅は選んだままチャットを開く・2026-12-20・`docs/261219_user_feedback_chat_station_bug.md`
+ * §8.2・PR-3）。以前は災害のバッジ（「もし起きたら」の 1 行と限界の 1 文）を添え、災害タブへの入口にしていたが、外した（2026-11-11・
  * `docs/261110_fix_PLAN.md` §5）。災害は末尾のタブで見る。
  *
  * 選んだタブは URL（`?tab`）とこの端末に覚え、**駅を替えても、閉じて開き直しても保つ**
@@ -51,6 +52,7 @@ import { StationHazardTab } from '@/components/hazard/StationHazardTab'
 import { StationOverviewTab } from '@/components/detail/StationOverviewTab'
 import { type HazardTarget } from '@/components/hazard/useHazardPoint'
 import { OriginButton } from '@/components/coloring/OriginButton'
+import { AskAiButton } from '@/components/detail/AskAiButton'
 import { TAB_FADE_WIDTH_PX, tabStripScrollLeft } from '@/lib/tab-strip'
 import { cn } from '@/lib/utils'
 import { messageJaOf } from '@/lib/fetch-json'
@@ -276,6 +278,21 @@ type BodyProps = {
   radiusM: number
   onRadius: (radiusM: number) => void
   onClose: () => void
+  /** 「✦ AI に聞く」を出すか（携帯だけ。広い画面はチャットが左に開いていて、駅を選んだまま聞ける）。 */
+  showAskAi: boolean
+}
+
+/**
+ * 見出しの下のボタンの行：「よく行く場所にする」と、携帯は「✦ AI に聞く」（261219 §8.2）。1 行に並べて見出しを伸ばさない
+ * （320px でも収まる・`tests/ui.first-screen.smoke.py` で測る）。字が大きい端末で収まらなければ折り返す——隣の × に重ねない。
+ */
+function HeaderActions({ grp, showAskAi }: { grp: string; showAskAi: boolean }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <OriginButton grp={grp} />
+      {showAskAi && <AskAiButton />}
+    </div>
+  )
 }
 
 /** 詳細パネルの中身（ドロワー／シート共通）。ヘッダ＝駅カード、以下にタブと本文。 */
@@ -288,6 +305,7 @@ function DetailBody({
   radiusM,
   onRadius,
   onClose,
+  showAskAi,
 }: BodyProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -298,7 +316,7 @@ function DetailBody({
           {detail !== undefined ? (
             <>
               <PanelRenderer panel={stationCardPanel(detail)} />
-              <OriginButton grp={detail.station.grp} className="mt-2" />
+              <HeaderActions grp={detail.station.grp} showAskAi={showAskAi} />
             </>
           ) : (
             <p className="py-2 text-sm text-slate-400">{isLoading ? '読み込み中…' : '駅を選択'}</p>
@@ -346,6 +364,7 @@ export function StationDetailPanel() {
       radiusM={radiusM}
       onRadius={(radius) => void setRadiusM(radius)}
       onClose={close}
+      showAskAi={!isDesktop}
     />
   )
 

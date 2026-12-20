@@ -9,6 +9,7 @@ import { HazardAlertBanner } from './hazard/HazardAlertBanner'
 import { HazardControl } from './hazard/HazardControl'
 import { RadiusControl } from './RadiusControl'
 import { PlaceSearch } from './search/PlaceSearch'
+import { SparkleIcon } from './chat/SparkleIcon'
 
 // About は初回オープンまで読み込まない（初期バンドルから外す）。
 // `loading` を渡して自前の Suspense 境界を作る。渡さないと初回の取得中に
@@ -31,15 +32,6 @@ function InfoIcon() {
       <circle cx="12" cy="12" r="9" />
       <path d="M12 11v5" strokeLinecap="round" />
       <path d="M12 7.75h.01" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function SparkleIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden>
-      <path d="M12 2l1.9 5.1L19 9l-5.1 1.9L12 16l-1.9-5.1L5 9l5.1-1.9L12 2Z" />
-      <path d="M19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z" />
     </svg>
   )
 }

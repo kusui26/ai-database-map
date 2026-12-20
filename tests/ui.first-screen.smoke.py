@@ -24,7 +24,8 @@
 6. 初めての訪問：地図の下に案内（ひとことの短い形・できること 4 つ・×・説明用ページへの入口）。チャットは閉じたまま。
    案内は画面に収まり、道具のボタン・地図の出典・拡大縮小と重ならない。横にはみ出さない。AI のボタンに「AI」の文字
 7. × で閉じる → 再読み込みでも出ない（覚えている）
-8. できることを押す → チャットが開き、その質問を 1 回だけ送る。案内は消え、再読み込みでも出ない（二度送らない）
+8. できることを押す → チャットが開き、その質問を 1 回だけ送る（開いたチャットに出る）。案内は消え、再読み込みでも出ない
+   （二度送らない）
 9. ✦ AI でチャットを開くと案内は消え、閉じても出ない（チャットの最初の画面が同じ中身を出す）
 10. 記憶を読めない端末（localStorage が投げる）：案内は出て、× で閉じられ、画面のエラーは無い
 11. 駅を選んでいる（`?grp=`）・「試す」（`?try=`）で来たときは出さない
@@ -99,6 +100,19 @@
     長い回答を末尾まで読んでから「会話をクリア」で戻っても、頭から出る。会話のあとのチップも 1 段（320×640）
 37. 広い画面（1440・1024）のチップは今のまま折り返す（2 段以上・横に送らない）
 38. 画面のエラーなし
+
+## 携帯のチャットは開くたびに上から出る（2026-12-20・同 §19・PR-5）
+
+以前は、Esc や指で払って閉じたチャット（vaul は自分で閉じると、500ms 後にスナップを半分へ戻す）や、半分まで下げてから ✕ で
+閉じたチャットを開き直すと、半分から出て、入力欄が画面の外にあった（390×844 で入力欄の下端 1,254px・§18.8）。閉じてすぐ開き直すと、
+開いたシートが 500ms 後に半分へ下がった。シートは開くたびに作り直す（`ChatPanel.tsx`・`phoneSheet.ts`）。
+
+39. Esc で閉じて ✦ AI で開き直しても、上から出る（入力欄が見える）（390×844・320×640）
+40. 指で下げると半分に止まり、開いている間は半分のまま（上へ戻らない）。半分から下へはじいて閉じ、開き直しても上から出る
+41. 半分まで下げて ✕ で閉じ、開き直しても上から出る
+42. Esc で閉じてすぐ（150ms）開き直しても、上のまま（1.5 秒たっても下がらない）
+43. 駅のシートの「AI に聞く」で開いたチャットを Esc で閉じ、戻るでシートに戻って、もう一度「AI に聞く」で開いても上から出る
+44. （今のまま）✕・✦ AI で閉じて開き直すと上から出る。閉じるときは下へ滑って消える（すぐには消えない）。画面のエラーなし
 """
 
 import json
@@ -464,8 +478,12 @@ def phone_pick(browser: Browser, name: str, viewport: dict, guide: dict) -> None
     job = guide["jobs"][2]
     page.locator(HINT).get_by_role("button", name=job["nameJa"]).click()
     questions = tap.settle(1)
+    want = job["examples"][0]["questionJa"]
     check(f"[{name}] できることを押すと、チャットが開き、その質問を 1 回だけ送る",
-          questions == [job["examples"][0]["questionJa"]] and visible(page, 'textarea[aria-label="チャット入力"]'), f"{questions}")
+          questions == [want] and visible(page, 'textarea[aria-label="チャット入力"]'), f"{questions}")
+    # 開いたチャットに出る：シートは開くたびに作り直す（§19）。質問は、作り直したあとのシートが受け取って送る
+    thread = page.evaluate(THREAD_TEXT_JS)
+    check(f"[{name}] 開いたチャットに、その質問が出る", want in thread, " ".join(thread.split())[:120])
     check(f"[{name}] 押したら案内は消える", page.locator(HINT).count() == 0)
     page.screenshot(path=f"{OUT}/first-{name}-picked.png")
     page.reload(wait_until="domcontentloaded")
@@ -1168,14 +1186,15 @@ def open_station_chat(page: Page) -> None:
 FINGER_STEP_MS = 16
 
 
-def finger_move(page: Page, start: tuple[float, float], points: list[tuple[float, float]], hold_ms: int) -> None:
-    """指らしく動かす（CDP のタッチを 16ms ごと）。押してから動き始めるまで hold_ms 待ち、離したあと落ち着くまで待つ。"""
+def finger_move(page: Page, start: tuple[float, float], points: list[tuple[float, float]], hold_ms: int,
+                step_ms: int = FINGER_STEP_MS) -> None:
+    """指らしく動かす（CDP のタッチを step_ms ごと）。押してから動き始めるまで hold_ms 待ち、離したあと落ち着くまで待つ。"""
     session = page.context.new_cdp_session(page)
     session.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": start[0], "y": start[1]}]})
     page.wait_for_timeout(hold_ms)
     for x, y in points:
         session.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y}]})
-        page.wait_for_timeout(FINGER_STEP_MS)
+        page.wait_for_timeout(step_ms)
     session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
     page.wait_for_timeout(900)
 
@@ -1322,6 +1341,179 @@ def wide_chips_wrap(browser: Browser, name: str, viewport: dict) -> None:
     context.close()
 
 
+# --- 携帯のチャットは開くたびに上から出る（261219 §19・PR-5） ------------------------------------------------------------
+
+CLOSE_CHAT = "チャットを閉じる"
+# チャットのシートの上端と、入力欄が画面に収まっているか。
+CHAT_SHEET_JS = f"""() => {{
+  const field = document.querySelector('{CHAT_FIELD}')
+  const sheet = field?.closest('[data-vaul-drawer]')
+  if (!sheet) return null
+  const input = field.getBoundingClientRect()
+  return {{ state: sheet.getAttribute('data-state'), top: Math.round(sheet.getBoundingClientRect().top),
+    inputBottom: Math.round(input.bottom), inputVisible: input.top >= 0 && input.bottom <= innerHeight }}
+}}"""
+# はじく動き：20px ずつ 4ms ごと。`pull_sheet_down`（10px ほどずつ 16ms ごと）では、押さえた 120ms も時間に入るので、
+# 半分から閉じる速さ（vaul の 0.4px/ms）に届かず、半分へ戻った（2026-12-20 実測）。
+FLICK_STEP_PX = 20
+FLICK_STEP_MS = 4
+FLICK_STEPS = 12
+
+
+def chat_sheet(page: Page) -> dict:
+    """チャットのシートの開閉（data-state）・上端・入力欄の下端と、入力欄が画面に収まっているか（シートが無ければ空）。"""
+    return page.evaluate(CHAT_SHEET_JS) or {}
+
+
+def at_top(state: dict, first: dict) -> bool:
+    """開いた最初と同じ上の位置にあり、入力欄が画面に収まっている。"""
+    return (state.get("state") == "open" and abs(state.get("top", -1) - first.get("top", 0)) <= 1
+            and state.get("inputVisible") is True)
+
+
+def settle_closed(page: Page) -> None:
+    """閉じきって、vaul が戻すスナップ（自分で閉じて 500ms 後）も済むまで待つ。"""
+    wait_until_true(page, lambda: page.evaluate(CHAT_STATE_JS) != "open")
+    page.wait_for_timeout(1200)
+
+
+def escape_chat(page: Page) -> None:
+    """チャットの入力欄を押して Esc（焦点がチャットの中なので閉じる）。"""
+    page.locator(CHAT_FIELD).tap()
+    page.keyboard.press("Escape")
+
+
+def flick_sheet_down(page: Page, sheet_top: float) -> None:
+    """シートの上の縁（取っ手のあたり）を押さえ、下へはじく。"""
+    x, y = page.viewport_size["width"] / 2, sheet_top + 10
+    finger_move(page, (x, y), [(x, y + FLICK_STEP_PX * step) for step in range(1, FLICK_STEPS + 1)], 120, FLICK_STEP_MS)
+
+
+def open_fresh_chat(browser: Browser, viewport: dict) -> tuple[BrowserContext, Page, list[str], dict]:
+    """指で触る携帯の画面で、✦ AI でチャットを開く。開いた最初の位置も返す。"""
+    context, page, errors = touch_context(browser, viewport)
+    ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    open_phone_chat(page)
+    return context, page, errors, chat_sheet(page)
+
+
+def phone_reopen_after_escape(browser: Browser, name: str, viewport: dict) -> None:
+    """39：Esc で閉じて ✦ AI で開き直しても、上から出る（直す前は半分から出て、入力欄が画面の外）。"""
+    context, page, errors, first = open_fresh_chat(browser, viewport)
+    check(f"[{name}] 開き直す：（前提）開いた最初は上から（入力欄が見える）", first.get("inputVisible") is True, f"{first}")
+    escape_chat(page)
+    settle_closed(page)
+    open_phone_chat(page)
+    again = chat_sheet(page)
+    check(f"[{name}] 開き直す：Esc で閉じて ✦ AI で開き直しても、上から出る（入力欄が見える）", at_top(again, first),
+          f"{first} → {again}")
+    check(f"[{name}] 画面のエラーなし（Esc で閉じて開き直す）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def pull_to_half(page: Page, name: str, first: dict) -> dict:
+    """指で下げて半分にする（前提の検査つき）。半分の位置を返す。"""
+    pull_sheet_down(page, first["top"], 250)
+    half = chat_sheet(page)
+    check(f"[{name}] 開き直す：（前提）指で下げると半分に止まり、入力欄は画面の外",
+          half.get("top", 0) > first["top"] + 100 and half.get("inputVisible") is False, f"{first} → {half}")
+    return half
+
+
+def phone_reopen_after_swipe(browser: Browser, name: str, viewport: dict) -> None:
+    """40：下げた半分は開いている間そのまま。半分からはじいて閉じ、開き直しても上から出る。"""
+    context, page, errors, first = open_fresh_chat(browser, viewport)
+    half = pull_to_half(page, name, first)
+    page.wait_for_timeout(1500)
+    held = chat_sheet(page)
+    check(f"[{name}] 開き直す：開いている間は、下げた半分のまま（上へ戻らない）",
+          held.get("state") == "open" and abs(held.get("top", -1) - half.get("top", 0)) <= 1, f"{half} → {held}")
+    flick_sheet_down(page, held.get("top", first["top"]))
+    settle_closed(page)
+    check(f"[{name}] 開き直す：（前提）半分から下へはじくと閉じる", page.evaluate(CHAT_STATE_JS) != "open")
+    open_phone_chat(page)
+    again = chat_sheet(page)
+    check(f"[{name}] 開き直す：指で払って閉じて開き直しても、上から出る（入力欄が見える）", at_top(again, first),
+          f"{first} → {again}")
+    check(f"[{name}] 画面のエラーなし（払って閉じて開き直す）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_reopen_after_half_close(browser: Browser, name: str, viewport: dict) -> None:
+    """41：半分まで下げて ✕ で閉じ、開き直しても上から出る（直す前は、下げた位置を持ち越した）。"""
+    context, page, errors, first = open_fresh_chat(browser, viewport)
+    pull_to_half(page, name, first)
+    page.get_by_role("button", name=CLOSE_CHAT).tap()
+    settle_closed(page)
+    open_phone_chat(page)
+    again = chat_sheet(page)
+    check(f"[{name}] 開き直す：半分まで下げて ✕ で閉じ、開き直しても上から出る（入力欄が見える）", at_top(again, first),
+          f"{first} → {again}")
+    check(f"[{name}] 画面のエラーなし（半分で閉じて開き直す）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_reopen_quickly(browser: Browser, name: str, viewport: dict) -> None:
+    """42：Esc で閉じてすぐ（150ms）開き直しても、上のまま（直す前は、閉じて 500ms 後に vaul が戻した半分へ下がった）。"""
+    context, page, errors, first = open_fresh_chat(browser, viewport)
+    escape_chat(page)
+    page.wait_for_timeout(150)
+    open_phone_chat(page)
+    page.wait_for_timeout(1000)
+    later = chat_sheet(page)
+    check(f"[{name}] 開き直す：Esc で閉じてすぐ開き直しても、上のまま（1.5 秒たっても下がらない）", at_top(later, first),
+          f"{first} → {later}")
+    check(f"[{name}] 画面のエラーなし（閉じてすぐ開き直す）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_reopen_by_ask_ai(browser: Browser, name: str, viewport: dict) -> None:
+    """43：「AI に聞く」で開いたチャットを Esc で閉じ、戻るでシートに戻って、もう一度「AI に聞く」で開いても上から出る。"""
+    context, page, errors = touch_context(browser, viewport)
+    ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    search_station(page, AOYAMA_NAME)
+    wait_for_sheet_header(page)
+    press_ask_ai(page)
+    first = chat_sheet(page)
+    escape_chat(page)
+    settle_closed(page)
+    page.go_back()
+    wait_until_true(page, lambda: sheet_open(page))
+    wait_for_sheet_header(page)
+    press_ask_ai(page)
+    again = chat_sheet(page)
+    check(f"[{name}] 開き直す：「AI に聞く」で開いたチャットを Esc で閉じ、もう一度「AI に聞く」で開いても上から出る",
+          first.get("inputVisible") is True and at_top(again, first), f"{first} → {again}")
+    check(f"[{name}] 画面のエラーなし（AI に聞くで開き直す）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_close_still_slides(browser: Browser, name: str, viewport: dict) -> None:
+    """44（今のまま）：✕・✦ AI で閉じて開き直すと上から出る。閉じるときは下へ滑って消える（作り直すのは開くときだけ）。"""
+    context, page, errors, first = open_fresh_chat(browser, viewport)
+    page.get_by_role("button", name=CLOSE_CHAT).tap()
+    closing = chat_sheet(page)
+    page.wait_for_timeout(250)
+    sliding = chat_sheet(page)
+    check(f"[{name}] 開き直す：閉じるときは今までどおり下へ滑って消える（すぐには消えない）",
+          closing.get("state") == "closed" and sliding.get("top", 0) > closing.get("top", 0), f"{closing} → {sliding}")
+    settle_closed(page)
+    open_phone_chat(page)
+    by_close = chat_sheet(page)
+    page.get_by_role("button", name=AI_TOGGLE).tap()
+    settle_closed(page)
+    open_phone_chat(page)
+    by_toggle = chat_sheet(page)
+    check(f"[{name}] 開き直す：✕ で閉じて開き直すと上から（今のまま）", at_top(by_close, first), f"{first} → {by_close}")
+    check(f"[{name}] 開き直す：✦ AI で閉じて開き直すと上から（今のまま）", at_top(by_toggle, first), f"{first} → {by_toggle}")
+    check(f"[{name}] 画面のエラーなし（✕・✦ AI で閉じて開き直す）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
 def phone(browser: Browser, name: str, viewport: dict, guide: dict, full: bool) -> None:
     print(f"■ {name}（{viewport['width']}×{viewport['height']}）")
     phone_first_visit(browser, name, viewport, guide)
@@ -1361,6 +1553,14 @@ def main() -> None:
             phone_first_screen(browser, viewport_name, size)
         phone_chips_swipe(browser, "p320x640", SHORT_PHONE)
         phone_first_screen_large_text(browser, "p320x640", SHORT_PHONE)
+        print("■ 携帯のチャットは開くたびに上から出る（Esc・払う・半分で ✕・すぐ・AI に聞く）")
+        for viewport_name in ("phone", "phone320"):
+            phone_reopen_after_escape(browser, viewport_name, PHONES[viewport_name])
+        phone_reopen_after_swipe(browser, "phone", PHONES["phone"])
+        phone_reopen_after_half_close(browser, "phone", PHONES["phone"])
+        phone_reopen_quickly(browser, "phone", PHONES["phone"])
+        phone_reopen_by_ask_ai(browser, "phone", PHONES["phone"])
+        phone_close_still_slides(browser, "phone", PHONES["phone"])
         browser.close()
 
     print()

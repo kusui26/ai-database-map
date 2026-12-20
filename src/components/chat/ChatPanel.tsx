@@ -43,6 +43,7 @@ import { useApplyDetailFocus } from './useApplyDetailFocus'
 import { useApplyMapActions } from './useApplyMapActions'
 import { useCanvasAutoOpen } from './useCanvasAutoOpen'
 import { useChatScroll } from './useChatScroll'
+import { HALF_SNAP, nextOpenCount, TOP_SNAP } from './phoneSheet'
 
 /** 入力の最大文字数（サーバ /api/chat の 500 字上限に合わせる）。 */
 const MAX_INPUT_CHARS = 500
@@ -356,14 +357,72 @@ function keepOpenUnlessFocusInside(event: KeyboardEvent, sheet: HTMLElement | nu
   if (sheet === null || !(target instanceof Node) || !sheet.contains(target)) event.preventDefault()
 }
 
+/**
+ * 携帯のチャットを開いた回数（シートの key・`phoneSheet.ts`）。描くときに決める——開いたのと同じ描画で key が
+ * 替わるので、前のシートには open が届かない。効果（useEffect）で決めると、閉じる動きの途中で開き直したとき、
+ * 閉じかけの前のシートに 1 度 open が届いてから、新しいシートに替わる（§19.6）。
+ */
+function useOpenCount(open: boolean): number {
+  const [count, setCount] = useState(open ? 1 : 0)
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    setCount(nextOpenCount(count, wasOpen, open))
+  }
+  return count
+}
+
+/**
+ * 携帯のチャット（下のシート）。開くたびに作り直す（`ChatPanel` が開いた回数を key にする）ので、いつも上の
+ * スナップから出る（2026-12-20・`docs/261219_user_feedback_chat_station_bug.md` §19）。スナップはこの部品が持つ
+ * ——vaul が自分で閉じたあと 500ms で戻すスナップ（半分）は、開き直したあとなら外れた前の部品に届くだけで、
+ * 開いたシートは動かない。下げて半分にしたシートは、開いている間は半分のまま。
+ */
+function PhoneChatSheet({
+  open,
+  onOpenChange,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const [snap, setSnap] = useState<number | string | null>(TOP_SNAP)
+  // Esc で閉じるのは、焦点がこのシートの中にあるときだけ。
+  const sheetRef = useRef<HTMLDivElement>(null)
+
+  return (
+    <Drawer.Root
+      open={open}
+      onOpenChange={onOpenChange}
+      snapPoints={[HALF_SNAP, TOP_SNAP]}
+      activeSnapPoint={snap}
+      setActiveSnapPoint={setSnap}
+      modal={false}
+    >
+      <Drawer.Portal>
+        {/* 高さ 85dvh。上のスナップで全部（入力欄まで）見え、上に地図が覗く。半分のスナップは画面の半分だけ下げる。 */}
+        {/* z-20＝浮遊パネルの段。`modal={false}` で上の地図・ヘッダを触れるので、
+            駅名検索の候補（ヘッダ＝z-30）がこのシートの前に出る（`MapShell.tsx`）。
+            焦点もシートに閉じ込めず、ヘッダと地図を読み上げから外さない——vaul 1.1.2 は `modal` を Radix の Dialog に
+            渡さないので、上流の直しをパッチで当てている（`patches/vaul@1.1.2.patch`・261219 §18）。 */}
+        <Drawer.Content
+          ref={sheetRef}
+          onEscapeKeyDown={(event) => keepOpenUnlessFocusInside(event, sheetRef.current)}
+          className="fixed inset-x-0 bottom-0 z-20 flex h-[85dvh] flex-col rounded-t-2xl bg-white outline-none"
+        >
+          <div className="mx-auto mt-3 mb-1 h-1.5 w-10 shrink-0 rounded-full bg-slate-300" />
+          <Drawer.Title className="sr-only">AI チャット</Drawer.Title>
+          <ChatBody />
+        </Drawer.Content>
+      </Drawer.Portal>
+    </Drawer.Root>
+  )
+}
+
 export function ChatPanel() {
   const isDesktop = useIsDesktop()
   const open = useChatStore((state) => state.open)
   const setOpen = useChatStore((state) => state.setOpen)
-  // 初期は上スナップ＝1（コンテンツ全体＝入力まで見える）。下スナップ 0.5 へドラッグすると地図が動くのが見える。
-  const [snap, setSnap] = useState<number | string | null>(1)
-  // 携帯のチャットのシート（Esc で閉じるのは、焦点がこの中にあるときだけ）。
-  const sheetRef = useRef<HTMLDivElement>(null)
+  const openCount = useOpenCount(open)
 
   if (isDesktop) {
     return (
@@ -386,31 +445,6 @@ export function ChatPanel() {
     )
   }
 
-  return (
-    <Drawer.Root
-      open={open}
-      onOpenChange={(next) => setOpen(next)}
-      snapPoints={[0.5, 1]}
-      activeSnapPoint={snap}
-      setActiveSnapPoint={setSnap}
-      modal={false}
-    >
-      <Drawer.Portal>
-        {/* snapPoints はコンテンツ高の割合。上スナップ=1 で全コンテンツ（入力まで）を表示、高さ 85dvh で上に地図が覗く。 */}
-        {/* z-20＝浮遊パネルの段。`modal={false}` で上の地図・ヘッダを触れるので、
-            駅名検索の候補（ヘッダ＝z-30）がこのシートの前に出る（`MapShell.tsx`）。
-            焦点もシートに閉じ込めず、ヘッダと地図を読み上げから外さない——vaul 1.1.2 は `modal` を Radix の Dialog に
-            渡さないので、上流の直しをパッチで当てている（`patches/vaul@1.1.2.patch`・261219 §18）。 */}
-        <Drawer.Content
-          ref={sheetRef}
-          onEscapeKeyDown={(event) => keepOpenUnlessFocusInside(event, sheetRef.current)}
-          className="fixed inset-x-0 bottom-0 z-20 flex h-[85dvh] flex-col rounded-t-2xl bg-white outline-none"
-        >
-          <div className="mx-auto mt-3 mb-1 h-1.5 w-10 shrink-0 rounded-full bg-slate-300" />
-          <Drawer.Title className="sr-only">AI チャット</Drawer.Title>
-          <ChatBody />
-        </Drawer.Content>
-      </Drawer.Portal>
-    </Drawer.Root>
-  )
+  // 開くたびに新しいシート（key）。前に開いていたシートの位置を持ち越さない（`phoneSheet.ts`）。
+  return <PhoneChatSheet key={openCount} open={open} onOpenChange={setOpen} />
 }

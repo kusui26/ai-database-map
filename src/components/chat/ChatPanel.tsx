@@ -11,7 +11,7 @@
  * `docs/261001_fix_user_feedback_ui.md` §3）。上へスクロールして読んでいる間は追わない。
  */
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DefaultChatTransport } from 'ai'
 import { useChat } from '@ai-sdk/react'
 import { Drawer } from 'vaul'
@@ -214,7 +214,13 @@ function ChatBody() {
 
       {/* スレッド（箱＝scrollRef、伸びる中身＝contentRef。「最新の回答へ」は箱の上に重ねる） */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <div ref={scroll.scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        {/* 最初の画面と会話は別の箱（key）。会話をクリアして戻った最初の画面も、頭から出る——会話で下まで送った位置を
+            持ち越さない（2026-12-20・`docs/261219_user_feedback_chat_station_bug.md` §18）。 */}
+        <div
+          key={hasMessages ? 'conversation' : 'first-screen'}
+          ref={scroll.scrollRef}
+          className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+        >
           <div ref={scroll.contentRef}>
             {!hasMessages ? (
               // 最初の画面：ひとこと＋できること 4 つ（言葉はガイドから・`guide/GuideWelcome.tsx`）。
@@ -270,6 +276,7 @@ function ChatBody() {
           )}
           onPick={send}
           disabled={busy}
+          oneRow={viewport === 'phone'}
         />
         {hasMessages && (
           <div className="flex justify-end">
@@ -338,12 +345,25 @@ function ChatBody() {
   )
 }
 
+/**
+ * 携帯のチャット（下のシート）で Esc を押したとき、焦点がシートの外なら閉じない（2026-12-20・
+ * `docs/261219_user_feedback_chat_station_bug.md` §18）。シートは地図とヘッダを触れるまま開いていて、ヘッダの検索欄の
+ * Esc は候補を閉じるためのもの。チャットまで閉じると会話が消える（携帯のチャットは閉じると中身ごと外れる）。
+ * 広い画面のチャットも Esc では閉じない。
+ */
+function keepOpenUnlessFocusInside(event: KeyboardEvent, sheet: HTMLElement | null): void {
+  const target = event.target
+  if (sheet === null || !(target instanceof Node) || !sheet.contains(target)) event.preventDefault()
+}
+
 export function ChatPanel() {
   const isDesktop = useIsDesktop()
   const open = useChatStore((state) => state.open)
   const setOpen = useChatStore((state) => state.setOpen)
   // 初期は上スナップ＝1（コンテンツ全体＝入力まで見える）。下スナップ 0.5 へドラッグすると地図が動くのが見える。
   const [snap, setSnap] = useState<number | string | null>(1)
+  // 携帯のチャットのシート（Esc で閉じるのは、焦点がこの中にあるときだけ）。
+  const sheetRef = useRef<HTMLDivElement>(null)
 
   if (isDesktop) {
     return (
@@ -378,8 +398,14 @@ export function ChatPanel() {
       <Drawer.Portal>
         {/* snapPoints はコンテンツ高の割合。上スナップ=1 で全コンテンツ（入力まで）を表示、高さ 85dvh で上に地図が覗く。 */}
         {/* z-20＝浮遊パネルの段。`modal={false}` で上の地図・ヘッダを触れるので、
-            駅名検索の候補（ヘッダ＝z-30）がこのシートの前に出る（`MapShell.tsx`）。 */}
-        <Drawer.Content className="fixed inset-x-0 bottom-0 z-20 flex h-[85dvh] flex-col rounded-t-2xl bg-white outline-none">
+            駅名検索の候補（ヘッダ＝z-30）がこのシートの前に出る（`MapShell.tsx`）。
+            焦点もシートに閉じ込めず、ヘッダと地図を読み上げから外さない——vaul 1.1.2 は `modal` を Radix の Dialog に
+            渡さないので、上流の直しをパッチで当てている（`patches/vaul@1.1.2.patch`・261219 §18）。 */}
+        <Drawer.Content
+          ref={sheetRef}
+          onEscapeKeyDown={(event) => keepOpenUnlessFocusInside(event, sheetRef.current)}
+          className="fixed inset-x-0 bottom-0 z-20 flex h-[85dvh] flex-col rounded-t-2xl bg-white outline-none"
+        >
           <div className="mx-auto mt-3 mb-1 h-1.5 w-10 shrink-0 rounded-full bg-slate-300" />
           <Drawer.Title className="sr-only">AI チャット</Drawer.Title>
           <ChatBody />

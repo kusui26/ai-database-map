@@ -15,7 +15,8 @@
 ## 判定
 
 「回答が見えている」＝スレッドが**追従先**にいること。追従先は末尾。ただし質問＋回答が枠より高いときは
-質問の頭（の 12px 上）。画面の中で実装（`followScroll.ts`）と同じ式を計算し、scrollTop と突き合わせる。
+質問の頭（の 12px 上）。質問がまだ無い最初の画面は頭（2026-12-20・`docs/261219_user_feedback_chat_station_bug.md` §18）。
+画面の中で実装（`followScroll.ts`）と同じ式を計算し、scrollTop と突き合わせる。
 チャットはページの fetch を差し替え、本番と同じ UI メッセージストリームを返す（届く間隔も作れる）。
 """
 
@@ -175,7 +176,7 @@ MEASURE_JS = f"""() => {{
   const questionTop = question
     ? question.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop
     : null;
-  const target = questionTop === null ? bottom : Math.max(0, Math.min(bottom, questionTop - {MARGIN_PX}));
+  const target = questionTop === null ? 0 : Math.max(0, Math.min(bottom, questionTop - {MARGIN_PX}));
   return {{
     scrollTop: Math.round(box.scrollTop),
     target: Math.round(target),

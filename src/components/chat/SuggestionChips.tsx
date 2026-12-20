@@ -16,6 +16,8 @@
  * 「何が聞けるか」を示すのがこのチップの役目なので、答えられることは出す（最初の画面は、できることの `hazard` のボタンが担う）。
  */
 
+import { type FocusEvent } from 'react'
+import { cn } from '@/lib/utils'
 import { jobQuestionsJa } from '@/shared/guide'
 import { type SelectionSubject } from '@/shared/selection-subject'
 
@@ -86,12 +88,24 @@ export function liveAnswerSuggestions(
   return askedSubject === subject ? suggestions : []
 }
 
+/**
+ * 1 段のチップにキーボードで移ったら、チップ全体を段の中に見せる（2026-12-20・
+ * `docs/261219_user_feedback_chat_station_bug.md` §18）。Chrome は少しでも見えているチップへ焦点が移っても送らず、
+ * 320×640 では焦点のチップが 23px しか見えないことがあった。指やマウスで押したときは送らない——押す途中で段が
+ * 動くと、離した所が別のチップになり、押せないことがある。
+ */
+function revealKeyboardFocus(event: FocusEvent<HTMLButtonElement>): void {
+  if (!event.currentTarget.matches(':focus-visible')) return
+  event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
 export function SuggestionChips({
   subject,
   hasMessages,
   answerSuggestions,
   onPick,
   disabled,
+  oneRow,
 }: {
   /** 地図でいま選んでいるもの（チャットが地図の選択から決める）。 */
   subject: SelectionSubject
@@ -104,19 +118,42 @@ export function SuggestionChips({
    * 回答の末尾が隠れる（2026-10-01 実測：602→464px・`docs/261001_fix_user_feedback_ui.md` §3.2）。
    */
   disabled: boolean
+  /**
+   * 1 段に並べ、指で横に送るか（携帯＝チャットが下のシートのとき・2026-12-20・
+   * `docs/261219_user_feedback_chat_station_bug.md` §18）。折り返すと、駅を選んだときの 7 つが 4〜6 段になり、背の低い
+   * 携帯ではチャットの最初の画面（ひとこと＋ボタン 4 つ）が 97〜226px に押し込まれていた。広い画面は折り返す（今のまま）。
+   */
+  oneRow: boolean
 }) {
   const chips = chipsFor(subject, hasMessages, answerSuggestions)
   if (chips.length === 0) return null
 
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div
+      className={cn(
+        'flex gap-1.5',
+        // 1 段：下の欄の横の余白（px-3）まで広げ、送るとチップが画面の端まで流れる。右の端は 1rem で薄くし、続きがあると
+        // 分かるようにする（320px では 2 つでちょうど埋まり、3 つめが覗かない）。右の余白はその 1rem＋焦点の輪（4px）にし、
+        // 送りきった最後のチップは薄くしない。上下の 4px は焦点の輪（2px＋間 2px）が切れないため。端まで送っても、その先
+        // （Chrome では前のページへ戻る身ぶり）に送りを渡さない。
+        oneRow
+          ? '-mx-3 overflow-x-auto overscroll-x-contain py-1 pr-5 pl-3 [mask-image:linear-gradient(to_right,black_calc(100%-1rem),transparent)]'
+          : 'flex-wrap',
+      )}
+    >
       {chips.map((chip) => (
         <button
           key={chip}
           type="button"
           onClick={() => onPick(chip)}
+          onFocus={oneRow ? revealKeyboardFocus : undefined}
           disabled={disabled}
-          className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors enabled:hover:bg-indigo-50 enabled:hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className={cn(
+            'rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors enabled:hover:bg-indigo-50 enabled:hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50',
+            // 1 段：縮めず、中で折り返さない。キーボードで見せるときは 20px あけ、焦点の輪（4px）が右の端の薄いところ（1rem）に
+            // かからないようにする
+            oneRow && 'shrink-0 scroll-mx-5 whitespace-nowrap',
+          )}
         >
           {chip}
         </button>

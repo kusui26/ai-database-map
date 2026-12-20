@@ -69,13 +69,43 @@
     質問を足さない
 28. 639px は出す・640px（広い画面の形）からは出さない。1440・1024 にも無い（チャットが左に開いていて、駅を選んだまま聞ける）
 29. 画面のエラーなし
+
+## 携帯のチャットを開いたまま、ヘッダで探す（2026-12-20・`docs/261219_user_feedback_chat_station_bug.md` §18・PR-4）
+
+携帯のチャット（下のシート）は、地図とヘッダを触れるまま開く（`modal={false}`）。以前は vaul が `modal` を Radix の Dialog に
+渡さず、チャットの中に一度焦点が入ると、ヘッダの検索欄に打った字がチャットの入力欄に入った。ヘッダと地図は読み上げから外れていた。
+検索欄は指で押してキーボードで打つ（`fill` は焦点を JS で移すので、閉じ込めを見逃す）。
+
+30. チャットを開いている間、ヘッダと地図は読み上げから外れない（aria-hidden の付いた祖先が無い）。チャットの入力欄を押した
+    （焦点がチャットに入った）あとも、ヘッダの検索欄を押すと焦点が移り、「渋谷」は検索欄に入る（チャットの入力欄は空のまま）。
+    候補が出て、チャットは開いたまま
+31. 聞いたあと（できることを押す）も、検索で渋谷を選べる。駅のシートがチャットの上に開き（チャットは下で開いたまま）、シートは
+    今までどおり覆う（ヘッダと地図を読み上げから外す）。「AI に聞く」で戻ると、会話は残り、「現在の対象：渋谷駅」。質問は足さない
+32. 検索欄の Esc は候補だけを閉じる（チャットは開いたまま・会話は残る）。チャットの入力欄の Esc はチャットを閉じる（今のまま）
+33. 画面のエラーなし
+
+## チャットの最初の画面は頭から・携帯のチップは 1 段（2026-12-20・同 §18・PR-4）
+
+背の低い携帯で駅を選んでチャットを開くと、チップ 7 つが 4〜6 段に折り返して場所をとり、最初の画面は「ひとこと」の隠れた位置から
+出た（320×640 で 272px の中身を 113px 送った）。上へ戻すと、回答が無いのに「最新の回答へ」が出た。
+
+34. 携帯の 5 つの大きさ（320×568・375×548＝iPhone SE の Safari（ツールバーの分だけ低い）・320×640・360×640・390×844）で、
+    駅を選んで「AI に聞く」で開いた最初の画面：頭から出て、ひとこととボタン 4 つが枠の中に全部見える。チップは 1 段（7 つ・
+    横に送れる・右の端が薄く、続きがあると分かる）。ページは横にはみ出さない。「最新の回答へ」は無い
+35. チップの段を指で横に払える。斜めに払っても（横 15px・縦 8px ずつ）段が送られ、シートは動かず、閉じない。最後のチップまで
+    送れて、右の端の薄いところにかからず全部見える。キーボード（Shift+Tab）でチップを 1 つずつ移ると、焦点のチップは焦点の輪
+    ごと、薄いところの外に全部見える。前提として、同じ指の動かし方で縦に引けばシートは動く（「動かない」を見張れている）（320×640）
+36. 字を大きくして（125%）最初の画面が枠に収まらなくても、頭から出す。下まで読んで頭に戻しても「最新の回答へ」は出ない。
+    長い回答を末尾まで読んでから「会話をクリア」で戻っても、頭から出る。会話のあとのチップも 1 段（320×640）
+37. 広い画面（1440・1024）のチップは今のまま折り返す（2 段以上・横に送らない）
+38. 画面のエラーなし
 """
 
 import json
 import sys
 import urllib.parse
 
-from playwright.sync_api import Browser, Page, Request, Route, sync_playwright
+from playwright.sync_api import Browser, BrowserContext, Page, Request, Route, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "."
@@ -267,12 +297,16 @@ SELECTIONS = {
 }
 
 
+# チャットの下（入力欄の上）の欄にあるチップ（丸い押しボタン）。並べ方（携帯は 1 段・広い画面は折り返す）に依らずに探す。
+CHIPS_SELECTOR = ':scope > div > button.rounded-full'
+
+
 def chip_texts(page: Page) -> list[str]:
     """チャットの下（入力欄の上）に出ているチップの文字（並びのまま）。"""
-    return page.evaluate("""() => {
+    return page.evaluate(f"""() => {{
       const area = document.querySelector('textarea[aria-label="チャット入力"]')?.closest('form')?.parentElement
-      return [...(area?.querySelectorAll('div.flex-wrap > button') ?? [])].map((button) => button.textContent.trim())
-    }""")
+      return [...(area?.querySelectorAll('{CHIPS_SELECTOR}') ?? [])].map((button) => button.textContent.trim())
+    }}""")
 
 
 CURRENT_SUBJECT_JS = """() => [...document.querySelectorAll('span')]
@@ -903,6 +937,391 @@ def ask_ai_by_width(browser: Browser, name: str, viewport: dict) -> None:
     context.close()
 
 
+# --- 携帯のチャットを開いたまま、ヘッダで探す（261219 §18・PR-4） ---------------------------------------------------------
+
+AI_TOGGLE = "AI チャットを開閉（⌘K）"
+SHIBUYA_NAME = "渋谷"
+SHIBUYA = "渋谷#0"
+SEARCH_FIELD = f'input[placeholder="{SEARCH_PLACEHOLDER}"]'
+# 打った字の行き先（検索欄・チャットの入力欄）と、焦点のある所。
+FIELDS_JS = f"""() => {{
+  const search = document.querySelector('{SEARCH_FIELD}')
+  const chat = document.querySelector('{CHAT_FIELD}')
+  const active = document.activeElement
+  return {{ search: search?.value ?? null, chat: chat?.value ?? null,
+    focus: active === search ? 'search' : active === chat ? 'chat' : (active?.tagName ?? '') }}
+}}"""
+# ヘッダの検索欄と地図が、読み上げから外れていないか（aria-hidden の付いた祖先が無い）。
+READABLE_JS = f"""() => [document.querySelector('{SEARCH_FIELD}'), document.querySelector('.maplibregl-map')]
+  .every((element) => element !== null && element.closest('[aria-hidden="true"]') === null)"""
+CANDIDATES_JS = "() => [...document.querySelectorAll('[cmdk-item]')].filter((item) => item.getBoundingClientRect().height > 0).length"
+THREAD_TEXT_JS = f"() => document.querySelector('{CHAT_FIELD}')?.closest('[data-vaul-drawer]')?.innerText ?? ''"
+
+
+def open_phone_chat(page: Page) -> None:
+    """ヘッダの ✦ AI を指で押し、チャット（下のシート）が開ききるまで待つ。"""
+    page.get_by_role("button", name=AI_TOGGLE).tap()
+    wait_until_true(page, lambda: page.evaluate(CHAT_STATE_JS) == "open")
+    page.wait_for_timeout(800)
+
+
+def type_in_search(page: Page, text: str) -> bool:
+    """ヘッダの検索欄を指で押してキーボードで打ち、候補が出るまで待つ（立ち上げ直後のサーバは最初の検索に 1.5 秒を超える）。"""
+    page.locator(SEARCH_FIELD).tap()
+    page.keyboard.type(text)
+    try:
+        page.locator("[cmdk-item]").first.wait_for(state="visible", timeout=WAIT_MS)
+        return True
+    except PlaywrightTimeoutError:
+        return False
+
+
+def ask_first_job(page: Page, tap: ChatTap) -> str:
+    """最初の画面のできること（1 つめ）を指で押し、送った質問を返す（届かなければ空）。"""
+    page.locator(WELCOME).get_by_role("button").first.tap()
+    asked = tap.settle(1)
+    return asked[0] if asked else ""
+
+
+def touch_context(browser: Browser, viewport: dict) -> tuple[BrowserContext, Page, list[str]]:
+    """指で触る携帯の画面（タッチ・モバイル）を開き、画面のエラーを集める。"""
+    context = browser.new_context(viewport=viewport, has_touch=True, is_mobile=True)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    return context, page, errors
+
+
+def phone_search_while_chatting(browser: Browser, name: str, viewport: dict) -> None:
+    """30：チャットの入力欄を押したあとも、ヘッダの検索欄で打てる。開いている間、ヘッダと地図は読み上げから外れない。"""
+    context, page, errors = touch_context(browser, viewport)
+    ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    open_phone_chat(page)
+    check(f"[{name}] 探す：チャットを開いている間も、ヘッダと地図は読み上げから外れない", page.evaluate(READABLE_JS))
+    page.locator(CHAT_FIELD).tap()
+    before = page.evaluate(FIELDS_JS)
+    check(f"[{name}] 探す：（前提）チャットの入力欄を押すと、焦点がチャットに入る", before["focus"] == "chat", f"{before}")
+    shown = type_in_search(page, SHIBUYA_NAME)
+    after = page.evaluate(FIELDS_JS)
+    check(f"[{name}] 探す：そのあと検索欄を押すと焦点が移り、「{SHIBUYA_NAME}」は検索欄に入る（チャットの入力欄は空）",
+          after == {"search": SHIBUYA_NAME, "chat": "", "focus": "search"}, f"{after}")
+    check(f"[{name}] 探す：候補が出て、チャットは開いたまま", shown and page.evaluate(CHAT_STATE_JS) == "open")
+    check(f"[{name}] 画面のエラーなし（チャットを開いたまま探す）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_pick_while_chatting(browser: Browser, name: str, viewport: dict) -> None:
+    """31：聞いたあと、チャットを開いたまま検索で渋谷を選ぶ → シートがチャットの上に開く → 「AI に聞く」で戻る。"""
+    context, page, errors = touch_context(browser, viewport)
+    tap = ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    open_phone_chat(page)
+    question = ask_first_job(page, tap)
+    if not type_in_search(page, SHIBUYA_NAME):
+        check(f"[{name}] 探す（聞いたあと）：候補が出る", False)
+        context.close()
+        return
+    page.locator("[cmdk-item]").first.tap()
+    wait_until_true(page, lambda: query_of(page).get("grp") == SHIBUYA)
+    wait_for_sheet_header(page)
+    check(f"[{name}] 探す（聞いたあと）：選んだ駅のシートがチャットの上に開く（チャットは下で開いたまま）",
+          query_of(page).get("grp") == SHIBUYA and sheet_open(page) and page.evaluate(CHAT_STATE_JS) == "open", f"{query_of(page)}")
+    check(f"[{name}] 探す（聞いたあと）：駅のシートは今までどおり覆う（ヘッダと地図を読み上げから外す）", not page.evaluate(READABLE_JS))
+    press_ask_ai(page)
+    subject = current_subject(page, SHIBUYA_NAME)
+    check(f"[{name}] 探す（聞いたあと）：「AI に聞く」で戻ると、会話は残り、「現在の対象：渋谷駅」",
+          question != "" and question in page.evaluate(THREAD_TEXT_JS) and f"{SHIBUYA_NAME}駅" in subject, subject)
+    page.wait_for_timeout(QUIET_MS)
+    check(f"[{name}] 探す（聞いたあと）：質問は足さない", tap.questions == [question], f"{tap.questions}")
+    check(f"[{name}] 画面のエラーなし（聞いたあとに探す）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_escape_in_search(browser: Browser, name: str, viewport: dict) -> None:
+    """32：聞いたあと、検索欄の Esc は候補だけを閉じる（チャットは開いたまま・会話は残る）。"""
+    context, page, errors = touch_context(browser, viewport)
+    tap = ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    open_phone_chat(page)
+    question = ask_first_job(page, tap)
+    shown = type_in_search(page, SHIBUYA_NAME)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(800)
+    kept = page.evaluate(CHAT_STATE_JS) == "open" and question != "" and question in page.evaluate(THREAD_TEXT_JS)
+    check(f"[{name}] Esc：検索欄の Esc は候補だけを閉じる（チャットは開いたまま・会話は残る）",
+          shown and page.evaluate(CANDIDATES_JS) == 0 and kept, f"chat={page.evaluate(CHAT_STATE_JS)}")
+    check(f"[{name}] 画面のエラーなし（検索欄の Esc）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_escape_in_chat(browser: Browser, name: str, viewport: dict) -> None:
+    """32：チャットの入力欄の Esc はチャットを閉じる（今のまま）。新しいページで見る——直す前の版は検索欄の Esc でもチャットを
+    閉じ、閉じたチャットを ✦ AI で開き直すと、vaul が下のスナップ（入力欄が画面の外）から出す（main から・
+    `docs/261219_user_feedback_chat_station_bug.md` §18.8）。前の場面の続きにすると、直す前の版はそこで止まる。"""
+    context, page, errors = touch_context(browser, viewport)
+    ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    open_phone_chat(page)
+    page.locator(CHAT_FIELD).tap()
+    page.keyboard.press("Escape")
+    wait_until_true(page, lambda: page.evaluate(CHAT_STATE_JS) != "open")
+    check(f"[{name}] Esc：チャットの入力欄の Esc はチャットを閉じる（今のまま）", page.evaluate(CHAT_STATE_JS) != "open")
+    check(f"[{name}] 画面のエラーなし（チャットの中の Esc）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+# --- チャットの最初の画面は頭から・携帯のチップは 1 段（261219 §18・PR-4） ---------------------------------------------
+
+# 375×548 は iPhone SE の Safari（画面は 375×667。上下のツールバーの分だけ低い）。
+FIRST_SCREEN_PHONES = {
+    "p320x568": {"width": 320, "height": 568}, "p375x548": {"width": 375, "height": 548},
+    "p320x640": {"width": 320, "height": 640}, "p360x640": {"width": 360, "height": 640},
+    "p390x844": {"width": 390, "height": 844},
+}
+SHORT_PHONE = FIRST_SCREEN_PHONES["p320x640"]
+JUMP_TO_LATEST = "最新の回答へ"
+LONG_ANSWER = "\n\n".join(f"{index + 1} 行目：長い回答の行です（スモーク）。" for index in range(40))
+LONG_ANSWER_END = "40 行目"
+# チャットのスレッドの箱（最初の画面も会話も、この箱の中で縦に送る）。
+THREAD_BOX = f"document.querySelector('{CHAT_FIELD}')?.closest('[data-vaul-drawer]')?.querySelector('div.overflow-y-auto')"
+FIRST_SCREEN_JS = f"""() => {{
+  const box = {THREAD_BOX}
+  const welcome = box?.querySelector('{WELCOME}')
+  if (!box || !welcome) return null
+  const frame = box.getBoundingClientRect()
+  const inside = (element) => {{
+    const rect = element.getBoundingClientRect()
+    return rect.top >= frame.top - 0.5 && rect.bottom <= frame.bottom + 0.5
+  }}
+  return {{
+    scrollTop: box.scrollTop, overflow: box.scrollHeight - box.clientHeight,
+    tagline: inside(welcome.querySelector('p')),
+    buttons: [...welcome.querySelectorAll('button')].filter(inside).length,
+    pageOverflowX: document.documentElement.scrollWidth - innerWidth,
+    jump: [...document.querySelectorAll('button')].some((button) => button.textContent.trim() === '{JUMP_TO_LATEST}'),
+  }}
+}}"""
+# チップの段（並び・送り）とシートの位置。並べ方に依らずにチップを探す（`CHIPS_SELECTOR`）。
+CHIP_ROW_JS = f"""() => {{
+  const area = document.querySelector('{CHAT_FIELD}')?.closest('form')?.parentElement
+  const chips = [...(area?.querySelectorAll('{CHIPS_SELECTOR}') ?? [])]
+  const row = chips[0]?.parentElement
+  if (!row) return null
+  const rect = row.getBoundingClientRect()
+  const last = chips[chips.length - 1].getBoundingClientRect()
+  const sheet = row.closest('[data-vaul-drawer]') ?? row.closest('aside')
+  return {{
+    count: chips.length, rows: new Set(chips.map((chip) => Math.round(chip.getBoundingClientRect().top))).size,
+    scrollLeft: row.scrollLeft, maxScroll: row.scrollWidth - row.clientWidth,
+    x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+    lastLeft: last.left, lastRight: last.right, innerWidth,
+    sheetTop: Math.round(sheet.getBoundingClientRect().top), sheetState: sheet.getAttribute('data-state'),
+    fade: getComputedStyle(row).maskImage || getComputedStyle(row).webkitMaskImage || 'none',
+  }}
+}}"""
+
+
+# 焦点の輪（2px＋間 2px・`globals.css` の `button:focus-visible`）。右の端の薄いところは 1rem（`SuggestionChips.tsx`）。
+RING_PX = 4
+CHIP_COUNT = 7
+FOCUSED_CHIP_JS = """() => {
+  const chip = document.activeElement
+  const row = chip?.parentElement
+  if (!chip || chip.tagName !== 'BUTTON' || !row) return null
+  const rect = chip.getBoundingClientRect()
+  const frame = row.getBoundingClientRect()
+  return { text: chip.textContent, left: rect.left, right: rect.right, rowLeft: frame.left, rowRight: frame.right,
+    fade: parseFloat(getComputedStyle(document.documentElement).fontSize), keyboard: chip.matches(':focus-visible') }
+}"""
+
+
+def clear_of_fade(left: float, right: float, row_left: float, row_right: float, fade: float) -> bool:
+    """チップが焦点の輪ごと段の中にあり、右の端の薄いところ（fade）にかからない。"""
+    return left - RING_PX >= row_left and right + RING_PX <= row_right - fade
+
+
+def keyboard_walk(page: Page) -> list[dict]:
+    """チャットの入力欄から Shift+Tab でチップを 1 つずつ戻り、焦点のチップの位置を集める。"""
+    page.locator(CHAT_FIELD).focus()
+    walked: list[dict] = []
+    for _ in range(CHIP_COUNT):
+        page.keyboard.press("Shift+Tab")
+        page.wait_for_timeout(300)
+        walked.append(page.evaluate(FOCUSED_CHIP_JS) or {})
+    return walked
+
+
+def open_station_chat(page: Page) -> None:
+    """検索で青山一丁目を選び、シートの「AI に聞く」でチャットを開く（駅は選んだまま）。"""
+    search_station(page, AOYAMA_NAME)
+    wait_for_sheet_header(page)
+    press_ask_ai(page)
+    page.wait_for_timeout(800)
+
+
+# 指の動きの間隔（60Hz）。
+FINGER_STEP_MS = 16
+
+
+def finger_move(page: Page, start: tuple[float, float], points: list[tuple[float, float]], hold_ms: int) -> None:
+    """指らしく動かす（CDP のタッチを 16ms ごと）。押してから動き始めるまで hold_ms 待ち、離したあと落ち着くまで待つ。"""
+    session = page.context.new_cdp_session(page)
+    session.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": start[0], "y": start[1]}]})
+    page.wait_for_timeout(hold_ms)
+    for x, y in points:
+        session.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y}]})
+        page.wait_for_timeout(FINGER_STEP_MS)
+    session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    page.wait_for_timeout(900)
+
+
+def diagonal_swipe(page: Page, row: dict) -> None:
+    """チップの段の上で、指を右から左へ斜めに払う（横 15px・縦 8px ずつ 13 回＝横 195px・縦 104px）。"""
+    x, y = row["x"] + row["width"] * 0.8, row["y"] + row["height"] / 2
+    finger_move(page, (x, y), [(x - 15 * step, y + 8 * step) for step in range(1, 14)], FINGER_STEP_MS)
+
+
+def pull_sheet_down(page: Page, sheet_top: float, distance_px: int) -> None:
+    """シートの上の縁（取っ手のあたり）を指で押さえ、下へ引く。押さえて 120ms 待ち、1 回 10px ほどずつ 16ms ごとに動かす——
+    1 回に 40〜70px 動かすと、合成のタッチでは vaul が引き始めなかった（2026-12-20 実測）。"""
+    x, y = page.viewport_size["width"] / 2, sheet_top + 10
+    finger_move(page, (x, y), [(x, y + distance_px * step / 24) for step in range(1, 25)], 120)
+
+
+def swipe_left(page: Page, row: dict, distance_px: int) -> None:
+    """チップの段の上で、指を右から左へ動かす（Chromium の身ぶりの合成・`Input.synthesizeScrollGesture`）。"""
+    session = page.context.new_cdp_session(page)
+    session.send("Input.synthesizeScrollGesture", {
+        "x": row["x"] + row["width"] * 0.7, "y": row["y"] + row["height"] / 2,
+        "xDistance": -distance_px, "yDistance": 0, "gestureSourceType": "touch", "speed": 1500,
+    })
+    page.wait_for_timeout(600)
+
+
+def phone_first_screen(browser: Browser, name: str, viewport: dict) -> None:
+    """34：駅を選んで「AI に聞く」で開いた最初の画面は頭から。ひとこととボタン 4 つが全部見え、チップは 1 段。"""
+    context, page, errors = touch_context(browser, viewport)
+    ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    open_station_chat(page)
+    first = page.evaluate(FIRST_SCREEN_JS) or {}
+    row = page.evaluate(CHIP_ROW_JS) or {}
+    page.screenshot(path=f"{OUT}/first-{name}-first-screen.png")
+    check(f"[{name}] 最初の画面：頭から出る（送っていない）", first.get("scrollTop") == 0, f"{first}")
+    check(f"[{name}] 最初の画面：ひとこととボタン 4 つが枠の中に全部見える",
+          first.get("tagline") is True and first.get("buttons") == 4, f"{first}")
+    check(f"[{name}] 最初の画面：チップは 1 段（7 つ・横に送れる・右の端が薄い）",
+          row.get("count") == 7 and row.get("rows") == 1 and row.get("maxScroll", 0) > 0
+          and "linear-gradient" in row.get("fade", ""), f"{row}")
+    check(f"[{name}] 最初の画面：ページは横にはみ出さず、「{JUMP_TO_LATEST}」は無い",
+          first.get("pageOverflowX", 1) <= 0 and first.get("jump") is False, f"{first}")
+    check(f"[{name}] 画面のエラーなし（最初の画面）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def phone_chips_swipe(browser: Browser, name: str, viewport: dict) -> None:
+    """35：チップの段を指で横に払える（斜めでも、シートは動かない）。最後のチップまで送れ、キーボードでも焦点のチップが全部見える。"""
+    context, page, errors = touch_context(browser, viewport)
+    ChatTap(page)
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    open_station_chat(page)
+    start = page.evaluate(CHIP_ROW_JS)
+    if start is None:
+        check(f"[{name}] 送る：チップの段がある", False)
+        context.close()
+        return
+    diagonal_swipe(page, start)
+    middle = page.evaluate(CHIP_ROW_JS)
+    swipe_left(page, start, 3000)
+    end = page.evaluate(CHIP_ROW_JS)
+    page.screenshot(path=f"{OUT}/first-{name}-chips-end.png")
+    check(f"[{name}] 送る：チップの段を指で横に払える（斜めに払っても段が送られる）", middle["scrollLeft"] > 0, f"{middle['scrollLeft']}")
+    check(f"[{name}] 送る：払ってもシートは動かず、閉じない",
+          {middle["sheetTop"], end["sheetTop"]} == {start["sheetTop"]} and end["sheetState"] == "open", f"{start} → {end}")
+    fade = page.evaluate("() => parseFloat(getComputedStyle(document.documentElement).fontSize)")
+    check(f"[{name}] 送る：最後のチップまで送れて、右の端の薄いところにかからず全部見える",
+          end["scrollLeft"] >= end["maxScroll"] - 1
+          and clear_of_fade(end["lastLeft"], end["lastRight"], end["x"], end["x"] + end["width"], fade), f"{end}")
+    walked = keyboard_walk(page)
+    hidden = [step for step in walked if not (step.get("keyboard") and clear_of_fade(
+        step["left"], step["right"], step["rowLeft"], step["rowRight"], step["fade"]))]
+    check(f"[{name}] キーボード：Shift+Tab でチップを 1 つずつ移ると、焦点のチップは輪ごと、薄いところの外に全部見える",
+          len({step.get("text") for step in walked}) == CHIP_COUNT and not hidden,
+          f"{[(step.get('text'), round(step.get('left', 0)), round(step.get('right', 0))) for step in hidden]}")
+    pull_sheet_down(page, end["sheetTop"], 250)
+    pulled = page.evaluate(CHIP_ROW_JS) or {}
+    check(f"[{name}] 送る：（前提）同じ指の動かし方で縦に引けば、シートは動く（上の「動かない」を見張れている）",
+          pulled.get("sheetTop", 0) > end["sheetTop"] + 100, f"{end['sheetTop']} → {pulled.get('sheetTop')}")
+    check(f"[{name}] 画面のエラーなし（チップを送る）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def scroll_thread(page: Page, to: str) -> None:
+    """スレッドの箱を頭（top）か末尾（bottom）へ送る（読み進める・戻る）。"""
+    position = "0" if to == "top" else "box.scrollHeight"
+    page.evaluate(f"() => {{ const box = {THREAD_BOX}; box.scrollTop = {position} }}")
+    page.wait_for_timeout(600)
+
+
+def phone_first_screen_large_text(browser: Browser, name: str, viewport: dict) -> None:
+    """36：字が大きく（125%）最初の画面が枠に収まらなくても頭から。読んで戻しても「最新の回答へ」は出ない。
+    長い回答を末尾まで読んで「会話をクリア」で戻っても頭から。会話のあとのチップも 1 段。"""
+    context, page, errors = touch_context(browser, viewport)
+    page.context.route("**/api/chat", lambda route: route.fulfill(
+        status=200, headers=STREAM_HEADERS, body=answer_stream(LONG_ANSWER)))
+    page.goto(f"{BASE}/", wait_until="domcontentloaded")
+    wait_for_app(page)
+    page.evaluate(f"() => {{ document.documentElement.style.fontSize = '{LARGE_TEXT_ROOT}' }}")
+    open_station_chat(page)
+    first = page.evaluate(FIRST_SCREEN_JS) or {}
+    # 「最新の回答へ」はライブラリの「追従先から 70px 以内」の外でだけ出る。それより大きくはみ出す大きさで見る。
+    check(f"[{name}] 大きい字：（前提）最初の画面が枠から 70px を超えてはみ出す", first.get("overflow", 0) > 70, f"{first}")
+    check(f"[{name}] 大きい字：それでも頭から出し、ひとことが見える", first.get("scrollTop") == 0 and first.get("tagline") is True, f"{first}")
+    scroll_thread(page, "bottom")
+    bottom = page.evaluate(FIRST_SCREEN_JS) or {}
+    scroll_thread(page, "top")
+    top = page.evaluate(FIRST_SCREEN_JS) or {}
+    check(f"[{name}] 大きい字：最初の画面を下まで読んで頭に戻しても「{JUMP_TO_LATEST}」は出ない",
+          bottom.get("scrollTop", 0) > 0 and bottom.get("jump") is False and top.get("jump") is False, f"{bottom} → {top}")
+    page.locator(WELCOME).get_by_role("button").first.tap()
+    wait_until_true(page, lambda: LONG_ANSWER_END in page.evaluate(THREAD_TEXT_JS))
+    scroll_thread(page, "bottom")
+    deep = page.evaluate(f"() => {THREAD_BOX}.scrollTop")
+    rows = (page.evaluate(CHIP_ROW_JS) or {}).get("rows")
+    check(f"[{name}] 大きい字：（前提）長い回答を末尾まで読む（最初の画面より深く送る）", deep > first.get("overflow", 0), f"{deep}")
+    check(f"[{name}] 大きい字：会話のあとのチップも 1 段", rows == 1, f"{rows}")
+    page.get_by_role("button", name="会話をクリア").tap()
+    page.wait_for_timeout(800)
+    back = page.evaluate(FIRST_SCREEN_JS) or {}
+    check(f"[{name}] 大きい字：「会話をクリア」で戻った最初の画面も頭から（ひとことが見える）",
+          back.get("scrollTop") == 0 and back.get("tagline") is True and back.get("jump") is False, f"{back}")
+    check(f"[{name}] 画面のエラーなし（大きい字）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
+def wide_chips_wrap(browser: Browser, name: str, viewport: dict) -> None:
+    """37：広い画面のチップは今のまま折り返す（2 段以上・横に送らない）。"""
+    context = browser.new_context(viewport=viewport)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(f"{BASE}/?grp={urllib.parse.quote(AOYAMA)}", wait_until="domcontentloaded")
+    wait_for_app(page)
+    wait_until_true(page, lambda: (page.evaluate(CHIP_ROW_JS) or {}).get("count") == 7)
+    row = page.evaluate(CHIP_ROW_JS) or {}
+    check(f"[{name}] 広い画面のチップは今のまま折り返す（2 段以上・横に送らない）",
+          row.get("rows", 0) >= 2 and row.get("maxScroll", 1) <= 0, f"{row}")
+    check(f"[{name}] 画面のエラーなし（広い画面のチップ）", not errors, "; ".join(errors)[:200])
+    context.close()
+
+
 def phone(browser: Browser, name: str, viewport: dict, guide: dict, full: bool) -> None:
     print(f"■ {name}（{viewport['width']}×{viewport['height']}）")
     phone_first_visit(browser, name, viewport, guide)
@@ -915,6 +1334,10 @@ def phone(browser: Browser, name: str, viewport: dict, guide: dict, full: bool) 
     phone_not_now(browser, name, viewport)
     phone_after_selection(browser, name, viewport)
     phone_ask_ai_again(browser, name, viewport, guide)
+    phone_search_while_chatting(browser, name, viewport)
+    phone_pick_while_chatting(browser, name, viewport)
+    phone_escape_in_search(browser, name, viewport)
+    phone_escape_in_chat(browser, name, viewport)
 
 
 def main() -> None:
@@ -926,12 +1349,18 @@ def main() -> None:
         for viewport_name, size in WIDE.items():
             wide(browser, viewport_name, size, guide)
             selected(browser, viewport_name, size, guide)
+            wide_chips_wrap(browser, viewport_name, size)
         print("■ 幅ごとの「AI に聞く」（携帯の形だけ）")
         for viewport_name, size in {**ASK_AI_EDGES, **WIDE}.items():
             ask_ai_by_width(browser, viewport_name, size)
         for viewport_name, size in PHONES.items():
             phone(browser, viewport_name, size, guide, full=viewport_name == "phone")
         selected(browser, "phone", PHONES["phone"], guide)
+        print("■ チャットの最初の画面（携帯の 5 つの大きさ・駅を選んで AI に聞く）")
+        for viewport_name, size in FIRST_SCREEN_PHONES.items():
+            phone_first_screen(browser, viewport_name, size)
+        phone_chips_swipe(browser, "p320x640", SHORT_PHONE)
+        phone_first_screen_large_text(browser, "p320x640", SHORT_PHONE)
         browser.close()
 
     print()

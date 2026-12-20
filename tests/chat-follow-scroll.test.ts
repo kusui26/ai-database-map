@@ -4,12 +4,15 @@
  * 以前はスクロールの制御が何も無く、回答のたびに末尾までの残りが 303 → 1,161 → 2,020px と増えた
  * （2026-10-01 本番で実測・`docs/261001_fix_user_feedback_ui.md` §3）。いまは末尾まで送るが、
  * **質問＋回答が枠より高い**ときは末尾ではなく質問の頭で止める——末尾へ送ると回答の頭が隠れるため。
+ * **質問がまだ無い最初の画面は頭**（2026-12-20・`docs/261219_user_feedback_chat_station_bug.md` §18）——以前は末尾へ送り、
+ * 背の低い携帯で最初の画面が「ひとこと」の隠れた位置から出た。
  *
  * 数字の読み方：枠の高さ 400px・中身 1,000px なら、末尾まで送ったときの scrollTop は 600px。
  */
 
 import { describe, expect, it } from 'vitest'
 import {
+  FIRST_SCREEN_TOP_PX,
   FOLLOW_MARGIN_PX,
   followScrollTop,
   QUESTION_MARKER,
@@ -19,8 +22,11 @@ import {
 const BOTTOM_PX = 600
 
 describe('followScrollTop（追従先）', () => {
-  it('質問が無ければ末尾', () => {
-    expect(followScrollTop(BOTTOM_PX, null, FOLLOW_MARGIN_PX)).toBe(BOTTOM_PX)
+  it('質問がまだ無ければ（最初の画面）、中身が枠より高くても頭＝0。ひとことから読む', () => {
+    expect(FIRST_SCREEN_TOP_PX).toBe(0)
+    expect(followScrollTop(BOTTOM_PX, null, FOLLOW_MARGIN_PX)).toBe(FIRST_SCREEN_TOP_PX)
+    // 320×640 で駅を選んだときの実測（中身 272px・枠 158px → 末尾は 113px）。以前はここへ送っていた。
+    expect(followScrollTop(113, null, FOLLOW_MARGIN_PX)).toBe(0)
   })
 
   it('質問＋回答が枠に収まる（質問の頭が末尾の位置より下）なら末尾', () => {

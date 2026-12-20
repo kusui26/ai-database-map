@@ -6,6 +6,9 @@
  * 駅・地点を選んでいれば、ボタンはそれについて聞き、チップはボタンと同じ質問を重ねない。答えのあとの候補は、質問を送ったときと
  * 同じものを選んでいる間だけ出す（2026-12-19・`docs/261219_user_feedback_chat_station_bug.md` §6・§7）。
  *
+ * 最初の画面は頭から出し、携帯のチップは 1 段に並べて横に送る（2026-12-20・同 §18）——背の低い携帯で、最初の画面が
+ * 「ひとこと」の隠れた位置から出ていた。
+ *
  * 部品は React で、このリポジトリの単体（node）では描けない。見え方と動きは実ブラウザ（`tests/ui.first-screen.smoke.py`）が見て、
  * ここは**チップの決まり**と、**前の文に戻していないこと**をソースで固定する（`screen-text-density.test.ts` と同じ作法）。
  */
@@ -172,6 +175,40 @@ describe('チップ（会話のあと・駅を選んだときだけ）', () => {
     expect(WELCOME).toContain(
       '<JobButtons onPick={onPick} disabled={disabled} subject={subject} />',
     )
+  })
+})
+
+describe('最初の画面は頭から・携帯のチップは 1 段（2026-12-20・261219 §18）', () => {
+  it('最初の画面と会話は別のスクロールの箱：会話をクリアして戻った最初の画面も頭から出る', () => {
+    // key はスクロールする箱（scrollRef）そのものに付ける。中身や外側に付けても、箱の位置は持ち越される
+    expect(CHAT).toMatch(
+      /key=\{hasMessages \? 'conversation' : 'first-screen'\}\s*ref=\{scroll\.scrollRef\}/,
+    )
+  })
+
+  it('チップを 1 段にするのは携帯の形（チャットが下のシート）だけ。広い画面は折り返す', () => {
+    expect(CHAT).toContain("oneRow={viewport === 'phone'}")
+    const layout = CHIPS.match(/oneRow\s*\?\s*'([^']*)'\s*:\s*'flex-wrap'/)
+    expect(layout).not.toBeNull()
+    const oneRowClasses = layout?.[1] ?? ''
+    // 1 段は横に送り（折り返さない）、右の端を薄くして続きがあると見せる
+    expect(oneRowClasses).toContain('overflow-x-auto')
+    expect(oneRowClasses).not.toContain('flex-wrap')
+    expect(oneRowClasses).toContain('mask-image')
+  })
+
+  it('1 段のチップは縮めず、中で折り返さない（字が 2 行になって背が伸びない）', () => {
+    expect(CHIPS).toContain("oneRow && 'shrink-0 scroll-mx-5 whitespace-nowrap'")
+  })
+
+  it('1 段のチップにキーボードで移ると、チップ全体を見せる（指やマウスで押したときは段を動かさない）', () => {
+    expect(CHIPS).toContain('onFocus={oneRow ? revealKeyboardFocus : undefined}')
+    const start = CHIPS.indexOf('function revealKeyboardFocus(')
+    const reveal = CHIPS.slice(start, CHIPS.indexOf('\n}\n', start))
+    expect(start).toBeGreaterThanOrEqual(0)
+    // キーボードの焦点（:focus-visible）だけ。送るのは見えていない分だけ（nearest）
+    expect(reveal).toContain("matches(':focus-visible')")
+    expect(reveal).toContain("inline: 'nearest'")
   })
 })
 

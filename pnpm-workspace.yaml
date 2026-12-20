@@ -9,3 +9,10 @@ minimumReleaseAge: 0
 # sharp（Next.js の画像最適化）のインストール時ビルドスクリプトを明示的に許可する。
 allowBuilds:
   sharp: true
+
+# vaul 1.1.2 は Root の `modal` を Radix の Dialog に渡さない。携帯のチャット（`modal={false}`）でも Radix は
+# モーダルのままで、焦点をチャットに閉じ込め、ヘッダと地図に aria-hidden を付ける。上流は直した（vaul#580・
+# 2025-07-25・ca8ca47）が版が出ていない（1.1.2 が最新・上流は保守を止めた）ので、同じ 1 行を当てる
+# （`docs/261219_user_feedback_chat_station_bug.md` §18）。その直しを含む版に上げたら、この行とパッチを消す。
+patchedDependencies:
+  vaul@1.1.2: patches/vaul@1.1.2.patch

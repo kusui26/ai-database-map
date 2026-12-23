@@ -459,6 +459,56 @@ python3 pipeline/golden_rank_page_test.py --rest                # 当てたあ�
 |---|---|
 | `golden_rank_page_test.py` | 範囲も近い順も無いとき `rank_by_column` と同じ順位表（17 通り・違ってよいのは同じ値の駅の並びだけ）・範囲と近い順の数と並びを Python で絞って並べた答えと照合（大手町から 30km・6,000 万円以下＝範囲の中 424・外 324 など 8 通り・0 駅も）・DB にある値ちょうどの境目（以上は入れ・より小さいは外す）・ページをつないで重ならず抜けない・速さ・REST（anon） |
 
+## 2025 年の人口 — 基本単位区から 250m のセルへ（PR-1・261222）
+
+国の 2025 年の 250m メッシュはまだ公表されていない。いちばん細かい区域（基本単位区）の 2025 年の人口を、2020 年の区の面と 2020 年の
+メッシュで割り振り、駅 × 半径の人口・増減率・参考値の印（48 列）を作る（計画書 `docs/261222_PLAN_population_2025_update.md`、作り方・当たり具合・
+わかっている限界は `docs/population_mesh.md` §13）。**まだアプリには入れていない**（カタログと DB は PR-2）。
+
+```bash
+python3 pipeline/fetch_census_blocks.py        # 原典（はじめだけ約 1 時間半・途中で止めても続きから。--list で数だけ・--check で読み直し）
+python3 pipeline/build_pop_2025.py             # 作る（約 5 分・2 度目からは約 3 分半）。検査が 1 つでも崩れたら書き出さない
+python3 pipeline/validate_pop_2025.py          # 別の道で確かめる（約 1 分・全 PASS で exit 0）
+python3 pipeline/backtest_pop_2025.py          # 5 年前で同じことをして、国の本物のメッシュと比べる（約 12 分・決めた線を超えたら exit 1）
+python3 pipeline/trace_pop_2025.py --top 30    # 増減率の上位・下位の駅を、区の数字までたどって見る（--station 勝どき#0 で 1 駅）
+python3 pipeline/pop_2025_test.py              # 部品（通信も本物のデータも使わない・数秒）
+```
+
+先に要るもの：`station_dataset.csv`（ノートブック）・町丁目の点 `towns.csv`（`fetch_towns.py` → `npx -y tsx pipeline/build_towns.ts`）・2025 年の市区町村の人口（`fetch_area_stats.py`）。
+
+**作り直したら、必ず `trace_pop_2025.py --top 30` と `data/derived/pop_2025_audit/` の一覧を目で見る**。つなぎ方の間違いは、市区町村の合計にも
+全国の成績にも出にくい（市の中で人が動くだけ）。
+
+| ファイル | 役割 |
+|---|---|
+| `block_rules.py` | 決まりの単一の定義元：年・原典の数・つなぎ方と配り方のしきい値・印の割合・出力の場所 |
+| `fetch_census_blocks.py` | 区の人口（2015・2020・2025 年）・2020 年の区の境界・2015 年の町丁の境界・新しい字の場所（位置参照情報・街区レベル）を取る。その場で中身を確かめ、崩れていたら保存しない |
+| `block_names.py`・`block_tables.py` | 町名の書き方をそろえる／人口の表を見出しの名前で読む（秘匿・合計・番号の形が違えば止める） |
+| `block_cells.py`・`block_faces.py` | 250m のセルの番号／区の面をセルで切り、かけらの人数を区とセルの両方に合わせる |
+| `block_match.py`・`block_nearby.py`・`block_places.py` | つなぎ方：番号を疑う → 区の番号 → 町名 → 丁目の中／余った人と面を近い順に／新しい町の場所の手がかり |
+| `block_renamed.py`・`block_renamed_towns.csv` | できて間もない町（68 町・205 行）を、公的な資料から 2020 年の区へ手でつないだ表と、その当て方 |
+| `block_allocate.py`・`block_estimate.py` | まとまりごとの人をセルへ配る（1 人でも消えたら止める）／全部をつないだ手順（本番と答え合わせが同じものを使う） |
+| `block_audit.py` | 人が見る一覧（`pop_2025_audit/`）と、たどるための表 |
+
+`block_renamed_towns.csv` に町を足すとき：市の新旧対照表・告示・区域図で旧町名を決め、2020 年の区の番号を位置と人数で決める。1 行が「町 × 2020 年の区」で、
+根拠の種類（`basis`）とページの URL を書く（列の意味は `block_renamed.py` の先頭）。
+
+### 駅の値を、カタログの途中から後ろだけ入れ替える（`load_station_tail.py`）
+
+カタログの途中に列を足すと、そこから後ろの列の番号（DB の `column_id`）が全部ずれる。全部の入れ直し（`load_to_supabase.py`）は、そのあいだアプリの読み手を
+止め、`station_hazard` も空にする。`load_station_tail.py` は、**DB とカタログが初めて食い違う列から後ろだけ**を 1 つのトランザクションで入れ替える
+（一時の表へ送る → 行を消して入れる → 列ごとの行数と和・手前の列・`station_hazard` を確かめてから確定）。ノートブックの列（1〜796 番目）は動かさない。
+
+```bash
+python3 pipeline/load_station_tail.py --dry-run        # 送らずに、どこから入れ替えるかと送る数だけ見る
+python3 pipeline/load_station_tail.py                  # 本番（了承をいただいてから）
+python3 pipeline/load_station_tail.py --from condo70   # 並びが同じで、値だけ作り直したとき
+python3 pipeline/load_readers_test.py --dsn "host=127.0.0.1 port=5546 dbname=trial user=postgres"   # 投入のあいだ読み手が失敗しないか（手元の DB だけ）
+```
+
+`load_mesh_cells.py`・`load_area_values.py` も、表を空にする（`truncate`）のをやめて行を消す（`delete`）ようにした。`truncate` は確定まで読み手を待たせ、
+3 秒で打ち切られて失敗する。`load_readers_test.py` は、投入を流しながらアプリと同じ役割・同じ上限で読み続け、1 回でも失敗するか、途中の中身が見えたら落とす。
+
 ## 独立検証（260812）
 
 `data/derived/` の生成は**すべてノートブック 1 回で完結する**（`script/create_dataset_for_AI_Database_Map.ipynb`）。

@@ -359,7 +359,7 @@ python3 pipeline/golden_station_age_profile_test.py # 関数の出力（445,104 
 python3 pipeline/build_mesh_cells.py                   # セルの値 → data/derived/mesh_cells_250.parquet・mesh_cells_500.parquet・mesh_grids.csv（約 1 分）
 python3 pipeline/mesh_cells_test.py                    # 部品（DB なし・数秒）：格子の位置・列の決まり・migration と同じ・CSV の往復・整数の決まり
 python3 pipeline/golden_point_mesh_test.py --trial     # 表の無い DB だけ（はじめて当てる前）：migration と一部のセルをトランザクションの中で入れて確かめ、ロールバック
-python3 pipeline/load_mesh_cells.py                    # migration のあと：約 570MB を送る（一時の表 → 入れ替え・投入後の確認が崩れたらロールバック）
+python3 pipeline/load_mesh_cells.py                    # migration のあと：約 570MB を送る（一時の表 → 入れ替え・投入後の確認が崩れたらロールバック）。先にディスクの空きを見る（「アプリへ入れる」）
 python3 pipeline/golden_point_mesh_test.py             # 入れたあと：抜き取り 300 駅 × 6 半径・守り・入力・数え直し・速さ・REST（--all で全駅）
 ```
 
@@ -513,6 +513,12 @@ python3 pipeline/golden_pop_2025_test.py --rest # 駅の値・印・順位・関
 python3 pipeline/load_area_values.py            # ④ 沿線（アプリを出す直前）
 python3 pipeline/golden_area_values_test.py     # 区域と沿線の全部の値を CSV と照合
 ```
+
+- **② の前に、本番のディスクの空きが 2GB 以上あるかを見る**（Supabase のダッシュボードの Database → Settings。足りなければ、先にそこで広げる）。
+  `load_mesh_cells.py` は途中で、いまの大きさに加えて約 0.9GB（一時の表・並べ替え・書き直した行）と、変更の記録（WAL）を 1GB まで使う。2026-12-24 の本番では
+  足りずに失敗した（1 つのトランザクションなので元のまま・261222 §18.5）。使用率が 90% を超えると自動でも広がるが、投入の途中では間に合わないことがある
+- **入れたあとの確かめで、本番の API をまとめて読まない**：1 つの IP から `/api/` へ 10 分に 600 回を超えると、WAF が 403 で止める
+  （`docs/260916_ops_guard.md` §8.2。画面のスモークが読む分も数に入る）。全部の値は、DB を直接読む黄金テストで比べる
 
 | ファイル | 役割 |
 |---|---|

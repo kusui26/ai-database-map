@@ -122,7 +122,7 @@
 | 行政区域 | `pipeline/build_area_values.py` | → `data/derived/area_units.csv`・`area_values.csv`・`src/shared/catalog/area-catalog.json` |
 | 沿線 | `pipeline/build_line_corridors.py` | → `data/derived/line_corridors.csv`・`line_corridor_values.csv`（601 × 3 幅・約 2 分） |
 | 検証 | `pipeline/validate_area_values.py` | 独立の検証（推計＝社人研・年齢＝社人研・固定値・沿線の不変条件〔年齢は駅の年齢の表と〕・形・年齢の和・`--mesh`） |
-| 投入 | `pipeline/load_area_values.py` | → DB の `area_metrics`・`areas`・`area_values`（単一トランザクション・一時の表へ送ってからサーバの中で入れ替える＝排他ロックは数秒・投入後の確認が崩れたらロールバック） |
+| 投入 | `pipeline/load_area_values.py` | → DB の `area_metrics`・`areas`・`area_values`（単一トランザクション・一時の表へ送ってから、サーバの中で行を消して入れる＝表を空にしないので読み手を待たせない・投入後の確認が崩れたらロールバック） |
 | DB の検証 | `pipeline/golden_area_values_test.py` | 本物の DB と PostgREST（anon）で 20 項目 |
 | 読む側（B5b） | `supabase/migrations/*_area_summary.sql`・`src/domain/area-summary/` | 共通 API `GET /api/areas`・`/api/areas/summary`（区域の値の作り方・無い値の理由はこの表のまま名乗る）。検証は `pipeline/golden_area_summary_test.py` |
 

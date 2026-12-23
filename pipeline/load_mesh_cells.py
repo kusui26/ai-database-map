@@ -7,10 +7,13 @@
 
 1. 送る前に、上りの速さを測る（読むだけの問い合わせに 1MB を載せる）。遅ければ送らない（11/25 は約 15KB/s まで落ちた）
 2. 一時の表（`stage_*`・トランザクションの終わりで消える）へ COPY する。本物の表はロックしない
-3. 本物の 3 つの表をサーバの中で入れ替える（truncate → insert … select・行と列の順に）。排他ロックはここから確定まで
+3. 本物の 3 つの表をサーバの中で入れ替える（**delete** → insert … select・行と列の順に）。表を空にしない（truncate しない）ので、
+   読み手（地点のカード）は待たされず、確定まで前の値を読む（2026-12-23・261222 PR-1。truncate のときは、入れ替えと確認の
+   約 1 分のあいだ読み手が全部待たされ、3 秒で打ち切られて失敗した）
 4. 投入後の確認（件数・列ごとの和と値のある数・全国計・格子の決まり・正積図法の SRID・駅の代表点で数えた値＝駅の値）。
    1 つでも崩れたらロールバック（旧データのまま）
-5. 確定のあと `vacuum (freeze, analyze)`（読み手が最初に触れたときにヒントビットを書き込まずに済む）
+5. 確定のあと `vacuum (freeze, analyze)`（読み手が最初に触れたときにヒントビットを書き込まずに済む。消した行の場所も空くが、
+   表の大きさは入れ替えのあいだの約 2 倍のまま残り、次の入れ替えで使い回される）
 
     python3 pipeline/build_mesh_cells.py      # 先に作る（約 1 分）
     python3 pipeline/load_mesh_cells.py       # 本番（.env の SUPABASE_DB_URL）。約 300MB を送る
@@ -37,7 +40,7 @@ from area_rules import AGE_METRIC_PREFIXES, ANCHORS  # noqa: E402
 from mesh_cells_common import ALBERS_SRID, GRIDS, MESH_GRIDS_CSV, table_columns, value_columns  # noqa: E402
 from point_mesh_parity import Tally, integers, read_station_values  # noqa: E402
 
-#: 入れ替えの排他ロックを待つ上限（読み手が長く掴んでいたら待たずに落とす・`load_area_values.py` と同じ）。
+#: 入れ替えのロックを待つ上限（ほかの投入と重なったら待たずに落とす・`load_area_values.py` と同じ）。
 LOCK_TIMEOUT = "10s"
 #: 上りの速さを測るときに送る大きさと、これより遅ければ送らない速さ（MB/秒・約 300MB を 5 分で送れる速さ）。
 SPEED_PROBE_BYTES = 1 << 20
@@ -140,9 +143,13 @@ def stage(cur: psycopg.Cursor, tables: dict[int, pd.DataFrame], grids: pd.DataFr
 
 
 def swap(cur: psycopg.Cursor) -> None:
-    """本物の 3 つの表を一時の表の中身に入れ替える（サーバの中だけ・排他ロックはここから確定まで）。行と列の順に入れる。"""
+    """本物の 3 つの表を一時の表の中身に入れ替える（サーバの中だけ）。行と列の順に入れる。
+
+    空にする（truncate）と、確定まで読み手が全部待たされる。行を消す（delete）なら、読み手は確定まで前の値を読む。
+    """
     cur.execute(f"set local lock_timeout = '{LOCK_TIMEOUT}'")
-    cur.execute("truncate public.mesh_grids, public.mesh_cells_250, public.mesh_cells_500")
+    for table in ("mesh_grids", *(grid.table for grid in GRIDS)):
+        cur.execute(f"delete from public.{table}")
     cur.execute("insert into public.mesh_grids select * from stage_mesh_grids")
     for grid in GRIDS:
         cur.execute(f"insert into public.{grid.table} select * from stage_{grid.table} order by row, col")

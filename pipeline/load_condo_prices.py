@@ -25,7 +25,6 @@
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import sys
 import time
@@ -37,19 +36,11 @@ import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from condo_rules import COLUMNS_CSV  # noqa: E402
-from load_to_supabase import CATALOG_PATH, db_params  # noqa: E402
+from load_to_supabase import CATALOG_PATH  # noqa: E402
 from station_columns import JOIN_KEY, STATION_DATASET_CSV  # noqa: E402
+from station_values_swap import LOCK_TIMEOUT, LoadError, connect, finish, insert_staged, stage, value_problems  # noqa: E402
 
 CATEGORY = "condo"
-COPY_CHUNK = 100_000
-#: 生きた表の行を消す前に待つ上限（待たせるくらいなら止める）。
-LOCK_TIMEOUT = "10s"
-#: 値の和を比べるときの相対の許し（float4 の値を float8 で足す順の違いだけ）。
-SUM_RELATIVE_TOLERANCE = 1e-9
-
-
-class LoadError(RuntimeError):
-    """入れ替えの前提が崩れている（ほかの id が動く・駅の並びが違う・数が合わない）。"""
 
 
 def condo_block(entries: list[dict[str, object]]) -> tuple[int, list[dict[str, object]]]:
@@ -107,16 +98,6 @@ def check_database(cur: psycopg.Cursor, entries: list[dict[str, object]], first_
     return {"condoColumns": len(rows) - len(others), "otherValues": int(other_values), "condoValues": int(condo_values)}
 
 
-def stage(cur: psycopg.Cursor, long: pd.DataFrame) -> None:
-    """一時の表へ送る（生きた表には触らない）。"""
-    cur.execute("create temp table condo_values (column_id smallint, station_id smallint, value double precision) on commit drop")
-    with cur.copy("copy condo_values (column_id, station_id, value) from stdin with (format csv)") as copy:
-        for start in range(0, len(long), COPY_CHUNK):
-            buffer = io.StringIO()
-            long.iloc[start : start + COPY_CHUNK].to_csv(buffer, index=False, header=False)
-            copy.write(buffer.getvalue())
-
-
 def remove(cur: psycopg.Cursor) -> int:
     """中古マンションの列（値 → 列の行の順・外部キー）を消す。消した値の行数。"""
     cur.execute(f"set local lock_timeout = '{LOCK_TIMEOUT}'")
@@ -136,55 +117,16 @@ def swap(cur: psycopg.Cursor, block: list[dict[str, object]], first_id: int) -> 
     with cur.copy("copy public.metric_columns (id, key, meta) from stdin") as copy:
         for offset, entry in enumerate(block):
             copy.write_row([first_id + offset, entry["key"], json.dumps(entry, ensure_ascii=False)])
-    cur.execute("insert into public.station_values (column_id, station_id, value) select column_id, station_id, value from condo_values")
-    return deleted, cur.rowcount
-
-
-def stored_type(cur: psycopg.Cursor) -> str:
-    cur.execute(
-        "select format_type(atttypid, atttypmod) from pg_attribute "
-        "where attrelid = 'public.station_values'::regclass and attname = 'value' and attnum > 0"
-    )
-    return str(cur.fetchone()[0])
+    return deleted, insert_staged(cur)
 
 
 def verify(cur: psycopg.Cursor, long: pd.DataFrame, before: dict[str, int], first_id: int) -> list[str]:
     """確定の前に：列ごとの行数と値の和が送ったものと同じ・ほかの列の行数が変わらない。食い違いの言い方を返す（空なら合格）。"""
-    values = long["value"].astype("float32").astype(float) if stored_type(cur) == "real" else long["value"]
-    expected = long.assign(value=values).groupby("column_id")["value"].agg(["size", "sum"])
-    cur.execute(
-        "select column_id, count(*), sum(value::float8) from public.station_values where column_id >= %s group by column_id",
-        (first_id,),
-    )
-    got = pd.DataFrame(cur.fetchall(), columns=["column_id", "size", "sum"]).set_index("column_id")
-    problems = []
-    if set(got.index) != set(expected.index):
-        problems.append(f"列の集合が違う（db {len(got)}・送った {len(expected)}）")
-    joined = expected.join(got, rsuffix="_db", how="inner")
-    bad_size = joined[joined["size"] != joined["size_db"]]
-    bad_sum = joined[(joined["sum"] - joined["sum_db"]).abs() > SUM_RELATIVE_TOLERANCE * joined["sum"].abs().clip(lower=1)]
-    if len(bad_size):
-        problems.append(f"行数が違う列 {bad_size.index[:5].tolist()}")
-    if len(bad_sum):
-        problems.append(f"値の和が違う列 {bad_sum.index[:5].tolist()}")
+    problems = value_problems(cur, long, first_id)
     cur.execute("select count(*) from public.station_values where column_id < %s", (first_id,))
     if int(cur.fetchone()[0]) != before["otherValues"]:
         problems.append("ほかの列の行数が変わった")
     return problems
-
-
-def connect(dsn: str | None) -> psycopg.Connection:
-    return psycopg.connect(dsn) if dsn else psycopg.connect(**db_params())
-
-
-def finish(conn: psycopg.Connection) -> str:
-    """確定のあと：入れ替えで消した行の場所を空けて統計を取り直す（四半期ごと）。DB の大きさを返す。"""
-    conn.autocommit = True
-    with conn.cursor() as cur:
-        cur.execute("vacuum (analyze) public.station_values")
-        cur.execute("vacuum (analyze) public.metric_columns")
-        cur.execute("select pg_size_pretty(pg_database_size(current_database()))")
-        return str(cur.fetchone()[0])
 
 
 def remove_block(conn: psycopg.Connection, before: dict[str, int]) -> int:

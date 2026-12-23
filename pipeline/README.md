@@ -5,8 +5,8 @@ CSV（`data/derived/`・gitignore）からアプリの契約物を生成する P
 
 ## メトリクス・カタログ（P1）
 
-`data/derived/station_dataset.csv` の右に `station_age.csv` を駅で連結した表（884 列・`station_columns.py`）→
-`src/shared/catalog/catalog.json`（874 値列エントリ ＋ 10 駅属性）を生成する。**カタログはコード（契約）としてコミットする**
+`data/derived/station_dataset.csv` の右に、`station_age.csv`・`station_pop_2025.csv`・`station_condo_columns.csv` をこの順に駅で連結した表
+（1,042 列・`station_columns.py`）→ `src/shared/catalog/catalog.json`（1,032 値列エントリ ＋ 10 駅属性）を生成する。**カタログはコード（契約）としてコミットする**
 （`docs/plan_fable.md` §2.2-③「コードが正・DB はミラー」）。UI 選択肢・API 検証・AI ツール記述は
 すべてこの 1 ファイルから派生する。
 
@@ -18,7 +18,7 @@ python3 pipeline/validate_catalog.py   # CSV・dataset.md §2 と全数照合（
 | ファイル | 役割 |
 |---|---|
 | `catalog_rules.py` | 列名（`docs/dataset.md` §2 命名規約）→ `CatalogEntry` の変換ルール（ラベル・単位・出典の単一定義元） |
-| `station_columns.py` | 値の表の読み方：`station_dataset.csv`（ノートブック）の右に `station_age.csv`（`build_station_age.py`）を `grp` で連結する。カタログ・投入・照合が同じ表を読む（261124） |
+| `station_columns.py` | 値の表の読み方：`station_dataset.csv`（ノートブック）の右に、年齢（`build_station_age.py`）・2025 年の人口（`build_pop_2025.py`）・中古マンション（`build_condo_prices.py`）の CSV を `grp` で連結する。カタログ・投入・照合が同じ表を読む（261124） |
 | `build_catalog.py` | 連結した表の見出しを読み、カタログ JSON と日本語ラベル一覧を出力 |
 | `validate_catalog.py` | 生成物を CSV ヘッダ・`dataset.md` §2 のカテゴリ別件数に**独立照合**（生成ロジックのバグも検出） |
 
@@ -241,7 +241,7 @@ python3 pipeline/build_area_values.py --check  # カタログ JSON が規則と�
 |---|---|
 | `area_rules.py` | **手で編集するのはここだけ**：年・幅・e-Stat の表・単位の特例（境界未定地域・所属未定地・北方領土・浜松・浜通り）・無い値の理由・県の和の例外（山口村・上九一色村）・照合の固定値・区域の指標（カタログの元） |
 | `area_common.py` | 置き場所・エリアの鍵（`jp`／`pref:14`／`muni:14100`／`line:26001@1000`）・e-Stat の生データの読み方・行政区域（N03）の単位 |
-| `area_mesh.py` | メッシュの読み方（国勢調査 250m・経済センサス 500m・将来推計人口 R6）と正積図法の矩形。駅の値を作ったノートブックと同じ規約 |
+| `area_mesh.py` | メッシュの読み方（国勢調査 250m・経済センサス 500m・将来推計人口 R6）と正積図法の矩形。駅の値を作ったノートブックと同じ規約。人口は `read_population_cells(年)` の 1 か所から読む（2020 年までは国勢調査のメッシュ、2025 年は `pop_cells_2025.parquet`・261222） |
 | `fetch_area_stats.py` | 公表値を取る。取得の直後に全国の値を公表値と照合し、崩れた表は保存しない。**appId と URL を出さない**（失敗の理由は型と HTTP の状態だけ） |
 | `build_area_values.py` | 区・市区町村は市区町村データ、都道府県・全国は公表の行、推計は R6 を `SHICODE` で足す。無い値には理由が要る。内訳の和（区＝市・23 区＝特別区部・市区町村＝県・県＝全国）と推計の 2020 年＝国勢調査を照合 |
 | `build_line_corridors.py` | 沿線の面を作り、250m（人口・推計）と 500m（事業所・従業者）のセルを重なりの割合で按分する |
@@ -250,8 +250,8 @@ python3 pipeline/build_area_values.py --check  # カタログ JSON が規則と�
 | `golden_area_values_test.py` | 本物の DB で：件数・固定値・カタログの写し・内訳の和・沿線の単調性と**DB の駅の値**との比べ・無い値の理由・権限（anon は SELECT だけ）・大きさ・速さ・REST（anon） |
 | `golden_area_summary_test.py` | 要約と色分けの関数（B5b）を本物の DB で：区域の行と内訳の子・駅の数（政令市・東京 23 区・全国）・分布を numpy と照合（7 通りの絞り込み）・値の無い駅・権限と設定（`search_path`・`extra_float_digits`）・速さ・REST と直接の一致（大きな値も 1 桁まで） |
 
-**生成物**（`data/derived/`・gitignore）：`area_units.csv`（行政区域 1,961）・`area_values.csv`（46,737 値）・`line_corridors.csv`（1,803 沿線）・
-`line_corridor_values.csv`（34,257 値）。カタログ `src/shared/catalog/area-catalog.json`（24 指標）はコミットする契約物。
+**生成物**（`data/derived/`・gitignore）：`area_units.csv`（行政区域 1,961）・`area_values.csv`（109,113 値）・`line_corridors.csv`（1,803 沿線）・
+`line_corridor_values.csv`（93,756 値＝1,803 × 52）。カタログ `src/shared/catalog/area-catalog.json`（56 指標）はコミットする契約物。
 
 ## B5 で見つけたことの直し（261010）
 
@@ -351,23 +351,24 @@ python3 pipeline/golden_station_age_profile_test.py # 関数の出力（445,104 
 
 地図で選んだ地点から N m の人口・年齢・将来の人口・事業所・従業者を、**駅から N m と同じ按分**で問い合わせのたびに数えるための
 データと関数（計画書 `docs/261208_PLAN_point_area.md` §4・記録は §15）。駅の値を作ったのと同じセルの値を DB に入れ、関数
-`point_mesh_values(in_lon, in_lat, in_radius_m)`（migration `20261208230000_point_mesh_cells.sql`）が `station_radii.py` と同じ決まり
+`point_mesh_values(in_lon, in_lat, in_radius_m)`（migration `20261208230000_point_mesh_cells.sql`・2025 年の人口は
+`20261223203000_mesh_cells_pop_2025.sql`）が `station_radii.py` と同じ決まり
 （正積図法の 128 角形の円・重心が R − H より内側は全量・帯は重なりの割合）で足す。
 
 ```bash
 python3 pipeline/build_mesh_cells.py                   # セルの値 → data/derived/mesh_cells_250.parquet・mesh_cells_500.parquet・mesh_grids.csv（約 1 分）
 python3 pipeline/mesh_cells_test.py                    # 部品（DB なし・数秒）：格子の位置・列の決まり・migration と同じ・CSV の往復・整数の決まり
-python3 pipeline/golden_point_mesh_test.py --trial     # 本番に当てる前：migration と一部のセルをトランザクションの中で入れて確かめ、ロールバック
-python3 pipeline/load_mesh_cells.py                    # migration のあと：約 560MB を送る（一時の表 → 入れ替え・投入後の確認が崩れたらロールバック）
+python3 pipeline/golden_point_mesh_test.py --trial     # 表の無い DB だけ（はじめて当てる前）：migration と一部のセルをトランザクションの中で入れて確かめ、ロールバック
+python3 pipeline/load_mesh_cells.py                    # migration のあと：約 570MB を送る（一時の表 → 入れ替え・投入後の確認が崩れたらロールバック）
 python3 pipeline/golden_point_mesh_test.py             # 入れたあと：抜き取り 300 駅 × 6 半径・守り・入力・数え直し・速さ・REST（--all で全駅）
 ```
 
 | ファイル | 役割 |
 |---|---|
-| `mesh_cells_common.py` | 置き場所・格子（1 度あたりの行と列の数）・表の列の名前と並び。値の列の名前はエリアの要約の区域の指標の key（沿線と同じ 51）と補う前の年齢不詳。**migration と同じ並び**（`mesh_cells_test.py` が文字の上で、`load_mesh_cells.py` が DB の列で照合する） |
-| `build_mesh_cells.py` | 国勢調査（`age_cells_census.parquet`）・R6（`r6_cells`・`age_cells_r6.parquet`）・経済センサス（`read_econ_mesh`）→ 行・列・正積図法の重心・4 バイトの値。セルと総数が駅の人口の元と同じ・年齢の和 ＝ 総数・全国計 ＝ 公表値を確かめてから書く |
+| `mesh_cells_common.py` | 置き場所・格子（1 度あたりの行と列の数）・表の列の名前と並び。値の列の名前はエリアの要約の区域の指標の key（沿線と同じ 52）と補う前の年齢不詳。あとから足した列（`ADDED_COLUMNS`＝`pop_2025`）は、`alter table` と同じく表の**最後**に置く。**migration と同じ並び**（`mesh_cells_test.py` が文字の上で、`load_mesh_cells.py` が DB の列で照合する） |
+| `build_mesh_cells.py` | 国勢調査（`age_cells_census.parquet`）・R6（`r6_cells`・`age_cells_r6.parquet`）・2025 年の人口（`pop_cells_2025.parquet`・行の無かったセル 4,017 も足す）・経済センサス（`read_econ_mesh`）→ 行・列・正積図法の重心・4 バイトの値。セルと総数が駅の人口の元と同じ・年齢の和 ＝ 総数・全国計 ＝ 公表値を確かめてから書く |
 | `load_mesh_cells.py` | 送る前に上りの速さを測る → 一時の表へ COPY → 本物の 3 つの表を入れ替え → 投入後の確認（件数・列ごとの和・全国計・格子・SRID・駅の代表点で数えた値 ＝ 駅の値）→ 確定 → `vacuum (freeze, analyze)`。`--dsn` で手元の DB |
-| `point_mesh_parity.py` | 関数の実数を駅の値と同じ決まりで整数にする（総数は `np.rint`・年齢は累積の四捨五入）・駅の値と比べる（国勢調査の人口・事業所・従業者は 0、推計・年齢は ±1 人まで） |
+| `point_mesh_parity.py` | 関数の実数を駅の値と同じ決まりで整数にする（総数は `np.rint`・年齢は累積の四捨五入）・駅の値と比べる（国勢調査の人口・事業所・従業者は 0、推計・年齢・2025 年の人口〔小数のセル〕は ±1 人まで） |
 | `point_mesh_fixture.py` | PR-2（2026-12-09）：本番の関数の返り値（8 地点）と、それを `point_mesh_parity.integers` で整数にした値を `tests/fixtures/point-mesh.ts` に書く（読むだけ・書いたあと prettier）。共通 API の TypeScript の決まりが Python と 1 人も違わないことを `tests/domain-area-point.test.ts` が確かめる |
 | `golden_point_mesh_test.py` | 黄金テスト：守り（RLS・権限・SECURITY INVOKER・SRID が pg_dump に含まれる）・入力（範囲の外は 22023）・形・**駅の値と同じ**・**セルの全件から Python で数え直した和と同じ**（日本の端・6 段でない半径）・速さ・本番の DB の駅の値・REST |
 | `mesh_cells_test.py` | 部品（DB なし） |
@@ -382,7 +383,7 @@ python3 pipeline/golden_point_mesh_test.py             # 入れたあと：抜�
 - セルの年齢 4 区分の全国計は、行政区域の不詳補完値（`ANCHORS` の `pop0_14_2020` など）と数百人ずれる（市区町村の割り振り比で
   セルへ配った値のため）。全国計の照合は総数だけ
 
-**生成物**（`data/derived/`・gitignore）：`mesh_cells_250.parquet`（1,211,703 セル × 51 列・約 235MB）・`mesh_cells_500.parquet`
+**生成物**（`data/derived/`・gitignore）：`mesh_cells_250.parquet`（1,215,720 セル × 52 列）・`mesh_cells_500.parquet`
 （351,380 セル × 10 列）・`mesh_grids.csv`（格子 2 行・H は 250m 201.296781m・500m 402.594048m）。
 
 ## 中古マンションの取引価格（70㎡換算）— 不動産情報ライブラリ（PR-1・261210）
@@ -432,7 +433,7 @@ DB へは**中古マンションの列だけを入れ替える**（`load_condo_p
 列ごとの行数と値の和を照合する。**本番は毎回、了承をいただいてから**。
 
 ```bash
-python3 pipeline/build_catalog.py && python3 pipeline/validate_catalog.py   # カタログ（中古マンションの 110 項目は末尾）
+python3 pipeline/build_catalog.py && python3 pipeline/validate_catalog.py   # カタログ（中古マンションの 110 項目は末尾・その前が 2025 年の人口）
 python3 pipeline/load_condo_prices.py --dry-run   # 送る数と DB のいまの状態だけ（読むだけ）
 python3 pipeline/load_condo_prices.py             # 入れる・入れ替える（本番。了承のあと）
 python3 pipeline/golden_condo_test.py --rest      # 全 197,000 セル・駅の束・順位・県内の位置・REST を CSV と照合
@@ -463,7 +464,8 @@ python3 pipeline/golden_rank_page_test.py --rest                # 当てたあ�
 
 国の 2025 年の 250m メッシュはまだ公表されていない。いちばん細かい区域（基本単位区）の 2025 年の人口を、2020 年の区の面と 2020 年の
 メッシュで割り振り、駅 × 半径の人口・増減率・参考値の印（48 列）を作る（計画書 `docs/261222_PLAN_population_2025_update.md`、作り方・当たり具合・
-わかっている限界は `docs/population_mesh.md` §13）。**まだアプリには入れていない**（カタログと DB は PR-2）。
+わかっている限界は `docs/population_mesh.md` §13）。アプリでは、駅の値（48 項目）・地点のまわり（`mesh_cells_250.pop_2025`）・沿線
+（`line_corridor_values.csv`）の 3 つが同じセルから作られる（PR-2・下の「アプリへ入れる」）。
 
 ```bash
 python3 pipeline/fetch_census_blocks.py        # 原典（はじめだけ約 1 時間半・途中で止めても続きから。--list で数だけ・--check で読み直し）
@@ -492,6 +494,30 @@ python3 pipeline/pop_2025_test.py              # 部品（通信も本物のデ�
 
 `block_renamed_towns.csv` に町を足すとき：市の新旧対照表・告示・区域図で旧町名を決め、2020 年の区の番号を位置と人数で決める。1 行が「町 × 2020 年の区」で、
 根拠の種類（`basis`）とページの URL を書く（列の意味は `block_renamed.py` の先頭）。
+
+### アプリへ入れる（PR-2・261222 §7.3）
+
+作り直したら、次の順に作って入れる。**本番は毎回、了承をいただいてから**。はじめの 1 回は、①〜③ は動いているアプリに影響しない（知らない
+key を読まない）。④ は入れた瞬間に沿線の値が変わるので、アプリを出す直前に入れる。**値だけを作り直したとき**（列は同じ）は ② から入れ、③ には
+`--from pop_2025_500m` を付ける——付けないと「DB の列はカタログと同じ」で何も入れ替わらず、駅の値だけが古いまま残る。
+
+```bash
+python3 pipeline/build_catalog.py && python3 pipeline/validate_catalog.py   # カタログ（48 項目・作り方の文は pop_2025_wording.py）
+python3 pipeline/build_area_values.py && python3 pipeline/build_line_corridors.py && python3 pipeline/validate_area_values.py   # 沿線
+python3 pipeline/build_mesh_cells.py && python3 pipeline/mesh_cells_test.py  # 地点のまわりのセル
+
+supabase db push                                # ① migration（はじめの 1 回だけ）
+python3 pipeline/load_mesh_cells.py             # ② 地点のまわり（約 570MB）
+python3 pipeline/load_station_tail.py           # ③ 駅の値（875 番目から後ろ＝2025 年の人口と中古マンション。値だけなら --from pop_2025_500m）
+python3 pipeline/golden_pop_2025_test.py --rest # 駅の値・印・順位・関数と REST を CSV と照合（ほかの golden_* も）
+python3 pipeline/load_area_values.py            # ④ 沿線（アプリを出す直前）
+python3 pipeline/golden_area_values_test.py     # 区域と沿線の全部の値を CSV と照合
+```
+
+| ファイル | 役割 |
+|---|---|
+| `pop_2025_wording.py` | 作り方の文・参考値の印の文・出典の単一の定義元（駅と区域のカタログが読む。`validate_catalog.py` は同じ文を別に持って照らし合わせる） |
+| `golden_pop_2025_test.py` | 本物の DB で：48 項目の全部の値と印を CSV と照合・後ろの列の並び・駅の束と順位・印の駅が順位から外れない・駅の束が PostgREST の 1 回の上限（1,000 行）に余裕を持って収まる（いま最大 891 行）・`--rest` で PostgREST（anon） |
 
 ### 駅の値を、カタログの途中から後ろだけ入れ替える（`load_station_tail.py`）
 

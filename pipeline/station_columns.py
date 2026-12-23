@@ -42,6 +42,11 @@ def _header(path: Path) -> list[str]:
         return next(csv.reader(handle))
 
 
+def extra_columns() -> list[str]:
+    """右に足す CSV の列（grp を除く・カタログの並び）。`station_dataset.csv`（ノートブック）の列は含まない。"""
+    return [column for path in EXTRA_CSVS for column in _header(path)[1:]]
+
+
 def dataset_header() -> list[str]:
     """連結した表の列（`station_dataset.csv` の列 ＋ 足す CSV の grp 以外の列）。標準ライブラリだけで読む。"""
     columns = _header(STATION_DATASET_CSV)

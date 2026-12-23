@@ -3,22 +3,27 @@
 build_area_values.py・build_line_corridors.py が書いた CSV と、区域の指標のカタログ
 （`src/shared/catalog/area-catalog.json`）を、`public.area_metrics`・`areas`・`area_values` へ入れる。
 
-冪等性：一時の表へ COPY → 本物の 3 つの表をサーバの中で入れ替え（truncate → insert … select）→ 投入後の確認を
+冪等性：一時の表へ COPY → 本物の 3 つの表をサーバの中で入れ替え（**delete** → insert … select）→ 投入後の確認を
 **単一トランザクション**で行い、確認が 1 つでも崩れたらロールバック（旧データを保持）。
 
-排他ロックを持つのは入れ替えと確認の間（数秒）だけ。手元から送る COPY は一時の表へ行うので、ネットワークが遅くても本物の表を
-読む人（エリアの要約）を待たせない（2026-11-25：以前は本物の表を truncate してから COPY していて、送りが遅い間に既定の
-statement_timeout 2 分に当たって失敗し、それまで約 15 分、区域の表を排他ロックしていた）。
+読む人（エリアの要約）を待たせない：手元から送る COPY は一時の表へ行い、本物の表は空にしない（truncate しない）ので、読む人は
+確定まで前の値を読む。
+- 2026-11-25：以前は本物の表を truncate してから COPY していて、送りが遅い間に既定の statement_timeout 2 分に当たって失敗し、
+  それまで約 15 分、区域の表を排他ロックしていた → 送り先を一時の表にした
+- 2026-12-23（261222 PR-1）：それでも入れ替えと確認の数秒は truncate の排他ロックで待たせ、読む人が 3 秒で打ち切られて失敗した
+  → 行を消す（delete）ように変えた。消した行の場所は、確定のあとの vacuum で空ける
 areas は stations を参照しないので、全量投入（load_to_supabase.py）の truncate では消えない。路線や駅を作り直したときは
 build_line_corridors.py → このスクリプトの順に回す（沿線が全路線 × 3 幅そろうことは投入後の確認が見る）。
 
     python3 pipeline/build_area_values.py && python3 pipeline/build_line_corridors.py
     python3 pipeline/validate_area_values.py
     python3 pipeline/load_area_values.py
+    python3 pipeline/load_area_values.py --dsn "host=127.0.0.1 port=5546 dbname=trial user=postgres"   # 手元の DB
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import time
@@ -44,7 +49,7 @@ LINE_METRIC_COUNT = sum(1 for metric in area_metrics() if metric.line is not Non
 AGE_KEYS_2020 = tuple(f"{prefix}_2020" for prefix in AGE_KEY_PREFIXES.values())
 #: 入れ替える 3 つの表（入れる順＝参照される側が先）。
 TABLES: tuple[str, ...] = ("area_metrics", "areas", "area_values")
-#: 入れ替えの排他ロックを待つ上限。読み手が長く掴んでいたら待たずに落とす（旧データのまま・読み手を後ろに並ばせない）。
+#: 入れ替えのロックを待つ上限。ほかの投入と重なったら待たずに落とす（旧データのまま）。
 LOCK_TIMEOUT = "10s"
 
 AREA_COLUMNS = [
@@ -99,9 +104,10 @@ def _stage(cur: psycopg.Cursor, catalog: dict[str, list[dict[str, object]]], are
 
 
 def _swap(cur: psycopg.Cursor) -> None:
-    """本物の 3 つの表を一時の表の中身に入れ替える（サーバの中だけ・排他ロックはここから確定まで）。"""
+    """本物の 3 つの表を一時の表の中身に入れ替える（サーバの中だけ。行を消すだけなので、読み手は確定まで前の値を読む）。"""
     cur.execute(f"set local lock_timeout = '{LOCK_TIMEOUT}'")
-    cur.execute(f"truncate {', '.join(f'public.{table}' for table in reversed(TABLES))}")
+    for table in reversed(TABLES):  # 参照する側から消す
+        cur.execute(f"delete from public.{table}")
     columns = {"area_metrics": "id, key, meta", "areas": ", ".join(AREA_COLUMNS), "area_values": "area_id, metric_id, value"}
     for table in TABLES:
         cur.execute(f"insert into public.{table} ({columns[table]}) select {columns[table]} from stage_{table}")
@@ -123,7 +129,7 @@ def copy_area_values(cur: psycopg.Cursor) -> tuple[int, int, int]:
     _stage(cur, catalog, areas, values)
     staged = time.time()
     _swap(cur)
-    print(f"一時の表へ送る {staged - started:.1f} 秒・入れ替え {time.time() - staged:.1f} 秒（排他ロックはここから確定まで）")
+    print(f"一時の表へ送る {staged - started:.1f} 秒・入れ替え {time.time() - staged:.1f} 秒")
     return len(catalog["metrics"]), len(areas), len(values)
 
 
@@ -199,10 +205,28 @@ def run_post_load_checks(cur: psycopg.Cursor) -> list[str]:
     return failures
 
 
-def main() -> int:
+def connect(dsn: str | None) -> psycopg.Connection:
+    """既定は本番（`load_to_supabase.db_params`）。dsn を渡すと手元の DB。"""
+    if dsn is not None:
+        return psycopg.connect(dsn, options="-c extra_float_digits=3")
     from load_to_supabase import db_params
 
-    with psycopg.connect(**db_params()) as conn:
+    return psycopg.connect(**db_params())
+
+
+def vacuum(conn: psycopg.Connection) -> None:
+    """確定のあと：消した行の場所を空けて、統計を取り直す（トランザクションの外でしか流せない）。"""
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        for table in TABLES:
+            cur.execute(f"vacuum (analyze) public.{table}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--dsn", help="手元の DB に入れるときの接続（既定は .env の SUPABASE_DB_URL＝本番）")
+    args = parser.parse_args()
+    with connect(args.dsn) as conn:
         with conn.cursor() as cur:
             metrics, areas, values = copy_area_values(cur)
             swapped = time.time()
@@ -212,10 +236,9 @@ def main() -> int:
                 conn.rollback()
                 print(f"投入後の確認が崩れたのでロールバックした：{failures}")
                 return 1
-            for table in TABLES:
-                cur.execute(f"analyze public.{table}")
         conn.commit()
-    print(f"コミットした（入れ替えのあと確定まで {time.time() - swapped:.1f} 秒）")
+        print(f"コミットした（入れ替えのあと確定まで {time.time() - swapped:.1f} 秒）")
+        vacuum(conn)
     return 0
 
 

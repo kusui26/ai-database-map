@@ -329,6 +329,30 @@ describe('エリアの要約（areaSummary・2026-10-10 B5b）', () => {
     expect(html).toContain('推計の山：2025年 3,786,702 人・2025年の実績は推計より 0.9% 少ない')
   })
 
+  it('割り振って作った 2025 年の人口の断りは、値のすぐ次の行に（推計の山・当たり具合より先・無い系統には出さない）', () => {
+    const MADE_HOW = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。'
+    expect(html).not.toContain(MADE_HOW) // 見本の将来推計には無い
+    if (panel.type !== 'areaSummary') throw new Error('見本が違う')
+    const [card] = panel.areas
+    const [future] = card?.totals ?? []
+    if (card === undefined || future === undefined) throw new Error('見本が空')
+    const population = {
+      ...future,
+      id: 'population' as const,
+      labelJa: '人口',
+      headlineJa: '770,020 人（2025年）・2020→2025年で +1.3%',
+      noteJa: MADE_HOW,
+    }
+    const withNote = htmlOf({ ...panel, areas: [{ ...card, totals: [population, future] }] })
+    expect(withNote).toContain(`${MADE_HOW}・推計の山：2025年 3,786,702 人`)
+    expect(withNote.split(MADE_HOW)).toHaveLength(2) // 人口の行にだけ・1 回
+    // 断りだけの系統（沿線の人口の実績）でも 1 行出る
+    const only = { ...population, peak: null, accuracy: null }
+    expect(htmlOf({ ...panel, areas: [{ ...card, totals: [only] }] })).toContain(
+      `>${MADE_HOW}</td>`,
+    )
+  })
+
   it('駅の周りは「駅の周り（1km圏・137 駅）」と名乗り、中央値・中ほどの半分・上位と下位・⚠ を出す', () => {
     expect(html).toContain('駅の周り（1km圏・137 駅）')
     expect(html).toContain('+0.2%〜+4.9%（136 駅）')

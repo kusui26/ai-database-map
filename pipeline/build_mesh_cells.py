@@ -5,8 +5,9 @@
 材料は駅の値を作ったのと同じセルの値で、取り直さない：
 
 - 250m：国勢調査 2015・2020 年の人口と年齢 4 区分（年齢不詳を補った値）・補う前の年齢不詳
-  （`data/derived/age_cells_census.parquet`・`build_station_age.py` が書く）、R6 の総数 2020〜2070 年（`area_mesh.r6_cells`）と
-  年齢 4 区分 2025〜2050 年（`data/derived/age_cells_r6.parquet`）
+  （`data/derived/age_cells_census.parquet`・`build_station_age.py` が書く）、2025 年の人口（基本単位区の人口を割り振ったセル・
+  `data/derived/pop_cells_2025.parquet`・`build_pop_2025.py` が書く）、R6 の総数 2020〜2070 年（`area_mesh.r6_cells`）と
+  年齢 4 区分 2025〜2050 年（`data/derived/age_cells_r6.parquet`）。2025 年にだけ人のいるセル（新しい住宅地など約 4,000）も行にする
 - 500m：経済センサス 2012・2016・2021 年の民営の事業所・従業者（`area_mesh.read_econ_mesh`）
 
 位置は格子の行・列（整数）と、正積図法の重心（4 隅を投影した平均・駅の値と同じ `station_radii.mesh_geometry`）。
@@ -32,8 +33,9 @@ import station_radii as sr  # noqa: E402
 from age_cells import BAND_COLUMNS  # noqa: E402
 from age_rules import BANDS, CENSUS_AGE_CELLS, CENSUS_YEARS, R6_AGE_CELLS  # noqa: E402
 from age_rules import PRED_YEARS as AGE_PRED_YEARS  # noqa: E402
-from area_mesh import R6_COLUMNS, cell_bounds, r6_cells, read_econ_mesh  # noqa: E402
+from area_mesh import R6_COLUMNS, cell_bounds, r6_cells, read_econ_mesh, read_population_cells  # noqa: E402
 from area_rules import AGE_METRIC_PREFIXES, ANCHORS, ECON_YEARS, age_key  # noqa: E402
+from block_rules import TARGET_YEAR  # noqa: E402
 from mesh_cells_common import (  # noqa: E402
     GRID_250,
     GRID_500,
@@ -122,6 +124,11 @@ def census_values() -> tuple[pd.DataFrame, list[str]]:
         names.update({column: age_key(band, year) for band, column in zip(BANDS, BAND_COLUMNS, strict=True)})
         frames.append(part.drop(columns="year").rename(columns=names))
     return pd.concat(frames, axis=1), problems
+
+
+def population_2025() -> pd.DataFrame:
+    """2025 年の人口（コード → 人数・小数）。全国計は、読むときに公表値と照合する。"""
+    return read_population_cells(TARGET_YEAR).set_index("code").rename(columns={"pop": f"pop_{TARGET_YEAR}"})
 
 
 def r6_values() -> tuple[pd.DataFrame, list[str]]:
@@ -243,15 +250,19 @@ def main() -> int:
     started = time.time()
     census, census_problems = census_values()
     r6, r6_problems = r6_values()
-    econ = econ_values()
-    print(f"材料：国勢調査 {len(census):,}・R6 {len(r6):,}・経済センサス {len(econ):,} セル（{time.time() - started:.0f} 秒）")
+    econ, latest = econ_values(), population_2025()
+    residential = census.join(r6, how="outer")
+    added = latest.index.difference(residential.index)
+    print(f"材料：国勢調査 {len(census):,}・R6 {len(r6):,}・{TARGET_YEAR} 年 {len(latest):,}（ほかの年に無い {len(added):,} セル・"
+          f"{latest.loc[added, f'pop_{TARGET_YEAR}'].sum():,.0f} 人）・経済センサス {len(econ):,} セル（{time.time() - started:.0f} 秒）")
     census_sources = {f"国勢調査 {year}": census.index[census[f"pop_{year}"].notna()] for year in CENSUS_YEARS}
+    residential_sources = census_sources | {"R6": r6.index, f"{TARGET_YEAR} 年": latest.index}
     econ_sources = {f"経済センサス {year}": econ.index[econ[f"emp_n_{year}"].notna()] for year in ECON_YEARS}
-    table_250, margin_250, problems_250 = build_grid(GRID_250, census.join(r6, how="outer"), census_sources | {"R6": r6.index})
+    table_250, margin_250, problems_250 = build_grid(GRID_250, residential.join(latest, how="outer"), residential_sources)
     table_500, margin_500, problems_500 = build_grid(GRID_500, econ, econ_sources)
     tables, margins = {250: table_250, 500: table_500}, {250: margin_250, 500: margin_500}
     national, sums = national_problems(tables)
-    for key in ("pop_2015", "pop_2020", "pop_pred_2024_2020", "pop_pred_2024_2050", "pop0_14_2020", "pop15_64_2020", "emp_n_2021"):
+    for key in ("pop_2015", "pop_2020", "pop_2025", "pop_pred_2024_2020", "pop_pred_2024_2050", "pop0_14_2020", "pop15_64_2020", "emp_n_2021"):
         print(f"  全国計 {key}：{sums[key]:,.3f}")
     problems = [*census_problems, *r6_problems, *problems_250, *problems_500, *national]
     if problems:

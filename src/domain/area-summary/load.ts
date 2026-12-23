@@ -19,7 +19,7 @@ import {
 } from '@/db/queries'
 import { areaCatalog, isAreaAgeBase } from '@/shared/area-catalog'
 import { type AreaSummaryResponse } from '@/shared/area-summary'
-import { type CatalogEntry } from '@/shared/catalog'
+import { type CatalogEntry, getEntry } from '@/shared/catalog'
 import { isRadiusM, NO_COLORING, type RadiusM } from '@/shared/constants'
 import { classifyAreas } from '@/domain/style/load'
 import { colorableEntry, defaultColorEntry, notColorableJa } from '@/domain/style/color-metric'
@@ -72,32 +72,50 @@ async function lineParts(
   return { stations, values }
 }
 
+/** 断りに続きのある指標（2025 年の人口）の、駅の注意の印の key → 区域の指標の key。 */
+function noticeFlagsOf(keys: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  return new Map(
+    [...keys].flatMap(([stationKey, areaKey]): [string, string][] => {
+      const entry = getEntry(stationKey)
+      const flag = entry?.noticeFlagKey ?? null
+      return flag === null || (entry?.provisionalFlagJa ?? null) === null ? [] : [[flag, areaKey]]
+    }),
+  )
+}
+
 /**
  * 駅から N m（6 つの半径のどれか）の、起点の駅の円の値（区域の指標の key へ読み替える・年は沿線と同じ）。
  * 要る key だけを `dataset_rows` で引く（駅詳細と同じ値・1,163,836 人は 1,163,836 人のまま——2026-10-10 に、jsonb で返す関数が
  * 有効 6 桁に丸めていたのを直した・migration `20261010230000_jsonb_number_precision.sql`）。年齢の 4 区分は駅の指標に無いので、
- * 駅詳細と同じ駅の年齢の表（`station_age_profile`）を並列に引く（2026-11-25・`near-age.ts`）。
+ * 駅詳細と同じ駅の年齢の表（`station_age_profile`）を並列に引く（2026-11-25・`near-age.ts`）。2025 年の人口は、参考値の印も一緒に引く
+ * （駅の概要と同じ断りを付ける・2026-12-23）。
  */
 async function circleParts(
   area: Extract<ResolvedArea, { type: 'near' }>,
-): Promise<AreaSummaryParts['circle']> {
+): Promise<Pick<AreaSummaryParts, 'circle' | 'circleNotices'>> {
   const within = area.withinM
-  if (!isRadiusM(within)) return null
+  if (!isRadiusM(within)) return { circle: null }
   const metrics = areaCatalog.metrics.filter(
     (metric) => metric.sources.line !== null && !isAreaAgeBase(metric.baseMetric),
   )
   const keys = new Map(metrics.map((metric) => [stationKeyOf(metric, within), metric.key]))
+  const flags = noticeFlagsOf(keys)
   const [rows, ageRows] = await Promise.all([
-    datasetRows([area.origin.grp], [...keys.keys()]),
+    datasetRows([area.origin.grp], [...keys.keys(), ...flags.keys()]),
     stationAgeProfile(area.origin.grp),
   ])
-  const values = Object.entries(rows[area.origin.grp] ?? {}).flatMap(
-    ([key, value]): [string, number][] => {
-      const areaKey = keys.get(key)
-      return areaKey === undefined ? [] : [[areaKey, value]]
-    },
-  )
-  return values.length === 0 ? null : new Map([...values, ...ageCircleValues(ageRows, within)])
+  const row = rows[area.origin.grp] ?? {}
+  const values = Object.entries(row).flatMap(([key, value]): [string, number][] => {
+    const areaKey = keys.get(key)
+    return areaKey === undefined ? [] : [[areaKey, value]]
+  })
+  if (values.length === 0) return { circle: null }
+  return {
+    circle: new Map([...values, ...ageCircleValues(ageRows, within)]),
+    circleNotices: new Set(
+      [...flags].flatMap(([flag, areaKey]) => (row[flag] === 1 ? [areaKey] : [])),
+    ),
+  }
 }
 
 /**
@@ -121,11 +139,11 @@ async function partsOf(area: ResolvedArea, statKeys: readonly string[]): Promise
   const [stats, line, circle, point] = await Promise.all([
     areaStationStats(statKeys, stationFilterOf(area)),
     area.type === 'line' ? lineParts(area) : Promise.resolve(null),
-    area.type === 'near' ? circleParts(area) : Promise.resolve(null),
+    area.type === 'near' ? circleParts(area) : Promise.resolve({ circle: null }),
     area.type === 'point' ? pointParts(area) : Promise.resolve(null),
   ])
   const statRows: readonly StationStatRow[] = stats.stats
-  return { area, stationCount: stats.stationCount, statRows, line, circle, point }
+  return { area, stationCount: stats.stationCount, statRows, line, ...circle, point }
 }
 
 /** 共通 API のエリア要約：エリアの文字列（1〜4）・半径・色分けの指標 → 要約（知らないエリアなどは理由）。 */

@@ -5,6 +5,7 @@ import {
   entries,
   entriesForCategory,
   getEntry,
+  inDisplayOrder,
   isRankableKey,
   rankableEntries,
   requireEntry,
@@ -25,9 +26,9 @@ const AGE_FAMILIES: ReadonlySet<string> = new Set([
 ])
 
 describe('catalog（Zod ロード）', () => {
-  it('984 エントリ・10 属性・カウント整合（中古マンション 110 は 2026-12-10）', () => {
-    expect(catalog.entryCount).toBe(984)
-    expect(entries.length).toBe(984)
+  it('1,032 エントリ・10 属性・カウント整合（中古マンション 110 は 2026-12-10・2025 年の人口 48 は 2026-12-23）', () => {
+    expect(catalog.entryCount).toBe(1032)
+    expect(entries.length).toBe(1032)
     expect(catalog.stationAttributes.length).toBe(10)
     expect(catalog.entryCount + catalog.stationAttributeCount).toBe(catalog.columnCount)
   })
@@ -47,9 +48,9 @@ describe('catalog（Zod ロード）', () => {
     expect(() => requireEntry('___missing___')).toThrow()
   })
 
-  it('カテゴリ別エントリ数の合計が 984', () => {
+  it('カテゴリ別エントリ数の合計が 1,032', () => {
     const total = CATEGORIES.reduce((sum, cat) => sum + entriesForCategory(cat).length, 0)
-    expect(total).toBe(984)
+    expect(total).toBe(1032)
   })
 
   it('rankable は flag / hidden_ratio を含まない', () => {
@@ -266,8 +267,10 @@ describe('中古マンションの項目', () => {
 
   it('110 項目・カタログの末尾にまとまる（入れ替えの投入は末尾の id だけを触る）', () => {
     expect(condo).toHaveLength(110)
-    const first = entries.findIndex((entry) => entry.category === 'condo')
-    expect(entries.slice(first).every((entry) => entry.category === 'condo')).toBe(true)
+    // DB の列の番号はカタログのファイルの並び（見せる並びではない）
+    const first = catalog.entries.findIndex((entry) => entry.category === 'condo')
+    expect(catalog.entries.slice(first)).toHaveLength(110)
+    expect(catalog.entries.slice(first).every((entry) => entry.category === 'condo')).toBe(true)
   })
 
   it('半径に依らない・値の大小に良し悪しをつけない・key は pop_/lp_ で始めない', () => {
@@ -340,5 +343,97 @@ describe('中古マンションの項目', () => {
     expect(getEntry('condo70_t_2026')?.year).toBe(2026)
     expect(getEntry('condo70_s_2023')?.year).toBe(2023)
     expect(getEntry('condo70_gr_5y')?.yearBase).toBe((getEntry('condo70_gr_5y')?.year ?? 0) - 5)
+  })
+})
+
+// --- 2025 年の人口（2026-12-23・docs/261222_PLAN_population_2025_update.md §7.1・§7.2） --------------------
+
+describe('2025 年の人口の項目', () => {
+  const RADII = ['500m', '1km', '2km', '5km', '10km', '20km'] as const
+  const OLD_YEARS = [2020, 2015, 2010, 2005, 2000, 1995] as const
+  const people = RADII.map((radius) => requireEntry(`pop_2025_${radius}`))
+  const growth = OLD_YEARS.flatMap((year) =>
+    RADII.map((radius) => requireEntry(`pop_gr_2025_${year}_${radius}`)),
+  )
+
+  it('48 項目（人口 6・増減率 36・印 6）。DB の列は年齢の後ろ・中古マンションの前（875〜922）', () => {
+    const pooled = RADII.map((radius) => requireEntry(`pop_pooled_2025_${radius}`))
+    const keys = [...people, ...growth, ...pooled].map((entry) => entry.key)
+    expect(catalog.entries.slice(874, 922).map((entry) => entry.key)).toEqual(keys)
+    expect(catalog.entries[873]?.key).toBe('pop_ageunk_2020_20km')
+    expect(catalog.entries[922]?.key).toBe('condo70')
+  })
+
+  it('印（まとめて割り振った人が 1 割超）は注意だけ：順位から外すフラグにしない（D-10）', () => {
+    for (const [index, entry] of people.entries()) {
+      expect(entry.reliabilityFlagKey, entry.key).toBeNull()
+      expect(entry.noticeFlagKey, entry.key).toBe(`pop_pooled_2025_${RADII[index]}`)
+      expect(entry.rankable, entry.key).toBe(true)
+    }
+    const flags = new Set(entries.map((entry) => entry.reliabilityFlagKey))
+    for (const radius of RADII) expect(flags.has(`pop_pooled_2025_${radius}`)).toBe(false)
+  })
+
+  it('増減率は「分母年」の母数のフラグ（今までの組と同じ規則）', () => {
+    for (const entry of growth) {
+      const flag = `pop_lowbase_${entry.yearBase}_${radiusToken(entry.key)}`
+      expect(entry.reliabilityFlagKey, entry.key).toBe(flag)
+      expect(entry.noticeFlagKey, entry.key).toBe(flag)
+    }
+  })
+
+  it('作り方の断りと出典は 2025 年の人口だけ・印の断りは人口（水準）だけ', () => {
+    const provisional = entries.filter((entry) => entry.provisionalJa !== null)
+    expect(new Set(provisional)).toEqual(new Set([...people, ...growth]))
+    expect(new Set(provisional.map((entry) => entry.provisionalJa))).toEqual(
+      new Set(['2025年は国勢調査の小地域の人口を当サイトで割り振った値です。']),
+    )
+    expect(new Set(entries.filter((entry) => entry.provisionalFlagJa !== null))).toEqual(
+      new Set(people),
+    )
+    for (const entry of [...people, ...growth]) {
+      expect(entry.source).toContain('令和7年国勢調査 小地域集計（基本単位区）')
+      expect(entry.source).toContain('AI Database Map が作成')
+    }
+    // 国のメッシュの年の出典は変わらない
+    expect(requireEntry('pop_2020_1km').source).toBe('総務省 国勢調査 地域メッシュ統計（e-Stat）')
+  })
+})
+
+describe('見せる並び（inDisplayOrder・2026-12-23）', () => {
+  const keysOf = (list: readonly { readonly key: string }[]): string[] =>
+    list.map((entry) => entry.key)
+  const is2025 = (key: string): boolean => /^pop(_gr)?_2025_/.test(key)
+
+  it('人口と人口増減率は 2025 年から始まる（指標の一覧・カテゴリの既定・AI の「使える年」）', () => {
+    const population = keysOf(entriesForCategory('population'))
+    expect(population.slice(0, 7)).toEqual([
+      'pop_2025_500m',
+      'pop_2025_1km',
+      'pop_2025_2km',
+      'pop_2025_5km',
+      'pop_2025_10km',
+      'pop_2025_20km',
+      'pop_2020_500m',
+    ])
+    const growth = population.filter((key) => key.startsWith('pop_gr_'))
+    expect(growth.slice(0, 2)).toEqual(['pop_gr_2025_2020_500m', 'pop_gr_2025_2020_1km'])
+    expect(growth[36]).toBe('pop_gr_2020_2015_500m')
+  })
+
+  it('動くのは 2025 年の 42 項目だけ：ほかの項目の並びは、カタログのまま（1 つも落とさず・増やさない）', () => {
+    const before = keysOf(catalog.entries)
+    const after = keysOf(entries)
+    expect(after).toHaveLength(before.length)
+    expect(new Set(after)).toEqual(new Set(before))
+    expect(before.filter(is2025)).toHaveLength(42)
+    expect(after.filter((key) => !is2025(key))).toEqual(before.filter((key) => !is2025(key)))
+  })
+
+  it('もう新しい年が先頭にある並び・系統の無い並びは、そのまま', () => {
+    expect(keysOf(inDisplayOrder(entries))).toEqual(keysOf(entries))
+    const others = entries.filter((entry) => !['pop', 'pop_gr'].includes(entry.baseMetric))
+    expect(keysOf(inDisplayOrder(others))).toEqual(keysOf(others))
+    expect(inDisplayOrder([])).toEqual([])
   })
 })

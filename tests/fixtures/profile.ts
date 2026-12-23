@@ -1,5 +1,5 @@
 /**
- * 駅周辺のプロフィールの見本（2026-10-09 B4）。値は 2026-10-09 の本番 DB の横浜駅（1km・500m 圏）。
+ * 駅周辺のプロフィールの見本（2026-10-09 B4）。値は 2026-10-09 の本番 DB の横浜駅（1km・500m 圏。2025 年の人口は 2026-12-23）。
  * ドメイン・共通 API のルート・AI のツールのテストが共有する（同じ駅の同じ値で、経路ごとの違いだけを見る）。
  */
 
@@ -25,6 +25,8 @@ export const YOKOHAMA: StationRow = {
 
 /** 1km 圏の値（2026-10-09 の本番 DB の横浜駅。高齢化率は 2026-11-24 の build）。 */
 export const VALUES_1KM: Readonly<Record<string, number>> = {
+  pop_2025_1km: 45_597,
+  pop_gr_2025_2020_1km: 4.9,
   pop_2020_1km: 43_471,
   pop_gr_2020_2015_1km: 5.3,
   pop_gr_pred_2024_2040_1km: 7.6,
@@ -42,6 +44,8 @@ export const VALUES_1KM: Readonly<Record<string, number>> = {
 
 /** 500m 圏の値（地価の増減率は 500m が無い＝1km の値を使う）。 */
 export const VALUES_500M: Readonly<Record<string, number>> = {
+  pop_2025_500m: 5_329,
+  pop_gr_2025_2020_500m: 9.2,
   pop_2020_500m: 4_881,
   pop_gr_2020_2015_500m: 4.5,
   pop_gr_pred_2024_2040_500m: 3.6,

@@ -176,7 +176,7 @@ function NearbySection({ point, onOpen }: { point: MapPoint; onOpen: (grp: strin
   )
 }
 
-/** 「このまわり」の 3 行まで（短い名前と、要約の見出しの文）。値が無ければ代わりの 1 文。 */
+/** 「このまわり」の 3 行まで（短い名前と、要約の見出しの文・作り方の断りは値のすぐ下に）。値が無ければ代わりの 1 文。 */
 function AroundLines({ around, stale }: { around: PointCardAround; stale: boolean }) {
   if (around.emptyJa !== null) {
     return <p className={`text-sm text-slate-500 ${PHRASE_WRAP_CLASS}`}>{around.emptyJa}</p>
@@ -190,6 +190,11 @@ function AroundLines({ around, stale }: { around: PointCardAround; stale: boolea
             className={`min-w-0 text-sm font-medium text-slate-900 tabular-nums ${PHRASE_WRAP_CLASS}`}
           >
             {line.valueJa}
+            {line.noteJa !== null && (
+              <span className="mt-0.5 block text-[11px] font-normal text-slate-400">
+                {line.noteJa}
+              </span>
+            )}
           </dd>
         </div>
       ))}

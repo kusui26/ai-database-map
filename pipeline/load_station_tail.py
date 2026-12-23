@@ -160,8 +160,11 @@ def run(conn: psycopg.Connection, from_key: str | None, dry_run: bool) -> int:
         change = plan(cur, from_key)
         print(f"{change.first_id} 番目から後ろ：DB の {change.dropped_columns} 列を消し、カタログの {len(change.block)} 列・{len(change.values):,} 行を入れる"
               f"（meta を直す手前の列 {len(change.stale_meta)}）")
-        if dry_run or change.nothing_to_do:
-            print("  何もしていない" if dry_run else "DB はカタログと同じ（値だけ作り直したときは --from で最初の列を渡す）")
+        if change.nothing_to_do:
+            print("  何も入れ替えない：DB の列はカタログと同じ。値だけ作り直したときは --from で最初の列を渡す（例 --from pop_2025_500m）")
+            return 0
+        if dry_run:
+            print("  何もしていない（--dry-run）")
             return 0
         head, hazard = column_counts(cur, change.first_id), hazard_rows(cur)
         started = time.time()

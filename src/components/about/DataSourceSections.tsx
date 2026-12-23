@@ -194,6 +194,7 @@ export function DataSourceSections() {
             {TOWN_SOURCE.serviceJa}
           </a>
           ）{TOWN_SOURCE.versionJa}をもとに {TOWN_SOURCE.editedJa}。{TOWN_SOURCE.licenseJa}。
+          {`2025年の人口を割り振るときに、新しい町の場所の手がかりにも使いました（${TOWN_SOURCE.streetVersionJa}も）。`}
         </p>
       </section>
 

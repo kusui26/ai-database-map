@@ -14,11 +14,15 @@ import { type DatasetColumnRole } from './columns'
 export type DatasetShape = 'wide' | 'long'
 
 /**
- * CSV 組み立てに要る最小の列情報（key と役割だけ）。
+ * CSV 組み立てに要る最小の列情報（key と役割・注意だけのフラグ列か）。
  * カタログ由来の `DatasetColumn` も、ハザードの `HazardDatasetColumn`（260903 PR-6）も
  * この形を満たす——組み立ては列の**出自を知らない**。
  */
-export type DatasetCsvColumn = { readonly key: string; readonly role: DatasetColumnRole }
+export type DatasetCsvColumn = {
+  readonly key: string
+  readonly role: DatasetColumnRole
+  readonly noticeOnly?: true
+}
 
 /**
  * 駅の識別列（wide の先頭）。municipality_code は他の市区町村統計との結合キー。
@@ -176,6 +180,32 @@ function topMissing(missingByKey: ReadonlyMap<string, number>): string {
 }
 
 /**
+ * フラグ列の読み方。除外に使うフラグと、注意だけのフラグ（2025 年の人口の参考値・年齢不詳・コロナ前後比の被覆など）で、すすめる
+ * 使い方が違う（2026-12-23・以前はどちらにも「除外するか注記」と書いていた）——注意だけの行は値を使えるので、除外すると
+ * かえって悪くなる（人口が増えた駅の上位 50 が、本物と 47 → 31 駅しか重ならなくなる・`docs/261222_PLAN_population_2025_update.md` §4.6）。
+ *
+ * コロナ前後比の注意（`flag_covid`）は、除外に使う極端値（`flag_covid_lown`）の行でも 1 になる。注意だけのほうの文が「除外せず」と
+ * 言い切ると、除外する行まで残させる（御厨 +4,778%）ので、除外のフラグも 1 の行はそちらに従うと言う。
+ */
+function flagNotes(flagColumns: readonly DatasetCsvColumn[]): string[] {
+  const notices = flagColumns.filter((column) => column.noticeOnly === true)
+  const hasExcluding = notices.length < flagColumns.length
+  const unless = hasExcluding ? '（除外のフラグ列も 1 の行は、そちらに従う）' : ''
+  return [
+    ...(hasExcluding
+      ? [
+          'フラグ列は 1=注意（低分母・極端値など）・0=該当なし。該当行は除外するか注記して使うこと。',
+        ]
+      : []),
+    ...(notices.length > 0
+      ? [
+          `注意だけのフラグ列（${notices.map((column) => column.key).join('・')}）は 1=注意・0=該当なし。これだけが 1 の行は値を使えるので、除外せず、注記して使うこと${unless}。`,
+        ]
+      : []),
+  ]
+}
+
+/**
  * データの注意書き（欠損・フラグ）。**黙って使わせない**ための同梱情報で、
  * ツール応答の notes と meta.json の両方に載せる（§5.4-4）。
  */
@@ -211,9 +241,7 @@ export function datasetNotes(
         return { key: column.key, count }
       })
       .filter((item) => item.count > 0)
-    notes.push(
-      'フラグ列は 1=注意（低分母・極端値など）・0=該当なし。該当行は除外するか注記して使うこと。',
-    )
+    notes.push(...flagNotes(flagColumns))
     if (flagged.length > 0) {
       notes.push(`フラグが立つ駅: ${flagged.map((item) => `${item.key}=${item.count}`).join('・')}`)
     }

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import threading
@@ -25,6 +26,9 @@ from pathlib import Path
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from load_to_supabase import CATALOG_PATH  # noqa: E402
 
 PIPELINE = Path(__file__).resolve().parent
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -41,12 +45,10 @@ READERS: dict[str, str] = {
     "地点のカード": "select md5((public.point_mesh_values(139.77748, 35.65917, 2000) -> 'values')::text)",
     "区域の値": "select count(*) || '/' || sum(value)::numeric(20,2) from public.area_values",
 }
-#: 投入の種類 → スクリプトと引数。tail は、カタログと DB が同じでも中古マンションの列から後ろを入れ替える。
-LOADERS: dict[str, tuple[str, ...]] = {
-    "tail": ("load_station_tail.py", "--from", "condo70"),
-    "mesh": ("load_mesh_cells.py",),
-    "area": ("load_area_values.py",),
-}
+#: 投入の種類 → スクリプト。
+LOADERS: dict[str, str] = {"tail": "load_station_tail.py", "mesh": "load_mesh_cells.py", "area": "load_area_values.py"}
+#: DB の列がカタログと同じとき（値だけの入れ替えを試すとき）に、tail が入れ替える最初の列。
+TAIL_FROM = "condo70"
 SEARCH_PATH = '"$user", public, extensions'
 
 
@@ -113,8 +115,15 @@ def problems_of(name: str, record: Reading, allowed: set[str]) -> list[str]:
     return problems
 
 
+def tail_arguments(dsn: str) -> list[str]:
+    """駅の値の後ろの入れ替えの引数。カタログに列を足したあとなら、食い違う列から（引数なし）。同じなら中古マンションから。"""
+    entries = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))["entries"]
+    stored = one_value(dsn, "select string_agg(key, ',' order by id) from public.metric_columns")
+    return ["--from", TAIL_FROM] if stored == ",".join(entry["key"] for entry in entries) else []
+
+
 def check_loader(dsn: str, kind: str) -> list[str]:
-    script, *arguments = LOADERS[kind]
+    script, arguments = LOADERS[kind], tail_arguments(dsn) if kind == "tail" else []
     print(f"\n[{kind}] {script} {' '.join(arguments)}")
     hazard = one_value(dsn, "select count(*) from public.station_hazard")
     before = {name: one_value(dsn, sql) for name, sql in READERS.items()}

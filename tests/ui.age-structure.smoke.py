@@ -8,12 +8,13 @@
 
 計画書 `docs/261122_PLAN_population_improvement.md` §9 PR-3 の受け入れ。3 幅（広い 1440・中 1024・携帯 390）で：
 
-1. 人口タブの並び：人口の推移（今のまま）→ 年齢別の人口 → 人口増減率（9）（畳む）
+1. 人口タブの並び：人口の推移（今のまま）→ 年齢別の人口 → 人口増減率（15）（畳む）
 2. チップ 3 つの文（武蔵小杉 1km 圏：15〜64歳 55,863 人・74.1% ／ 高齢化率 12.7%→25.2% ／ 15〜64歳 -7.2%）
 3. 図の画素：凡例の 4 色が左から 0〜14 → 15〜64 → 65〜74 → 75 歳以上・実績の 2 本は濃い色、推計の 6 本は淡い色
    （不透明度 0.6 を白に重ねた色）・実績と推計の境に破線・合計の数字は 2020 年と 2050 年の上だけ
 4. 注意：武蔵小杉は出ない・矢場町は「年齢不詳が多い地域です（2020年 30.4%）」
-5. 人口増減率の表は畳んである（行は見えない）→ 押すと 9 行が開く
+5. 人口増減率の表は畳んである（行は見えない）→ 押すと 15 行が開く（2020 年と各年の 5 行・続く 5 年の 4 行・2025 年と
+   各年の 6 行。2026-12-23 までは 9 行）
 6. 半径を 500m に替えると題と数が替わり、駅詳細を取り直さない
 7. 人口タブの高さを記録する（main の BASE を渡すと、main との差と、人口の推移の図が画素まで同じかも見る）
 8. 横にはみ出さない・画面のエラーなし
@@ -44,6 +45,8 @@ TOTAL_LABEL_COLOR = "#475569"
 COLOR_TOLERANCE = 10
 #: 凡例の段（canvas の下から）。Chart.js の凡例（箱 10px・余白 12px）がこの中に入る。
 LEGEND_BAND_PX = 26
+#: 人口増減率の表の行（続く 5 年と、2020 年・2025 年への各年の組）。
+GROWTH_ROWS = 15
 CHIPS_1KM = ["15〜64歳（2020年） 55,863 人・74.1%", "高齢化率 2020→2050 12.7%→25.2%", "15〜64歳 2020→2050 -7.2%"]
 
 failures: list[str] = []
@@ -235,8 +238,8 @@ def scenario_kosugi(browser: Browser, name: str, viewport: dict) -> float:
     page, errors = new_page(browser, viewport, BASE)
     open_population(page, KOSUGI)
     titles = panel_titles(page)
-    expected = ["人口の推移（実績・将来推計・1km圏）", "年齢別の人口（1km圏）", "人口増減率（9）"]
-    check(f"[{name}] 並び：人口の推移 → 年齢別の人口 → 人口増減率（9）", [t for t in titles if t in expected] == expected, f"{titles}")
+    expected = ["人口の推移（実績・将来推計・1km圏）", "年齢別の人口（1km圏）", f"人口増減率（{GROWTH_ROWS}）"]
+    check(f"[{name}] 並び：人口の推移 → 年齢別の人口 → 人口増減率（{GROWTH_ROWS}）", [t for t in titles if t in expected] == expected, f"{titles}")
     section = age_section(page)
     check(f"[{name}] チップ 3 つ（値の表の指標の数と書式）", chips_of(section) == CHIPS_1KM, f"{chips_of(section)}")
     check(f"[{name}] 武蔵小杉は注意を出さない", "⚠" not in section.inner_text(), section.inner_text()[:80])
@@ -249,7 +252,7 @@ def scenario_kosugi(browser: Browser, name: str, viewport: dict) -> float:
     details.locator("summary").click()
     page.wait_for_timeout(300)
     rows = details.locator("dl > div").count()
-    check(f"[{name}] 押すと 9 行が開く", details.evaluate("(el) => el.open") and rows == 9, f"{rows} 行")
+    check(f"[{name}] 押すと {GROWTH_ROWS} 行が開く", details.evaluate("(el) => el.open") and rows == GROWTH_ROWS, f"{rows} 行")
     check(f"[{name}] 横にはみ出さない", not overflows(page))
     requests: list[str] = []
     page.on("request", lambda request: requests.append(request.url) if "/api/stations/" in request.url else None)

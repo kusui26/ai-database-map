@@ -13,7 +13,7 @@
  */
 
 import { z } from 'zod'
-import { categorySchema, requireEntry } from '@/shared/catalog'
+import { categorySchema, getEntry, requireEntry } from '@/shared/catalog'
 import {
   distanceLabel,
   NEAR_MAX_RADIUS_M,
@@ -62,7 +62,7 @@ import {
   type DatasetColumnsError,
   type DatasetColumnsOk,
 } from './dataset/columns'
-import { passengerColumnNotes } from './dataset/column-notes'
+import { passengerColumnNotes, provisionalColumnNotes } from './dataset/column-notes'
 import {
   datasetNotes,
   datasetPreview,
@@ -796,6 +796,14 @@ function hazardSummaryBulkForLlm(requested: readonly string[], rows: readonly St
   }
 }
 
+/** 注意だけのフラグ列の key（除外用と違う値列だけ・2025 年の人口の参考値など）。どの値の印かを、列の対応で言う。 */
+function noticeFlagForLlm(column: DatasetColumnsOk['columns'][number]): { noticeFlag?: string } {
+  const { noticeFlagKey } = column
+  return noticeFlagKey === null || noticeFlagKey === column.reliabilityFlagKey
+    ? {}
+    : { noticeFlag: noticeFlagKey }
+}
+
 /**
  * データセット生成 → LLM 向けの要約（**スキーマとプレビューだけ**・値は URL の CSV に・§5.3）。
  * notes に「既定で埋めた事実」「欠損・フラグ」「見つからない grp」を全部載せる——黙って使わせない。
@@ -831,6 +839,7 @@ function buildDatasetForLlm(args: {
         yearBase: column.yearBase,
         radiusM: column.radiusM,
         flag: column.reliabilityFlagKey,
+        ...noticeFlagForLlm(column),
       })),
       ...hazardColumns.map((column) => ({
         key: column.key,
@@ -847,6 +856,7 @@ function buildDatasetForLlm(args: {
     notes: [
       ...resolved.notes,
       ...passengerColumnNotes(resolved.columns, shape),
+      ...provisionalColumnNotes(resolved.columns),
       ...datasetNotes(stations, values, csvColumns),
       ...(hazard === null ? [] : hazardJoinNotes(hazard)),
       ...args.extraNotes,
@@ -1030,6 +1040,15 @@ function condoExampleJa(response: RankingResponse): string | null {
 }
 
 /**
+ * 作り方の断り（割り振って作った 2025 年の人口・増減率を使う順位と散布だけ・2026-12-23・計画 261222 §8）。文はカタログのまま。
+ * ほかの順位と散布の返却は以前と同じ。
+ */
+function provisionalReading(keys: readonly string[]): { reading?: string } {
+  const notes = new Set(keys.flatMap((key) => getEntry(key)?.provisionalJa ?? []))
+  return notes.size === 0 ? {} : { reading: [...notes].join('') }
+}
+
+/**
  * 答えるときの読み方（関係する順位だけ・2026-12-12・PR-5・計画 §7.1）：70㎡換算の順位は値の読み方（物件の価格ではない・件数と
  * 平均築年数を先頭の行の例で添える・安い順は築年数に触れる）、起点で絞った順位は距離の読み方（直線距離・所要時間ではない）。
  * ほかの順位の返却は以前と同じ。
@@ -1043,8 +1062,11 @@ function rankingReadingForLlm(
 } {
   const cheapFirst = dir === 'asc' && response.sort !== 'distance'
   const condo = { exampleJa: condoExampleJa(response), cheapFirst }
+  const { key } = response.metric
   return {
-    ...(response.metric.key === CONDO_KEYS.price ? { reading: condoRankingReadingJa(condo) } : {}),
+    ...(key === CONDO_KEYS.price
+      ? { reading: condoRankingReadingJa(condo) }
+      : provisionalReading([key])),
     ...(response.near === null ? {} : { distanceNote: DISTANCE_NOTE_JA }),
   }
 }
@@ -1107,6 +1129,7 @@ function growthForLlm(
     pointCount: response.points.length,
     clusterCount: response.clusterCount,
     excludedLowN: response.excludedLowN,
+    ...provisionalReading([xKey, yKey]),
   }
 }
 

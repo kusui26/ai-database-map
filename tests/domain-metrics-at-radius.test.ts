@@ -104,7 +104,7 @@ describe('keyAtRadius：同じ指標を選んだ半径に（地図の半径が�
 
 describe('firstKeyAtRadius：カテゴリを替えたときの最初の指標（半径を保つ）', () => {
   it('以前はカテゴリの先頭（500m）に飛んでいた——いまは選んだ半径で', () => {
-    expect(firstKeyAtRadius('population', 2000)).toBe('pop_2020_2km')
+    expect(firstKeyAtRadius('population', 2000)).toBe('pop_2025_2km')
     expect(firstKeyAtRadius('establishment', 1000)).toBe('estab_n_2021_1km')
   })
 

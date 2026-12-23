@@ -344,7 +344,7 @@ def assert_ids_stable(cur: psycopg.Cursor, entries: list[dict[str, object]]) -> 
         if db_id != want_id or db_key != entry["key"]:
             raise SystemExit(f"既存 metric_columns がカタログとずれています"
                              f"（db: id={db_id} key={db_key} / catalog: id={want_id} key={entry['key']}）。"
-                             " 追記は使えません（フルロードが要ります）")
+                             " 追記は使えません（途中の列が違うときは load_station_tail.py で、そこから後ろだけを入れ替える）")
     return len(rows)
 
 

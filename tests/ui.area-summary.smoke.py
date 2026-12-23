@@ -19,7 +19,9 @@ B5b では、パネルを出す道具（AI の `getAreaSummary`・B5d）と画�
    区の名前（保土ケ谷区）が切れない。横にはみ出さない
 2. 横浜市と川崎市：比べる表（項目と値を折り返し、2 つなら携帯でも横に送らずに収まる）と、エリアごとの色（#0072b2・#e69f00）の
    推移。内訳は出さない
-3. 東急東横線の沿線：内訳は路線の駅の順（渋谷 → 横浜）・増減はすべて正なので左から伸びる・長い駅名が切れない
+3. 東急東横線の沿線：人口は 2025 年（770,020 人）で、値のすぐ下に「割り振った値」の断りが 1 回だけ。「2025 年は無い」はどこにも無い。
+   内訳（2020→2025年）は路線の駅の順（渋谷 → 横浜）・減った駅があるので 0 を真ん中に・長い駅名が切れない。
+   東急世田谷線（10 駅とも増えた）の内訳は左から伸びる（0 の線なし）
 4. 竹橋から 3km（6 つ以外の半径）：区域の値の代わりに理由。推移・内訳は出さない
 5. 紋別市（駅が無い）：駅の周りを出さず、色分けしない理由を出す
 6. 既存の棒（駅詳細の地価・半径別）は以前のまま：名前の列は 3.25rem・0 の線を引かない
@@ -55,6 +57,9 @@ MAX_BREAKDOWN_BARS = 30
 BREAKDOWN_EDGE_BARS = 10
 #: 以前の棒の名前の列（3.25rem・16px）。
 SHORT_LABEL_COLUMN_PX = 52
+
+#: 割り振って作った 2025 年の人口の断り（`pipeline/pop_2025_wording.py`・カタログの `provisionalJa`）。
+PROVISIONAL_JA = "2025年は国勢調査の小地域の人口を当サイトで割り振った値です。"
 
 failures: list[str] = []
 
@@ -420,24 +425,45 @@ def scenario_share(browser: Browser, name: str, viewport: dict, response: dict) 
 
 
 def scenario_line(browser: Browser, response: dict) -> None:
-    print("[東急東横線の沿線：路線の駅の順・正の増減は左から・長い駅名が切れない（携帯）]")
+    print("[東急東横線の沿線：2025 年の人口と断り・路線の駅の順・減った駅があれば 0 を真ん中に・長い駅名が切れない（携帯）]")
     panels = area_panels(response)
     context, page, errors = ask(browser, PHONE, panels, "東急東横線沿線の人口は 2050 年までにどれだけ減る？")
     summary = section_of(page, "東急東横線の沿線（駅から 1km）の要約")
     text = summary.inner_text()
     check("推計は 2050年 787,122 人・メッシュの按分", "2050年 787,122 人（推計・2020年比 +4.9%）" in text and "メッシュの按分" in text)
-    check("2025 年が無い理由", "国勢調査のメッシュが未公表" in text)
-    bars = section_of(page, "東急東横線の駅（路線の順）ごとの人口の増減（2015→2020年）")
+    check("人口は 2025 年 770,020 人（2020→2025年で +1.3%）", "770,020 人（2025年）・2020→2025年で +1.3%" in text, text[:200])
+    check("値のすぐ下に「割り振った値」の断りが 1 回だけ", text.count(PROVISIONAL_JA) == 1, f"{text.count(PROVISIONAL_JA)} 回")
+    unavailable = "人口の 1995〜2010 年（500m のメッシュで、250m の年と比べると段差が出る）は無い。"
+    check("出せない値は 1995〜2010 年だけ（「2025 年は無い」・「未公表」は画面に無い）",
+          unavailable in text and "未公表" not in page.inner_text("body"), text[-300:])
+    bars = section_of(page, "東急東横線の駅（路線の順）ごとの人口の増減（2020→2025年）")
     geometry = bar_geometry(bars)
     labels = [bar["label"] for bar in geometry]
     check("路線の駅の順（渋谷 → 横浜）", labels[:1] == ["渋谷"] and labels[-1:] == ["横浜"], " → ".join(labels))
+    check("減った駅があるので 0 の線を真ん中に引く", all(bar["zero"] is not None for bar in geometry))
+    zeros = [bar["zero"]["x"] for bar in geometry if bar["zero"] is not None]
+    widths = [bar["track"]["width"] for bar in geometry]
+    check("棒の欄と 0 の線はすべての行で同じ位置と幅（列をそろえた）", max(zeros) - min(zeros) <= 0.5 and max(widths) - min(widths) <= 0.5, f"幅 {min(widths):.1f}〜{max(widths):.1f}")
+    fills = {bar["label"]: bar["fill"] for bar in geometry}
+    check("代官山（減）は 0 の左・日吉（増）は右へ", fills["代官山"]["right"] <= zeros[0] + 1.5 and fills["日吉"]["x"] >= zeros[0] - 1.5, str(sorted(fills)))
+    check("長い駅名が切れない（大倉山（東急電鉄））", not any(bar["cut"] for bar in geometry), " / ".join(bar["label"] for bar in geometry if bar["cut"]))
+    check("ページは横にはみ出さない", not page_overflows(page))
+    bars.screenshot(path=f"{OUT}/area-line-bars-phone.png")
+    check("画面のエラーなし", not errors, "; ".join(errors))
+    context.close()
+
+
+def scenario_growing_line(browser: Browser, response: dict) -> None:
+    print("[東急世田谷線の沿線：すべての駅で増えたので、棒は左から（携帯）]")
+    panels = area_panels(response)
+    context, page, errors = ask(browser, PHONE, panels, "東急世田谷線沿線の人口は増えている？")
+    bars = section_of(page, "東急世田谷線の駅（路線の順）ごとの人口の増減（2020→2025年）")
+    geometry = bar_geometry(bars)
+    check("10 駅", len(geometry) == 10, " → ".join(bar["label"] for bar in geometry))
     check("増減がすべて正なら 0 の線を引かない（左から）", all(bar["zero"] is None for bar in geometry))
     starts = [bar["fill"]["x"] for bar in geometry]
     widths = [bar["track"]["width"] for bar in geometry]
     check("棒の欄はすべての行で同じ位置と幅（列をそろえた）", max(starts) - min(starts) <= 0.5 and max(widths) - min(widths) <= 0.5, f"幅 {min(widths):.1f}〜{max(widths):.1f}")
-    check("長い駅名が切れない（大倉山（東急電鉄））", not any(bar["cut"] for bar in geometry), " / ".join(bar["label"] for bar in geometry if bar["cut"]))
-    check("ページは横にはみ出さない", not page_overflows(page))
-    bars.screenshot(path=f"{OUT}/area-line-bars-phone.png")
     check("画面のエラーなし", not errors, "; ".join(errors))
     context.close()
 
@@ -492,6 +518,7 @@ with sync_playwright() as playwright:
         scenario_compare(browser, name, viewport, COMPARE)
         scenario_share(browser, name, viewport, SHARE)
     scenario_line(browser, fetch_summary("line:26001@1000"))
+    scenario_growing_line(browser, fetch_summary("line:26007@1000"))
     scenario_no_totals(browser, fetch_summary("near:竹橋#0@3000"))
     scenario_no_stations(browser, fetch_summary("muni:01219"))
     scenario_existing_bars(browser)

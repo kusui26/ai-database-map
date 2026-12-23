@@ -10,7 +10,7 @@
  * - 年齢 4 区分：年ごとに、区分を年齢の順（0〜14 → 15〜64 → 65〜74 → 75 歳以上）に積んだ累積を偶数への丸めで整数にし、差を取る
  *   （`pipeline/age_integers.cumulative_round`。区分の和 ＝ 区分の実数の和の丸め・どの区分も 0 以上）
  *
- * 値の key は区域の指標の key（`pop_2020`・`pop15_64_pred_2024_2050` …）。メッシュの按分で作る区域の指標（沿線と同じ 51）が
+ * 値の key は区域の指標の key（`pop_2025`・`pop15_64_pred_2024_2050` …）。メッシュの按分で作る区域の指標（沿線と同じ 52）が
  * 1 つでも欠けていれば DB の関数と食い違っている——黙って欠けた要約を作らず、欠けた key を返す（呼び手が DB の誤りにする）。
  */
 
@@ -36,9 +36,12 @@ export type PointMeshInput = {
 
 /** 地点から N m の円の値（整数）と、円にかかる区画の数。 */
 export type PointCircle = {
-  /** 区域の指標の key → 駅の値と同じ決まりで整数にした値（メッシュの按分で作る 51 指標）。 */
+  /** 区域の指標の key → 駅の値と同じ決まりで整数にした値（メッシュの按分で作る 52 指標）。 */
   readonly values: ReadonlyMap<string, number>
-  /** 円にかかる人の住む区画（国勢調査・R6 の 250m）の数。0 なら人口・推計・年齢を出さない。 */
+  /**
+   * 円にかかる人の住む区画（2020 年までの国勢調査・R6 の 250m）の数。0 なら推計・年齢は無い。2020 年より後に人が住んだ所の区画は
+   * 数えない——そこは 2025 年の人口だけがある（`build.ts` の `hasResidents`）。
+   */
   readonly residentialCells: number
   /** 円にかかる事業所のある区画（経済センサスの 500m）の数。0 なら事業所・従業者を出さない。 */
   readonly businessCells: number
@@ -64,7 +67,7 @@ export function cumulativeRound(values: readonly number[]): number[] {
   return rounded.map((sum, index) => sum - (rounded[index - 1] ?? 0))
 }
 
-/** メッシュの按分で作る区域の指標（沿線と同じ 51・地点の円で数える）。 */
+/** メッシュの按分で作る区域の指標（沿線と同じ 52・地点の円で数える）。 */
 const MESH_METRICS: readonly AreaMetric[] = areaCatalog.metrics.filter(
   (metric) => metric.sources.line !== null,
 )

@@ -1,20 +1,23 @@
 """地点のまわりを数える関数の黄金テスト（2026-12-08・261208 PR-1・計画書 `docs/261208_PLAN_point_area.md` §12）。
 
-関数 `point_mesh_values`（migration `20261208230000_point_mesh_cells.sql`）と、セルの表（`load_mesh_cells.py` が入れる）を確かめる。
+関数 `point_mesh_values`（migration `20261208230000_point_mesh_cells.sql`・2025 年の人口を足した `20261223203000_mesh_cells_pop_2025.sql`）と、
+セルの表（`load_mesh_cells.py` が入れる）を確かめる。
 
 1. 守り：3 つの表は RLS が有効で anon は SELECT だけ・関数は SECURITY INVOKER・search_path は空・extra_float_digits = 3・
    anon と authenticated が実行できる・正積図法の SRID は登録した定義のままで、pg_dump に含まれる
 2. 入力：範囲の外・空・NaN・無限大は 22023 のエラー。範囲の端（経度 122・154、緯度 20・46、半径 100・20,000m）は通る
-3. 形：values の key は表の値の列（53）と同じ・どの値も 0 以上・セルの無い海の上はセル 0・値 0
+3. 形：values の key は表の値の列（54）と同じ・どの値も 0 以上・セルの無い海の上はセル 0・値 0・2020 年より後に人が住んだ所は、
+   2025 年の人口だけがあり、区画の数は 0
 4. **駅の値と同じ**（本丸）：駅の代表点 × 6 半径で関数を呼び、駅の値と同じ決まりで整数にして、駅の値（CSV）と比べる。
-   許す差は国勢調査の人口・事業所・従業者 0、推計・年齢・年齢不詳 ±1 人（`point_mesh_parity.py`）。既定は抜き取り、`--all` で全駅
+   許す差は国勢調査 2015・2020 年の人口・事業所・従業者 0、2025 年の人口・推計・年齢・年齢不詳 ±1 人（`point_mesh_parity.py`）。
+   既定は抜き取り、`--all` で全駅
 5. **別の道で数え直す**：駅でない地点と 6 段でない半径（日本の端・海辺を含む）で、セルの全件から Python（pyproj・shapely）で
    同じ決まりの和を作り、関数の実数と比べる（候補の範囲の取りこぼしと、決まりの写し違いを見つける）
 6. 速さ（往復の時間を引いたサーバの時間・データに触れるほかの確かめより先に）：冷えた状態の 1 回目（まだ触っていない所の
    20km 4 か所・2km 別の 4 か所）は 1 秒以内。温めたあと（4 か所 × 6 半径・3 回の中央値）は 2km までは 100ms・20km は 1 秒
 7. 本番だけ：駅の値の CSV ＝ 本番の DB の駅の値（抜き取り）・REST（anon）からも同じ値・誤りは 400・anon は書き込めない
 
-    python3 pipeline/golden_point_mesh_test.py --trial   # 本番に当てる前：migration と一部のセルをトランザクションの中で入れ、確かめてロールバック
+    python3 pipeline/golden_point_mesh_test.py --trial   # 表の無い DB だけ（はじめて当てる前）：migration と一部のセルをトランザクションの中で入れ、確かめてロールバック
     python3 pipeline/golden_point_mesh_test.py           # 当てて入れたあと（抜き取り 300 駅）
     python3 pipeline/golden_point_mesh_test.py --all     # 全 9,273 駅 × 6 半径
     python3 pipeline/golden_point_mesh_test.py --dsn "host=127.0.0.1 port=5546 user=postgres dbname=pointmesh" --all   # 手元の DB
@@ -46,7 +49,8 @@ from mesh_cells_common import ALBERS_SRID, GRIDS, ROOT, MeshGrid, table_columns,
 from point_mesh_parity import TOTAL_KEYS, StationValues, Tally, integers, read_station_values  # noqa: E402
 from station_radii import RADII_M, RADIUS_NAMES  # noqa: E402
 
-MIGRATION = ROOT / "supabase" / "migrations" / "20261208230000_point_mesh_cells.sql"
+MIGRATIONS = tuple(ROOT / "supabase" / "migrations" / name
+                   for name in ("20261208230000_point_mesh_cells.sql", "20261223203000_mesh_cells_pop_2025.sql"))
 TABLES: tuple[str, ...] = ("mesh_grids", *(grid.table for grid in GRIDS))
 #: 抜き取りの駅の数と乱数の種。名前で選ぶ駅（都心・郊外・地方・日本の端）は必ず入れる。
 SAMPLE_STATIONS = 300
@@ -59,6 +63,8 @@ TRIAL_GRPS: tuple[str, ...] = ("東京#0", "旭川#0", "那覇空港#0")
 TRIAL_REACH_M = 21_000
 #: 円にかかるセルが 1 つも無い所（潮岬の南約 160km の太平洋）。
 SEA_POINT: tuple[float, float] = (135.8, 32.0)
+#: 2020 年より後に人が住んだ所（晴海の、東京 2020 大会の選手村だった街区）。500m の円に、2020 年までに人のいたセルは無い。
+NEW_TOWN_POINT: tuple[float, float] = (139.77656, 35.64688)
 #: 範囲の外・空・NaN・無限大（経度・緯度・半径）。どれも 22023 のエラーになること。
 BAD_INPUTS: tuple[tuple[float | None, float | None, float | None], ...] = (
     (121.999, 35.0, 1000), (154.001, 35.0, 1000), (139.0, 19.999, 1000), (139.0, 46.001, 1000),
@@ -184,10 +190,16 @@ def shape_checks(cur: psycopg.Cursor) -> list[Check]:
     negative = [key for key, value in result["values"].items() if not value >= 0]
     sea = call(cur, *SEA_POINT, 20000)
     sea_ok = sea["cells_250"] == 0 and sea["cells_500"] == 0 and all(value == 0 for value in sea["values"].values())
+    new_town = call(cur, *NEW_TOWN_POINT, 500)
+    residential = {key: value for key, value in new_town["values"].items() if not key.startswith(("estab_n_", "emp_n_"))}
+    before = {key: value for key, value in residential.items() if key != "pop_2025" and value != 0}
     return [
         (keys_ok and not negative and result["cells_250"] > 0, f"values の key ＝ 表の値の列（{len(expected_keys)}）・どれも 0 以上",
          f"{len(result['values'])} key・負 {negative}"),
         (sea_ok, f"セルの無い海の上（{SEA_POINT}・20km）はセル 0・値 0", f"{sea['cells_250']}・{sea['cells_500']}"),
+        (new_town["cells_250"] == 0 and residential["pop_2025"] > 1000 and not before,
+         "2020 年より後に人が住んだ所（晴海・500m）は、2025 年の人口だけがあり、区画の数は 0（推計と年齢は無い＝0 人ではない）",
+         f"区画 {new_town['cells_250']}・2025 年 {residential['pop_2025']:,.0f} 人・ほかの値 {before}"),
     ]
 
 
@@ -247,11 +259,18 @@ def recount(tables: dict[int, pd.DataFrame], margins: dict[int, float], lon: flo
         if band.any():
             polygons = cell_polygons(table.iloc[near[band]], grid)
             weight[band] = shapely.area(shapely.intersection(polygons, circle)) / shapely.area(polygons)
-        cells[f"cells_{grid.cell_m}"] = int((weight > 0).sum())
+        cells[f"cells_{grid.cell_m}"] = int(((weight > 0) & counted_cells(table, grid)[near]).sum())
         for column in value_columns(grid):
             values = table[column].to_numpy(dtype=np.float64)[near]
             sums[column] = float(np.nansum(values * weight))
     return cells, sums
+
+
+def counted_cells(table: pd.DataFrame, grid: MeshGrid) -> np.ndarray:
+    """区画として数えるセル：250m は 2020 年までの国勢調査か R6 のあるもの（2025 年にだけ人のいるセルは数えない）・500m は全部。"""
+    if grid.cell_m != 250:
+        return np.ones(len(table), dtype=bool)
+    return table[[c for c in value_columns(grid) if c != "pop_2025"]].notna().any(axis=1).to_numpy()
 
 
 def cell_polygons(rows: pd.DataFrame, grid: MeshGrid) -> np.ndarray:
@@ -417,7 +436,8 @@ def rest_checks(cur: psycopg.Cursor) -> list[Check]:
 
 def trial_load(cur: psycopg.Cursor, tables: dict[int, pd.DataFrame], grids: pd.DataFrame, stations: StationValues) -> int:
     """migration を当て、試しの駅から 21km 以内のセルだけを入れる（呼び出し側がロールバックする）。入れたセルの数を返す。"""
-    cur.execute(MIGRATION.read_text(encoding="utf-8"))
+    for migration in MIGRATIONS:
+        cur.execute(migration.read_text(encoding="utf-8"))
     with cur.copy("copy public.mesh_grids (cell_m, rows_per_deg, cols_per_deg, margin_m) from stdin") as copy:
         for row in grids.itertuples(index=False):
             copy.write_row([int(row.cell_m), int(row.rows_per_deg), int(row.cols_per_deg), float(row.margin_m)])

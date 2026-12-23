@@ -9,7 +9,7 @@
  * - **駅の分布**：中央値・中ほどの半分・上位と下位（少ない駅で同じ駅を両方に出さない）・⚠ と値なしの数・半径を替えた注記。
  *   駅の無いエリアは分布を空にする
  * - 内訳：区は増減の大きい順（西区 +3.1% … 金沢区 −3.4%）、東京 23 区は 23 の区、沿線は路線の駅の順
- * - 比較：全員にそろう年（沿線が入ると 2020 年まで）・2020 年＝100 の指数（実績・推計それぞれの 2020 年）
+ * - 比較：全員にそろう年（2025 年まで。無いエリアが入れば、そろう年で切る）・2020 年＝100 の指数（実績・推計それぞれの 2020 年）
  * - 注記と出典、色分けしなかったら地図の条件を送らない
  * - パネル：要約・推移・内訳の 3 つまで（比較は内訳なし・凡例つきの指数）。どれも GUI Chat Protocol の型を通る
  */
@@ -42,7 +42,7 @@ import {
   PROJECTION_NOTE_JA,
   sourcesFor,
   stationsNote,
-  YEAR_GAP_NOTE_JA,
+  POPULATION_YEAR_NOTE_JA,
 } from '@/domain/area-summary/notes'
 import {
   BBOX_UNAVAILABLE_JA,
@@ -142,7 +142,11 @@ function totalOf(summary: AreaSummary, id: AreaTotal['id']): AreaTotal {
 const adminMethod: MethodOf = (metric) => ({
   method: metric.sources.admin.method,
   sourceJa: metric.sources.admin.sourceJa,
+  provisionalJa: metric.sources.admin.provisionalJa,
 })
+
+/** 割り振って作った 2025 年の人口の断り（カタログの文）。 */
+const PROVISIONAL_JA = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。'
 
 // --- 言い方 ------------------------------------------------------------------------------
 
@@ -197,6 +201,8 @@ describe('区域の値（行政区域は公表値）', () => {
     // 2025 年は令和 7 年国勢調査、それより前は組み替え済みの時系列（出典を年ごとに名乗る）
     expect(population.sourceJa).toContain('／')
     expect(population.sourceJa).toContain('令和7年国勢調査')
+    // 公表値なので、割り振って作った値の断りは付かない
+    expect(summary.totals.every((total) => total.noteJa === null)).toBe(true)
   })
 
   it('将来推計人口：2050 年と推計の 2020 年からの増減、山（2025 年）と推計の当たり具合', () => {
@@ -275,15 +281,28 @@ describe('区域の値（行政区域は公表値）', () => {
 })
 
 describe('沿線と駅から N m の区域の値（作り方を名乗る）', () => {
-  it('沿線はメッシュの按分。人口の実績は 2015・2020 年、推計の当たり具合は無い（2025 年のメッシュが無い）', () => {
+  it('沿線はメッシュの按分。人口の実績は 2015〜2025 年で、2025 年は割り振った値と断る。推計の当たり具合は出さない', () => {
     const summary = buildAreaSummary(parts(line(), { stationCount: 21 }), STATS, RADIUS)
     const future = totalOf(summary, 'populationFuture')
     expect(future.headlineJa).toBe('2050年 787,122 人（推計・2020年比 +4.9%）')
     expect(future.method).toBe('mesh')
     expect(future.methodJa).toBe('メッシュの按分')
     expect(future.accuracy).toBeNull()
-    expect(totalOf(summary, 'population').points.map((point) => point.year)).toEqual([2015, 2020])
+    const population = totalOf(summary, 'population')
+    expect(population.headlineJa).toBe(
+      '770,020 人（2025年）・2020→2025年で +1.3%（2015→2020年は +5.3%）',
+    )
+    expect(population.points.map((point) => point.year)).toEqual([2015, 2020, 2025])
+    expect(population.noteJa).toBe(PROVISIONAL_JA)
+    // 国のメッシュの年と、割り振った年で、出典を分けて名乗る
+    expect(population.sourceJa.split('／')).toHaveLength(2)
+    expect(population.sourceJa).toContain('令和7年国勢調査 小地域集計（基本単位区）')
+    // 断りは人口だけ（推計・事業所・従業者には付かない）
+    expect(
+      summary.totals.filter((total) => total.noteJa !== null).map((total) => total.id),
+    ).toEqual(['population'])
     expect(summary.unavailableJa).toEqual([MESH_UNAVAILABLE_JA])
+    expect(MESH_UNAVAILABLE_JA).not.toContain('2025')
     expect(summary).toMatchObject({
       kind: 'line',
       kindJa: '沿線',
@@ -299,11 +318,16 @@ describe('沿線と駅から N m の区域の値（作り方を名乗る）', ()
       RADIUS,
     )
     const population = totalOf(summary, 'population')
-    expect(population.headlineJa).toBe('1,277,680 人（2020年）・2015→2020年で +9.8%')
-    expect(population.points.map((point) => point.year)).toEqual([2015, 2020])
+    expect(population.headlineJa).toBe(
+      '1,346,957 人（2025年）・2020→2025年で +5.4%（2015→2020年は +9.8%）',
+    )
+    expect(population.points.map((point) => point.year)).toEqual([2015, 2020, 2025])
     expect(population.method).toBe('stationRadius')
     expect(population.methodJa).toBe('駅の円の値（メッシュの按分）')
-    expect(population.sourceJa).toBe(requireEntry('pop_2020_5km').source)
+    expect(population.sourceJa).toBe(
+      [requireEntry('pop_2020_5km').source, requireEntry('pop_2025_5km').source].join('／'),
+    )
+    expect(population.noteJa).toBe(PROVISIONAL_JA)
     expect(totalOf(summary, 'employees').headlineJa).toBe(
       '3,702,211 人（2021年）・2016→2021年で +10.0%',
     )
@@ -315,6 +339,76 @@ describe('沿線と駅から N m の区域の値（作り方を名乗る）', ()
       areaKm2: 78.54,
       unavailableJa: [MESH_UNAVAILABLE_JA],
     })
+  })
+
+  it('参考値の印のある駅から N m は、駅の概要と同じ断りを続ける（同じ駅の同じ数に、画面で注意が付いたり消えたりしない）', () => {
+    const circle = circleOf(TAKEBASHI_5KM, '_5km')
+    const flagged = parts(near(5000), {
+      stationCount: 129,
+      circle,
+      circleNotices: new Set(['pop_2025']),
+    })
+    const summary = buildAreaSummary(flagged, STATS, RADIUS)
+    expect(totalOf(summary, 'population').noteJa).toBe(
+      `${PROVISIONAL_JA}この駅の周りは町の番号や区切りが変わったため、参考値です。`,
+    )
+    expect(totalOf(summary, 'employees').noteJa).toBeNull()
+    // 比べるときは、印のある駅の断りを、印の無いエリアのことに読ませない（別の注記に分ける）
+    const toyoko = buildAreaSummary(parts(line(), { stationCount: 21 }), STATS, RADIUS)
+    expect(compareAreas([toyoko, summary])?.notesJa.slice(0, 2)).toEqual([
+      `東急東横線の沿線（駅から 1km）：${PROVISIONAL_JA}`,
+      `竹橋から 5km：${PROVISIONAL_JA}この駅の周りは町の番号や区切りが変わったため、参考値です。`,
+    ])
+  })
+
+  it('2020 年に人のいなかった駅の円（双葉の形）：人口は 2025 年を出し、推計と年齢は「0 人」と言わずに外す', () => {
+    const circle = new Map(
+      [...circleOf(TAKEBASHI_5KM, '_5km').keys()].map((key): [string, number] => [
+        key,
+        key === 'pop_2025' ? 194 : 0,
+      ]),
+    )
+    const response = buildAreaSummaryResponse(
+      [parts(near(5000), { stationCount: 1, circle })],
+      STATS,
+      RADIUS,
+      null,
+    )
+    const area = first(response.areas)
+    expect(totalOf(area, 'population').headlineJa).toBe('194 人（2025年）')
+    expect(area.totals.some((total) => total.id === 'populationFuture')).toBe(false)
+    expect(area.unavailableJa).toEqual([
+      MESH_UNAVAILABLE_JA,
+      '将来推計人口と年齢（2020 年に人の住んでいた区画だけにある統計）は無い。',
+    ])
+    // 使っていない推計の出典も並べない（駅の周りの分布が使う出典だけが残る）
+    expect(response.sources.some((each) => each.source.includes('年齢別'))).toBe(false)
+  })
+
+  it('推計の土台の断りは、市区町村でも同じ決まり（「2020年比」で増えるのに 2025 年の公表値より少ないときだけ）', () => {
+    const base = first(YOKOHAMA_ROWS)
+    const withFuture = (value: number): AreaSummary =>
+      buildAreaSummary(
+        parts({
+          type: 'admin',
+          ref: base.key,
+          row: { ...base, values: new Map([...base.values, ['pop_pred_2024_2050', value]]) },
+          children: [],
+        }),
+        STATS,
+        RADIUS,
+      )
+    const start = base.values.get('pop_pred_2024_2020') ?? 0
+    const actual = base.values.get('pop_2025') ?? 0
+    expect(actual).toBeLessThan(start) // 横浜市は 2020→2025 年で減っている
+    const noteAt = (value: number) => totalOf(withFuture(value), 'populationFuture').noteJa
+    expect(noteAt(actual - 1)).toBeNull() // 2020年比で減り、2025 年からも減る
+    expect(noteAt(start + 1)).toBeNull() // どちらからも増える
+    // 2020年比では減るのに、2025 年の実績よりは多い（これから増えるように読める）
+    expect(noteAt(actual + 1)).toBe(
+      '2020年の人口をもとにした推計で、2025年の人口は反映していません。',
+    )
+    expect(noteAt(actual)).toBeNull() // ちょうど同じなら、向きは食い違わない
   })
 
   it('6 つ以外の半径（3km）は区域の値を出さず、出せる半径を返す', () => {
@@ -379,8 +473,8 @@ describe('無い値の理由', () => {
 describe('駅の分布（エリアの駅ごとの円の値・エリア全体の値ではない）', () => {
   it('既定は人口・人口の増減（5 年）・将来の増減（2050 年）・地価・従業者（その半径）', () => {
     expect(STATS.map((stat) => stat.entry.key)).toEqual([
-      'pop_2020_1km',
-      'pop_gr_2020_2015_1km',
+      'pop_2025_1km',
+      'pop_gr_2025_2020_1km',
       'pop_gr_pred_2024_2050_1km',
       'lp_med_2026_1km',
       'emp_n_2021_1km',
@@ -394,7 +488,8 @@ describe('駅の分布（エリアの駅ごとの円の値・エリア全体の�
         .map((stat) => stat.entry.key)
         .at(-1),
     ).toBe('pax_2024')
-    expect(resolveStationStats(RADIUS, requireEntry('pop_2020_1km'))).toHaveLength(5)
+    expect(resolveStationStats(RADIUS, requireEntry('pop_2025_1km'))).toHaveLength(5)
+    expect(resolveStationStats(RADIUS, requireEntry('pop_2020_1km'))).toHaveLength(6)
   })
 
   it('半径の無い指標は近い半径に替え、そう書く（地価は 20km が無い → 10km）', () => {
@@ -406,9 +501,26 @@ describe('駅の分布（エリアの駅ごとの円の値・エリア全体の�
       '20km圏は算出対象外のため、10km圏の値です。',
     )
     const pop = resolveStationStats(20000, null).find((stat) =>
-      stat.entry.key.startsWith('pop_2020'),
+      stat.entry.key.startsWith('pop_2025'),
     )
     expect(pop?.substituted).toBe(false)
+  })
+
+  it('2025 年の人口の分布には「駅の周りの2025年は…割り振った値です。」（人口の行だけ・区域の公表値のことに読ませない）', () => {
+    for (const area of [YOKOHAMA_PARTS, parts(near(3000), { stationCount: 70 })]) {
+      const { stats } = buildAreaSummary(area, STATS, RADIUS).stations
+      expect(stats.map((stat) => stat.noteJa)).toEqual([
+        `駅の周りの${PROVISIONAL_JA}`,
+        null, // 人口の増減（すぐ上の行と同じ文を続けない）
+        null,
+        null,
+        null,
+      ])
+    }
+    // 2020 年までの人口の分布（色分けで選んだとき）には付けない
+    const old = resolveStationStats(RADIUS, requireEntry('pop_2020_1km')).at(-1)
+    if (old === undefined) throw new Error('分布の指標が無い')
+    expect(stationStatOf(old, undefined, 0, RADIUS).noteJa).toBeNull()
   })
 
   it('横浜市の 137 駅：中央値・中ほどの半分・上位と下位・⚠ と値なし', () => {
@@ -416,22 +528,23 @@ describe('駅の分布（エリアの駅ごとの円の値・エリア全体の�
     const [pop, growth, , landPrice] = summary.stations.stats
     expect(pop).toMatchObject({
       labelJa: '人口',
-      periodJa: '2020年',
+      periodJa: '2025年',
       n: 137,
       missingN: 0,
-      medianJa: '34,581 人',
-      rangeJa: '25,164〜44,957 人',
+      medianJa: '34,545 人',
+      rangeJa: '25,090〜45,597 人',
     })
     expect(pop?.top.map((each) => `${each.labelJa} ${each.valueJa}`)).toEqual([
-      '阪東橋 72,082 人',
-      '黄金町 70,494 人',
-      '伊勢佐木長者町 66,951 人',
+      '阪東橋 77,015 人',
+      '黄金町 75,603 人',
+      '伊勢佐木長者町 73,303 人',
     ])
     expect(growth).toMatchObject({
+      periodJa: '2020→2025年',
       n: 136,
       missingN: 1,
-      medianJa: '+2.5%',
-      rangeJa: '+0.2%〜+4.9%',
+      medianJa: '+0.4%',
+      rangeJa: '-1.3%〜+3.1%',
     })
     expect(landPrice).toMatchObject({ n: 94, flaggedN: 40, missingN: 3, medianJa: '357,000 円/㎡' })
     expect(summary.stations).toMatchObject({ count: 137, radiusM: 1000 })
@@ -526,17 +639,17 @@ describe('内訳', () => {
       { seq: 2, grp: '代官山#0', label: '代官山' },
     ]
     const values = {
-      '渋谷#0': { pop_2020_1km: 31640, pop_gr_2020_2015_1km: 7.2, pop_gr_pred_2024_2050_1km: -1.6 },
-      '代官山#0': { pop_2020_1km: 52529, pop_gr_2020_2015_1km: 5.7 },
+      '渋谷#0': { pop_2025_1km: 31869, pop_gr_2025_2020_1km: 0.7, pop_gr_pred_2024_2050_1km: -1.6 },
+      '代官山#0': { pop_2025_1km: 51177, pop_gr_2025_2020_1km: -2.6 },
     }
     const breakdown = lineBreakdown(1000, stations, values)
     expect(
       breakdown.rows.map((row) => `${row.nameJa} ${row.valueJa} ${row.changeJa} ${row.futureJa}`),
-    ).toEqual(['渋谷 31,640 人 +7.2% -1.6%', '代官山 52,529 人 +5.7% —', '中目黒 — — —'])
+    ).toEqual(['渋谷 31,869 人 +0.7% -1.6%', '代官山 51,177 人 -2.6% —', '中目黒 — — —'])
     expect(breakdown).toMatchObject({
       byJa: '駅（路線の順）',
-      valueLabelJa: '駅から 1km の人口（2020年）',
-      changeLabelJa: '増減（2015→2020年）',
+      valueLabelJa: '駅から 1km の人口（2025年）',
+      changeLabelJa: '増減（2020→2025年）',
     })
     expect(breakdown.noteJa).toContain('円が重なるので、足しても沿線の値にならない')
     expect(breakdown.rows.every((row) => row.ref === null && row.stationCount === null)).toBe(true)
@@ -588,24 +701,64 @@ describe('比較（2〜4 つ）', () => {
     expect(at(2050, 'projection')).toBeCloseTo(93.6, 1)
   })
 
-  it('沿線が入ると人口は全員にそろう 2020 年まで・作り方が違うと注記する', () => {
+  it('沿線が入っても人口は 2025 年でそろう。割り振って作ったのはどのエリアかと、作り方の違いを注記する', () => {
     const comparison = compareAreas([yokohama, toyoko])
     expect(comparison?.rows.slice(0, 2).map((row) => [row.labelJa, ...row.cells])).toEqual([
-      ['人口（2020年）', '3,777,491 人', '760,069 人'],
-      ['人口の増減（2015→2020年）', '+1.4%', '+5.3%'],
+      ['人口（2025年）', '3,750,952 人', '770,020 人'],
+      ['人口の増減（2020→2025年）', '-0.7%', '+1.3%'],
     ])
     expect(comparison?.rows.at(-1)?.cells).toEqual(['公表値', 'メッシュの按分'])
     expect(comparison?.notesJa).toEqual([
-      '人口は全員にそろう年（2020年まで）で比べた（沿線・駅の円の値は 2020 年まで）。',
+      `東急東横線の沿線（駅から 1km）：${PROVISIONAL_JA}`,
       '推移は 2020年を 100 とした指数（実績は実績の 2020年、推計は推計の 2020年を 100）。',
       '区域の値の作り方がエリアで違う（行の「区域の値の作り方」）。',
     ])
-    // 沿線の実績の指数は 2015・2020 年だけ（そろう年）
+    // 実績の指数は、そろう年（沿線は 2015 年から）だけ
     expect(
       comparison?.index[0]?.points
         .filter((point) => point.kind === 'actual')
         .map((point) => point.year),
-    ).toEqual([2015, 2020])
+    ).toEqual([2015, 2020, 2025])
+  })
+
+  it('全部のエリアが割り振って作った値なら、断りにエリアの名前を付けない', () => {
+    const takebashi = buildAreaSummary(
+      parts(near(5000), { stationCount: 129, circle: circleOf(TAKEBASHI_5KM, '_5km') }),
+      STATS,
+      RADIUS,
+    )
+    expect(compareAreas([toyoko, takebashi])?.notesJa[0]).toBe(PROVISIONAL_JA)
+    // 2 つ以上あれば、名前を並べて 1 つの断りにする
+    expect(compareAreas([toyoko, yokohama, takebashi])?.notesJa[0]).toBe(
+      `東急東横線の沿線（駅から 1km）・竹橋から 5km：${PROVISIONAL_JA}`,
+    )
+  })
+
+  it('2025 年の値がまだ無いエリアが入ったら、そろう年で切り、そう注記する（年は決め打ちしない）', () => {
+    const row = first(TOYOKO_ROWS)
+    const values = new Map([...row.values].filter(([key]) => key !== 'pop_2025'))
+    const older = buildAreaSummary(
+      parts({ type: 'line', ref: row.key, row: { ...row, values } }, { stationCount: 21 }),
+      STATS,
+      RADIUS,
+    )
+    expect(totalOf(older, 'population').noteJa).toBeNull()
+    const comparison = compareAreas([yokohama, older])
+    expect(comparison?.rows[0]).toEqual({
+      labelJa: '人口（2020年）',
+      cells: ['3,777,491 人', '760,069 人'],
+    })
+    expect(comparison?.notesJa[0]).toBe('人口は全員にそろう年（2020年まで）で比べた。')
+    // 切って 2025 年を使わなかった比べでは、ほかのエリアの 2025 年の断りも言わない（表に無い年の話をしない）
+    const takebashi = buildAreaSummary(
+      parts(near(5000), { stationCount: 129, circle: circleOf(TAKEBASHI_5KM, '_5km') }),
+      STATS,
+      RADIUS,
+    )
+    expect(totalOf(takebashi, 'population').noteJa).toBe(PROVISIONAL_JA)
+    const trimmed = compareAreas([takebashi, older])
+    expect(trimmed?.rows[0]?.labelJa).toBe('人口（2020年）')
+    expect(trimmed?.notesJa.join('')).not.toContain('割り振った')
   })
 
   it('区域の値の無いエリア（地図の範囲）は「—」と「なし（駅の分布だけ）」', () => {
@@ -727,10 +880,10 @@ describe('占める割合（2026-10-13 B5d″・§6.19）', () => {
 
   it('沿線・駅から N m は入れ物にも中身にもならない（神奈川県と並べても「—」）', () => {
     const table = tableOf([line(), admin(YOKOHAMA_ROWS), admin(KANAGAWA_ROWS)])
-    // 沿線が入ると人口は 2020 年でそろえる。割合もその年で
-    expect(table.find((row) => row[0] === '人口の占める割合（2020年）')?.slice(1)).toEqual([
+    // 人口は 2025 年でそろう。割合もその年で
+    expect(table.find((row) => row[0] === '人口の占める割合（2025年）')?.slice(1)).toEqual([
       '—',
-      '神奈川県の 40.9%',
+      '神奈川県の 40.8%',
       '—',
     ])
     expect(
@@ -742,12 +895,12 @@ describe('占める割合（2026-10-13 B5d″・§6.19）', () => {
 // --- 注記・出典・応答 ---------------------------------------------------------------------------
 
 describe('注記・見ていないこと・出典', () => {
-  it('区域の値・推計・年のずれ・駅の分布の注記（あるものだけ）', () => {
+  it('区域の値・推計・人口の年と作り方・駅の分布の注記（あるものだけ）', () => {
     const yokohama = buildAreaSummary(YOKOHAMA_PARTS, STATS, RADIUS)
     expect(notesFor([yokohama], RADIUS)).toEqual([
       AREA_TOTALS_NOTE_JA,
       PROJECTION_NOTE_JA,
-      YEAR_GAP_NOTE_JA,
+      POPULATION_YEAR_NOTE_JA,
       stationsNote(RADIUS),
     ])
     const nearOdd = buildAreaSummary(
@@ -871,6 +1024,28 @@ describe('パネル（要約・推移・内訳の 3 つまで）', () => {
     expect(summary.notIncludedJa).toEqual([...AREA_NOT_INCLUDED_JA])
     expect(summary.sources.every((source) => source.url === null && source.forJa === null)).toBe(
       true,
+    )
+  })
+
+  it('割り振って作った 2025 年の人口の断りは、要約のパネルの値にも付く（画面と AI アプリはパネルから描く）', () => {
+    const toyoko = parts(line(), { stationCount: 21 })
+    const [summary] = areaSummaryPanels(buildAreaSummaryResponse([toyoko], STATS, RADIUS, null))
+    if (summary?.type !== 'areaSummary') throw new Error('型が違う')
+    const notes = first(summary.areas).totals.map((total) => [total.id, total.noteJa])
+    expect(notes.filter(([, noteJa]) => noteJa !== null)).toEqual([['population', PROVISIONAL_JA]])
+  })
+
+  it('配備の切り替わりの前の応答（値の下の断りの欄が無い）も読め、断りは無いものとして描く', () => {
+    const old = {
+      ...single,
+      areas: single.areas.map((area) => ({
+        ...area,
+        totals: area.totals.map((total) => ({ ...total, noteJa: undefined })),
+      })),
+    }
+    const read = areaSummaryResponseSchema.parse(JSON.parse(JSON.stringify(old)))
+    expect(read.areas[0]?.totals.map((total) => total.noteJa)).toEqual(
+      single.areas[0]?.totals.map(() => null),
     )
   })
 

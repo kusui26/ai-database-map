@@ -102,14 +102,16 @@ describe('getStationProfile（ツール）', () => {
     expect(pick(forLlm, 'character')).toEqual({
       type: '業務地型',
       meaning: '働きに来る人が、住む人より多いエリア',
-      basis: '1km圏の従業者 179,031 人（2021年）は、人口 43,471 人（2020年）の 4.1 倍',
+      basis: '1km圏の従業者 179,031 人（2021年）は、人口 45,597 人（2025年）の 3.9 倍',
     })
     expect(pick(forLlm, 'radius')).toBe('1km圏')
     expect(pick(forLlm, 'sections', 0, 'items', 0)).toEqual({
       name: '人口',
-      when: '2020年',
-      value: '43,471 人',
+      when: '2025年',
+      value: '45,597 人',
       positions: ['神奈川県内 348 駅中 66 位（上位 19%）', '横浜市内 137 駅中 37 位（上位 28%）'],
+      // 作り方の断り（画面の値の下の 1 行と同じ文・2026-12-23）
+      note: '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。',
     })
     expect(pick(forLlm, 'notCovered')).toEqual(expect.arrayContaining(['治安（犯罪の件数）']))
     // 答え方は結果と一緒に渡す（型名を言い換えない・箇条書きにしない・ツールに無い事実を書かない）

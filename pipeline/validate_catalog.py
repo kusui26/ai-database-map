@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from station_columns import dataset_header  # noqa: E402  （2 つの CSV を連結した見出し・2026-11-24）
+from station_columns import dataset_header  # noqa: E402  （4 つの CSV を連結した見出し）
 
 ROOT = Path(__file__).resolve().parents[1]
 CAT_PATH = ROOT / "src" / "shared" / "catalog" / "catalog.json"
@@ -24,7 +24,8 @@ CAT_PATH = ROOT / "src" / "shared" / "catalog" / "catalog.json"
 EXPECTED_CATEGORY_COUNTS = {
     "passenger": 19,  # pax 14 + rate 2 + flag 3（flag_yoy/flag_covid/flag_covid_lown）
     # 実績42 + 増減率54 + lowbase36 ＋ 年齢（261124）：15〜64 歳6 + 割合24 + 15〜64 歳の増減率6 + フラグ12
-    "population": 180,
+    # ＋ 2025 年（261222）：人口6 + 増減率36 + 参考値の印6
+    "population": 228,
     "income": 72,  # inc_pc18 + inc_total18 + inc_gr12 + inc_lown18 + inc_city_only6
     "sales": 78,  # sales_{dest,retail,food,leisure}48 + sales_dest_gr6 + sales_lown12 + asym6 + gr_unrel6
     # 推計114 + 推計増減率60 + 誤差6 ＋ 年齢（261124）：15〜64 歳の将来18 + 65 歳以上の将来6 + 高齢化率 2050年6
@@ -36,8 +37,8 @@ EXPECTED_CATEGORY_COUNTS = {
     "establishment": 36,  # estab_n18 + estab_gr12 + estab_gr_lown6
     "employee": 90,  # emp_n18 + emp_gr12 ＋ 産業別 emp_{trade,food,life}_n36 + _gr18 + emp_dest_gr6
 }
-EXPECTED_ENTRY_TOTAL = 984
-EXPECTED_COLUMN_TOTAL = 994
+EXPECTED_ENTRY_TOTAL = 1032
+EXPECTED_COLUMN_TOTAL = 1042
 # 人口の年齢（docs/261122_PLAN_population_improvement.md §3.3・§3.4）：ファミリ → (除外フラグの頭, 注意フラグの頭)。
 # 除外は母数（割合・将来＝2020 年の総数・増減率＝分母の 2015 年・65 歳以上の将来＝2020 年の 65 歳以上）、
 # 注意は 2020 年の年齢不詳（2050 年の高齢化率は R6 だけで作るので除外と同じ）。半径は key の末尾と同じ。
@@ -57,6 +58,15 @@ EXPECTED_AGE_COUNTS = {
     "pop15_64": 6, "pop15_64_share": 6, "pop65_share": 6, "pop75_share": 6, "pop0_14_share": 6, "pop15_64_gr": 6,
     "pop15_64_gr_pred": 18, "pop65_gr_pred": 6, "pop65_share_pred": 6, "pop65_lowbase": 6, "pop_ageunk": 6,
 }
+# 2025 年の人口（docs/261222_PLAN_population_2025_update.md §7.1・§7.2）：国のメッシュが出るまで、基本単位区の人口を割り振った値。
+# 増減率の旧い年（列の並び）・作り方の断り（人口と増減率）・印の断り（人口だけ）・出典。印は注意だけで、順位から外さない（D-10）。
+POP_2025_BASE_YEARS = (2020, 2015, 2010, 2005, 2000, 1995)
+RADIUS_NAMES = ("500m", "1km", "2km", "5km", "10km", "20km")
+PROVISIONAL_JA = "2025年は国勢調査の小地域の人口を当サイトで割り振った値です。"
+PROVISIONAL_FLAG_JA = "この駅の周りは町の番号や区切りが変わったため、参考値です。"
+POP_2025_SOURCE = (
+    "総務省 令和7年国勢調査 小地域集計（基本単位区）と国勢調査 地域メッシュ統計（e-Stat）をもとに AI Database Map が作成"
+)
 # 中古マンション（docs/261210_user_feedback_real_estate.md §3.11）：今の値の列 → (単位, format, 除外と注意のフラグ, rankable)。
 # 推移の点の年は `build_condo_prices.py` の記録（condo_meta.json の historyYears）から決まる。
 CONDO_META = ROOT / "data" / "derived" / "condo_meta.json"
@@ -113,6 +123,36 @@ def age_problems(entries: list[dict[str, object]]) -> list[str]:
                 problems.append(f"{e['key']}: フラグ {got}（{want} のはず）")
     if counts != EXPECTED_AGE_COUNTS:
         problems.append(f"ファミリごとの列の数 {counts}")
+    return problems
+
+
+def pop_2025_expected() -> dict[str, tuple[object, ...]]:
+    """2025 年の人口の項目（列の並び）→ (系統, 種類, 単位, format, 年, 旧い年, 除外のフラグ, 注意のフラグ, rankable, 断り, 印の断り)。"""
+    level = {f"pop_2025_{r}": ("pop", "level", "人", "int", 2025, None, None, f"pop_pooled_2025_{r}", True, PROVISIONAL_JA, PROVISIONAL_FLAG_JA)
+             for r in RADIUS_NAMES}
+    growth = {f"pop_gr_2025_{old}_{r}": ("pop_gr", "growth", "%", "percent1", 2025, old, f"pop_lowbase_{old}_{r}", f"pop_lowbase_{old}_{r}",
+                                         True, PROVISIONAL_JA, None)
+              for old in POP_2025_BASE_YEARS for r in RADIUS_NAMES}
+    pooled = {f"pop_pooled_2025_{r}": ("pop_pooled", "flag", None, None, 2025, None, None, None, False, None, None) for r in RADIUS_NAMES}
+    return level | growth | pooled
+
+
+def pop_2025_problems(entries: list[dict[str, object]]) -> list[str]:
+    """2025 年の人口の 48 項目：並び・フラグ・断り・出典。断りと出典は、ほかの項目に付いていない。"""
+    expected = pop_2025_expected()
+    problems = []
+    here = [e for e in entries if str(e["key"]) in expected]
+    if [e["key"] for e in here] != list(expected):
+        problems.append("列の並びが期待と違う")
+    fields = ("baseMetric", "kind", "unit", "format", "year", "yearBase", "reliabilityFlagKey", "noticeFlagKey", "rankable")
+    for e in here:
+        got = (*(e.get(field) for field in fields), e.get("provisionalJa"), e.get("provisionalFlagJa"))
+        if got != expected[str(e["key"])]:
+            problems.append(f"{e['key']}: {got}")
+        if e["source"] != POP_2025_SOURCE:
+            problems.append(f"{e['key']}: 出典 {e['source']}")
+    problems += [f"{e['key']}: 2025 年の人口の断りか出典が付いている" for e in entries if str(e["key"]) not in expected
+                 and ("provisionalJa" in e or "provisionalFlagJa" in e or e["source"] == POP_2025_SOURCE)]
     return problems
 
 
@@ -253,8 +293,16 @@ def main() -> int:
     first_age = next((i for i, e in enumerate(entries) if e["baseMetric"] in EXPECTED_AGE_COUNTS), len(entries))
     age_count = sum(EXPECTED_AGE_COUNTS.values())
     age_block = all(e["baseMetric"] in EXPECTED_AGE_COUNTS for e in entries[first_age:first_age + age_count])
-    check(age_block and first_age == EXPECTED_ENTRY_TOTAL - EXPECTED_CATEGORY_COUNTS["condo"] - age_count,
-          "人口の年齢の列は既存の列の後ろ・中古マンションの前（既存の id が動かない）", f"先頭 {first_age}")
+    pop_2025_count = len(pop_2025_expected())
+    check(age_block and first_age == EXPECTED_ENTRY_TOTAL - EXPECTED_CATEGORY_COUNTS["condo"] - pop_2025_count - age_count,
+          "人口の年齢の列は既存の列の後ろ・2025 年の人口の前（既存の id が動かない）", f"先頭 {first_age}")
+
+    # 11b. 2025 年の人口（261222）：並び・フラグ・作り方の断り・出典。年齢の後ろ・中古マンションの前
+    pop_2025 = pop_2025_problems(entries)
+    check(not pop_2025, "2025 年の人口：並び・注意だけの印・作り方の断り・出典（ほかの項目には付いていない）", f"{pop_2025[:3]}")
+    first_2025 = next((i for i, e in enumerate(entries) if e["key"] in pop_2025_expected()), len(entries))
+    check(first_2025 == first_age + age_count and first_2025 + pop_2025_count == EXPECTED_ENTRY_TOTAL - EXPECTED_CATEGORY_COUNTS["condo"],
+          "2025 年の人口の列は年齢の後ろ・中古マンションの前", f"先頭 {first_2025}")
 
     # 12. 中古マンション（261210）：列の並び・単位と format・フラグ・順位・期間の言い方。カタログの末尾（年齢の後ろ）
     meta = json.loads(CONDO_META.read_text(encoding="utf-8"))

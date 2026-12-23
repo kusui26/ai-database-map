@@ -153,7 +153,7 @@ describe('横浜市全体（区域の値・内訳・駅の周り・色分け）'
     expect(llm.answerGuide).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
     expect(llm.coloring).toMatchObject({
       colored: true,
-      metric: '人口増減率（2015→2020年・1km圏）',
+      metric: '人口増減率（2020→2025年・1km圏）',
     })
     expect(areaEffectOf(effects).response.areas[0]?.ref).toBe('muni:14100')
   })
@@ -165,11 +165,11 @@ describe('横浜市全体（区域の値・内訳・駅の周り・色分け）'
     expect(panels.map((panel) => panel.type)).toEqual(['areaSummary', 'trendChart', 'barChart'])
     expect(panels.every((panel) => panel.placement === 'inline')).toBe(true)
     expect(mapActionsForEffect(effect)).toEqual([
-      { type: 'colorStations', metricKey: 'pop_gr_2020_2015_1km', areas: ['muni:14100'] },
+      { type: 'colorStations', metricKey: 'pop_gr_2025_2020_1km', areas: ['muni:14100'] },
     ])
     // ⤢ の条件は要約のパネルにだけ付く（推移・内訳は同じ図の続き）。既定の色分けでも key を載せる（2026-10-15 B5e）
     expect(promotionsFor(effects)).toEqual([
-      { kind: 'area', areas: ['muni:14100'], radiusM: 1000, colorBy: 'pop_gr_2020_2015_1km' },
+      { kind: 'area', areas: ['muni:14100'], radiusM: 1000, colorBy: 'pop_gr_2025_2020_1km' },
       null,
       null,
     ])
@@ -207,7 +207,7 @@ describe('比較・色分けの指定・半径', () => {
     expect(mapActionsForEffect(areaEffectOf(effects))).toEqual([
       {
         type: 'colorStations',
-        metricKey: 'pop_gr_2020_2015_1km',
+        metricKey: 'pop_gr_2025_2020_1km',
         areas: ['muni:14100', 'muni:14130'],
       },
     ])
@@ -216,7 +216,7 @@ describe('比較・色分けの指定・半径', () => {
       kind: 'area',
       areas: ['muni:14100', 'muni:14130'],
       radiusM: 1000,
-      colorBy: 'pop_gr_2020_2015_1km',
+      colorBy: 'pop_gr_2025_2020_1km',
     })
   })
 
@@ -317,6 +317,57 @@ describe('LLM 向けの要約の形', () => {
     expect(areas).toContain('"highest":["西区 +3.1%')
     expect(areas).toContain('"lowest":["金沢区 -3.4%')
     expect(areas).toContain('上位でも増えたとは限らない')
+  })
+})
+
+describe('2025 年の人口の作り方と、増減の起点（2026-12-23・261222 PR-2）', () => {
+  const MADE_HOW = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。'
+  const HIYOSHI = POINT_MESH_CASES[0]
+
+  /** 1 つ目のエリアの区域の値（系統の名前 → 渡した欄）。 */
+  function totalsOf(forLlm: unknown): Map<string, Record<string, unknown>> {
+    const schema = z.object({
+      areas: z.array(z.object({ totals: z.array(z.record(z.string(), z.unknown())) })),
+    })
+    const [area] = schema.parse(llmOf(forLlm)).areas
+    return new Map(area?.totals.map((total) => [String(total.label), total]))
+  }
+
+  it('市（公表値）：起点の人数は渡し、作り方の断りは区域の値に付けない（駅の周りの値にだけ）', async () => {
+    const { forLlm } = await run({ areas: [{ municipality: '横浜市' }] })
+    const totals = totalsOf(forLlm)
+    expect(totals.get('人口')).toMatchObject({ start: '2020年 3,777,491 人' })
+    expect(totals.get('将来推計人口')).toMatchObject({ start: '推計の起点 2020年 3,777,491 人' })
+    for (const total of totals.values()) expect(total).not.toHaveProperty('note')
+    // 率を持たない系統（事業所・従業者・年齢）には起点を足さない
+    expect(totals.get('事業所（民営）')).not.toHaveProperty('start')
+    expect(JSON.stringify(llmOf(forLlm).areas)).toContain(`駅の周りの${MADE_HOW}`)
+  })
+
+  it('地点の円：人口の値に作り方の断り・推計の起点は推計の 2020 年（国勢調査の 2020 年と別の数）', async () => {
+    if (HIYOSHI === undefined) throw new Error('固定データが空')
+    db.pointMeshValues.mockResolvedValue({
+      cells250: HIYOSHI.cells250,
+      cells500: HIYOSHI.cells500,
+      values: new Map(Object.entries(HIYOSHI.values)),
+    })
+    const spec = TOOL_SPECS.getAreaSummary
+    const selectedPoint = { point: { lon: 139.642, lat: 35.55 }, radiusM: 1000 } as const
+    const { forLlm } = await spec.run(spec.inputSchema.parse({ areas: [{ here: true }] }), {
+      ...CTX,
+      selectedPoint,
+    })
+    const totals = totalsOf(forLlm)
+    expect(totals.get('人口')).toMatchObject({ start: '2020年 50,732 人', note: MADE_HOW })
+    expect(totals.get('将来推計人口')).toMatchObject({ start: '推計の起点 2020年 49,986 人' })
+    expect(totals.get('将来推計人口')).not.toHaveProperty('note')
+  })
+
+  it('区域の値の無い要約（地図の範囲・6 つ以外の半径）でも、駅の周りの 2025 年の値に作り方の断りがある', async () => {
+    const { forLlm } = await run({ areas: [{ inMapView: true }] }, YOKOHAMA_VIEW)
+    const text = JSON.stringify(llmOf(forLlm).areas)
+    expect(text).toContain('人口（2025年）中央値')
+    expect(text).toContain(`駅の周りの${MADE_HOW}`)
   })
 })
 
@@ -442,6 +493,14 @@ describe('道具の説明（すべての問でモデルに見えている）', (
 })
 
 describe('MCP（15 本目・get_area_summary）', () => {
+  it('英語の説明：公表値は市区町村・都道府県だけと言う（沿線・円の 2025 年は当サイトの割り振り・2026-12-23）', () => {
+    const { descriptionEn } = MCP_TOOL_CONFIGS.getAreaSummary
+    expect(descriptionEn).not.toMatch(/: official population up to/)
+    expect(descriptionEn).toContain('official counts for municipalities and prefectures')
+    expect(descriptionEn).toContain('for corridors and circles, mesh apportionment')
+    expect(descriptionEn).toContain('allocated from the census small-area counts')
+  })
+
   it('登録され、present:"echarts" で推移と内訳の図も返す（要約そのものは表と文なので図にしない）', async () => {
     expect(MCP_TOOL_CONFIGS.getAreaSummary.mcpName).toBe('get_area_summary')
     expect(mcpTools()).toHaveLength(15)
@@ -515,8 +574,24 @@ describe('地点の周り（アプリのチャットの here・MCP の point・2
     expect(llm.areas).toEqual([
       expect.objectContaining({ area: 'point:139.642,35.55@1000', name: '選んだ地点から 1km' }),
     ])
-    expect(JSON.stringify(llm.areas)).toContain('50,732 人（2020年）・2015→2020年で +8.0%')
+    expect(JSON.stringify(llm.areas)).toContain(
+      '53,560 人（2025年）・2020→2025年で +5.6%（2015→2020年は +8.0%）',
+    )
+    // 2025 年の作り方は注記で渡る（「2025 年は無い」はどこにも無い）
+    expect(JSON.stringify(llm.notes)).toContain(
+      '人口の 2025 年は、国勢調査の小地域の人口を当サイトで割り振った値',
+    )
+    expect(JSON.stringify(llm)).not.toMatch(
+      /人口の 2025 年（国勢調査のメッシュが未公表）|人口の実績は 2020 年まで/,
+    )
     expect(areaEffectOf(effects).response.areas[0]?.ref).toBe('point:139.642,35.55@1000')
+  })
+
+  it('答え方：年は、人口の実績はどのエリアも 2025 年まで・年齢の実績は 2020 年まで（2026-12-23）', () => {
+    expect(AREA_SUMMARY_ANSWER_GUIDE_JA).toContain(
+      '人口の実績はどのエリアも 2025 年まで、年齢の実績は 2020 年まで',
+    )
+    expect(AREA_SUMMARY_ANSWER_GUIDE_JA).not.toContain('沿線と駅の周りは 2020 年まで')
   })
 
   it('答え方の先頭に、地点の円の値の言い方（名前と作り方の括弧）を置く。地点の無い要約は前のまま', async () => {

@@ -3,6 +3,7 @@
  * 応答を写したもの——数は公表値と一致する（横浜市の 2025 年 3,750,952 人・川崎市 1,559,571 人・東急東横線の 1km の沿線は
  * 推計 2020 年 750,165 人 → 2050 年 787,122 人）。浜松市（2024 年の区の再編）・いわき市（浜通り）・紋別市（駅が無い）は
  * 無い値の理由を確かめるために入れてある。内訳の子（区）の値は、内訳が使う 4 つ（人口 2020・2025 と推計 2020・2050）に絞った。
+ * 沿線・駅の円の 2025 年の人口と、2025 年の駅の分布は 2026-12-23 に写した（261222 PR-2）。
  */
 
 import {
@@ -59,7 +60,7 @@ export const KAWASAKI_ROWS: readonly AreaRow[] = [
 // prettier-ignore
 /** 東急東横線の沿線（駅から 1km・メッシュの按分）。 */
 export const TOYOKO_ROWS: readonly AreaRow[] = [
-  areaRow({ key: "line:26001@1000", kind: "line", code: null, lineCd: 26001, widthM: 1000, nameJa: "東急東横線", labelJa: "東急東横線の沿線（駅から 1km）", prefecture: null, parentKey: null, groupKey: null, areaKm2: 46.366, missing: [], stationCount: 21, values: { pop_2015: 721524.0908, pop_2020: 760068.8262, emp_n_2012: 587566.7616, emp_n_2016: 658281.4391, emp_n_2021: 727365.4491, estab_n_2012: 39574.9732, estab_n_2016: 44447.6529, estab_n_2021: 46927.9944, pop_pred_2024_2020: 750164.9524, pop_pred_2024_2025: 759056.0372, pop_pred_2024_2030: 772689.7218, pop_pred_2024_2035: 783109.3606, pop_pred_2024_2040: 789373.5317, pop_pred_2024_2045: 790496.0578, pop_pred_2024_2050: 787122.1639, pop_pred_2024_2055: 779398.3498, pop_pred_2024_2060: 768741.5299, pop_pred_2024_2065: 755169.0898, pop_pred_2024_2070: 739340.4777 } }),
+  areaRow({ key: "line:26001@1000", kind: "line", code: null, lineCd: 26001, widthM: 1000, nameJa: "東急東横線", labelJa: "東急東横線の沿線（駅から 1km）", prefecture: null, parentKey: null, groupKey: null, areaKm2: 46.366, missing: [], stationCount: 21, values: { pop_2015: 721524.0908, pop_2020: 760068.8262, pop_2025: 770020.1818, emp_n_2012: 587566.7616, emp_n_2016: 658281.4391, emp_n_2021: 727365.4491, estab_n_2012: 39574.9732, estab_n_2016: 44447.6529, estab_n_2021: 46927.9944, pop_pred_2024_2020: 750164.9524, pop_pred_2024_2025: 759056.0372, pop_pred_2024_2030: 772689.7218, pop_pred_2024_2035: 783109.3606, pop_pred_2024_2040: 789373.5317, pop_pred_2024_2045: 790496.0578, pop_pred_2024_2050: 787122.1639, pop_pred_2024_2055: 779398.3498, pop_pred_2024_2060: 768741.5299, pop_pred_2024_2065: 755169.0898, pop_pred_2024_2070: 739340.4777 } }),
 ]
 
 // prettier-ignore
@@ -135,8 +136,8 @@ export const JAPAN_ROWS: readonly AreaRow[] = [
 export const YOKOHAMA_STATION_STATS: { readonly stationCount: number; readonly stats: readonly StationStatRow[] } = {
   stationCount: 137,
   stats: [
-  { key: "pop_2020_1km", n: 137, flaggedN: 0, q1: 25164, median: 34581, q3: 44957, top: [{"grp": "阪東橋#0", "label": "阪東橋", "value": 72082}, {"grp": "黄金町#0", "label": "黄金町", "value": 70494}, {"grp": "伊勢佐木長者町#0", "label": "伊勢佐木長者町", "value": 66951}], bottom: [{"grp": "海芝浦#0", "label": "海芝浦", "value": 0}, {"grp": "新芝浦#0", "label": "新芝浦", "value": 223}, {"grp": "市大医学部#0", "label": "市大医学部", "value": 2789}] },
-  { key: "pop_gr_2020_2015_1km", n: 136, flaggedN: 0, q1: 0.2, median: 2.5, q3: 4.9, top: [{"grp": "みなとみらい#0", "label": "みなとみらい", "value": 24.3}, {"grp": "馬車道#0", "label": "馬車道", "value": 18.3}, {"grp": "桜木町#0", "label": "桜木町", "value": 17.7}], bottom: [{"grp": "産業振興センター#0", "label": "産業振興センター", "value": -9.8}, {"grp": "福浦#0", "label": "福浦", "value": -8}, {"grp": "幸浦#0", "label": "幸浦", "value": -6.2}] },
+  { key: "pop_2025_1km", n: 137, flaggedN: 0, q1: 25090, median: 34545, q3: 45597, top: [{"grp": "阪東橋#0", "label": "阪東橋", "value": 77015}, {"grp": "黄金町#0", "label": "黄金町", "value": 75603}, {"grp": "伊勢佐木長者町#0", "label": "伊勢佐木長者町", "value": 73303}], bottom: [{"grp": "海芝浦#0", "label": "海芝浦", "value": 0}, {"grp": "新芝浦#0", "label": "新芝浦", "value": 210}, {"grp": "市大医学部#0", "label": "市大医学部", "value": 2636}] },
+  { key: "pop_gr_2025_2020_1km", n: 136, flaggedN: 0, q1: -1.325, median: 0.4, q3: 3.125, top: [{"grp": "関内#0", "label": "関内", "value": 10.2}, {"grp": "伊勢佐木長者町#0", "label": "伊勢佐木長者町", "value": 9.5}, {"grp": "下飯田#0", "label": "下飯田", "value": 7.4}], bottom: [{"grp": "幸浦#0", "label": "幸浦", "value": -6.8}, {"grp": "産業振興センター#0", "label": "産業振興センター", "value": -6.7}, {"grp": "並木中央#0", "label": "並木中央", "value": -6.6}] },
   { key: "pop_gr_pred_2024_2050_1km", n: 136, flaggedN: 0, q1: -10.7, median: -3.8, q3: 2.3499999999999996, top: [{"grp": "新綱島#0", "label": "新綱島", "value": 10.4}, {"grp": "平沼橋#0", "label": "平沼橋", "value": 10.1}, {"grp": "戸部#0", "label": "戸部", "value": 10.1}], bottom: [{"grp": "並木中央#0", "label": "並木中央", "value": -35.3}, {"grp": "幸浦#0", "label": "幸浦", "value": -33.1}, {"grp": "並木北#0", "label": "並木北", "value": -31.5}] },
   { key: "lp_med_2026_1km", n: 94, flaggedN: 40, q1: 287625, median: 357000, q3: 481250, top: [{"grp": "神奈川#0", "label": "神奈川", "value": 2020000}, {"grp": "新高島#0", "label": "新高島", "value": 1735000}, {"grp": "横浜#0", "label": "横浜", "value": 1735000}], bottom: [{"grp": "下永谷#0", "label": "下永谷", "value": 191000}, {"grp": "いずみ中央#0", "label": "いずみ中央", "value": 200000}, {"grp": "上永谷#0", "label": "上永谷", "value": 211500}] },
   { key: "emp_n_2021_1km", n: 137, flaggedN: 0, q1: 6965, median: 12443, q3: 20054, top: [{"grp": "新高島#0", "label": "新高島", "value": 184183}, {"grp": "横浜#0", "label": "横浜", "value": 179031}, {"grp": "馬車道#0", "label": "馬車道", "value": 156162}], bottom: [{"grp": "恩田#0", "label": "恩田", "value": 2356}, {"grp": "下飯田#0", "label": "下飯田", "value": 3488}, {"grp": "ゆめが丘#0", "label": "ゆめが丘", "value": 3735}] },
@@ -180,6 +181,7 @@ export const TAKEBASHI_5KM: Readonly<Record<string, number>> = {
   pop_1995_5km: 821157,
   pop_2015_5km: 1163836,
   pop_2020_5km: 1277680,
+  pop_2025_5km: 1346957,
   pop_pred_2024_2020_5km: 1271930,
   pop_pred_2024_2025_5km: 1329698,
   pop_pred_2024_2030_5km: 1375663,

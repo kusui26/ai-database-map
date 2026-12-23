@@ -423,8 +423,8 @@ describe('色分けできる指標', () => {
   })
 
   it('既定は人口の増減（5 年・その半径。地価のように半径の無いものは近い半径に替える規則と同じ）', () => {
-    expect(defaultColorEntry(1000)?.key).toBe('pop_gr_2020_2015_1km')
-    expect(defaultColorEntry(500)?.key).toBe('pop_gr_2020_2015_500m')
-    expect(defaultColorEntry(20000)?.key).toBe('pop_gr_2020_2015_20km')
+    expect(defaultColorEntry(1000)?.key).toBe('pop_gr_2025_2020_1km')
+    expect(defaultColorEntry(500)?.key).toBe('pop_gr_2025_2020_500m')
+    expect(defaultColorEntry(20000)?.key).toBe('pop_gr_2025_2020_20km')
   })
 })

@@ -12,6 +12,7 @@
 ## 見ること（5 幅：1440・1280・1128・1024・390）
 
 1. カード：「このまわり（1km）」の段が近くの駅と災害の間にあり、3 行（人口・高齢化率・将来の人口）の文が要約の見出しと同じ。
+   人口の値のすぐ下にだけ、2025 年の作り方の断りが 1 行（ほかの 2 行には無い）。
    近くの駅の下の注記は「地価・バス停は、駅のまわりの値です。」
 2. ヘッダの半径：地点を選んでいる間は「地点からの範囲（半径）」（ヘッダの無い幅は飛ばす）。半径を替えると段の題と値が替わる
    （2km の要約の見出しと同じ）
@@ -59,6 +60,8 @@ WAIT_MS = 30_000
 NOTE_JA = "地価・バス停は、駅のまわりの値です。"
 LINE_IDS = ("population", "agingRate", "populationFuture")
 LINE_LABELS = ("人口", "高齢化率", "将来の人口")
+#: 割り振って作った 2025 年の人口の断り（`pipeline/pop_2025_wording.py`・カタログの `provisionalJa`）。
+PROVISIONAL_JA = "2025年は国勢調査の小地域の人口を当サイトで割り振った値です。"
 #: 円の画素の半径の許し（縮尺の棒から求めた値に対して）と、円の中心とピンの先のずれの許し（画素）。
 RADIUS_TOLERANCE = 0.08
 CENTER_TOLERANCE_PX = 3
@@ -81,13 +84,14 @@ def check(label: str, condition: bool, detail: str = "") -> None:
 
 
 def api_headlines(lon: float, lat: float, radius_m: int, ip: str) -> dict[str, str]:
-    """同じサーバの要約の見出し（区域の値の id → 文）。"""
+    """同じサーバの要約の見出し（区域の値の id → 文。作り方の断りがあれば次の行に＝カードに出る形）。"""
     ref = urllib.parse.quote(f"point:{lon},{lat}@{radius_m}", safe=":,@")
     request = urllib.request.Request(f"{BASE}/api/areas/summary?area={ref}&radiusM={radius_m}&colorBy=none",
                                      headers={"x-real-ip": ip})
     with urllib.request.urlopen(request, timeout=60) as response:
         body = json.load(response)
-    return {total["id"]: total["headlineJa"] for total in body["areas"][0]["totals"]}
+    return {total["id"]: "\n".join(text for text in (total["headlineJa"], total["noteJa"]) if text is not None)
+            for total in body["areas"][0]["totals"]}
 
 
 # --- ページ ------------------------------------------------------------------------------------------------
@@ -179,6 +183,8 @@ def check_card(page: Page, name: str, ip: str) -> None:
     check(f"[{name}] 3 行（人口・高齢化率・将来の人口）の名前", [label for label, _ in lines] == list(LINE_LABELS), str(lines))
     check(f"[{name}] 3 行の文 ＝ 共通 API の要約の見出し", [value for _, value in lines] == [want[i] for i in LINE_IDS],
           json.dumps(lines, ensure_ascii=False))
+    noted = [label for label, value in lines if PROVISIONAL_JA in value]
+    check(f"[{name}] 作り方の断りは人口の行にだけ・値は 2025 年", noted == ["人口"] and "人（2025年）" in lines[0][1], str(noted))
     check(f"[{name}] 近くの駅の下の注記は地価・バス停だけ", page.locator(CARD).get_by_text(NOTE_JA).count() == 1)
     label = header_radius_label(page)
     if label is not None:

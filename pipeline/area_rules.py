@@ -24,14 +24,15 @@ from dataclasses import dataclass
 from age_rules import BAND_LABELS_JA, BANDS
 from age_rules import CENSUS_YEARS as AGE_ACTUAL_YEARS
 from age_rules import PRED_YEARS as AGE_PRED_YEARS
+from pop_2025_wording import PROVISIONAL_JA, PROVISIONAL_YEAR, SOURCE_JA
 
 # --- 年・幅 ---------------------------------------------------------------
 
 #: 国勢調査の人口（行政区域・公表値）。1995〜2020 は今の境域に組み替えた値、2025 は令和 7 年国勢調査（2026-09-29 公表）。
 POP_YEARS: tuple[int, ...] = (1995, 2000, 2005, 2010, 2015, 2020, 2025)
-#: 沿線の人口（250m メッシュの年だけ）。2010 年以前は 500m で、250m の年と比べると段差が出る（docs/population_mesh.md §6.3）。
-#: 2025 年のメッシュは未公表（2026-10-10 時点）。
-LINE_POP_YEARS: tuple[int, ...] = (2015, 2020)
+#: 沿線の人口（250m のセルの年だけ）。2010 年以前は 500m で、250m の年と比べると段差が出る（docs/population_mesh.md §6.3）。
+#: 2025 年は、国のメッシュが出るまでの間、基本単位区の人口を割り振ったセル（駅の 2025 年と同じ・`build_pop_2025.py`・同 §13）。
+LINE_POP_YEARS: tuple[int, ...] = (2015, 2020, 2025)
 #: 将来推計人口（R6・2020 年は推計の基準年）。
 PRED_YEARS: tuple[int, ...] = tuple(range(2020, 2071, 5))
 #: 社人研の地域別推計がある年（それより後は国交省の延長）。
@@ -246,6 +247,8 @@ class AreaSource:
     method: str  # official（公表値）／projection（推計の市区町村ごとの合計）／mesh（メッシュの面積按分）
     sourceJa: str
     license: str
+    #: 作り方の断り（沿線の 2025 年の人口だけ・`pop_2025_wording.py`）。画面の値の下の 1 行が、この文をそのまま出す。
+    provisionalJa: str | None = None
 
 
 def _pop_admin_source(year: int) -> AreaSource:
@@ -258,9 +261,10 @@ def _pop_admin_source(year: int) -> AreaSource:
     )
 
 
-POP_LINE_SOURCE = AreaSource(
-    "mesh", "総務省 国勢調査 地域メッシュ統計（250m・e-Stat）を沿線の範囲で面積按分", LICENSE_ESTAT
-)
+def _pop_line_source(year: int) -> AreaSource:
+    if year == PROVISIONAL_YEAR:
+        return AreaSource("mesh", f"{SOURCE_JA}した 250m のセルを沿線の範囲で面積按分", LICENSE_ESTAT, PROVISIONAL_JA)
+    return AreaSource("mesh", "総務省 国勢調査 地域メッシュ統計（250m・e-Stat）を沿線の範囲で面積按分", LICENSE_ESTAT)
 
 
 def _pred_admin_source(year: int) -> AreaSource:
@@ -333,7 +337,7 @@ def area_metrics() -> tuple[AreaMetric, ...]:
     pop = tuple(
         AreaMetric(
             f"pop_{y}", "pop", "population", f"人口（{y}年）", "人", "int", y, None,
-            _pop_admin_source(y), POP_LINE_SOURCE if y in LINE_POP_YEARS else None,
+            _pop_admin_source(y), _pop_line_source(y) if y in LINE_POP_YEARS else None,
         )
         for y in POP_YEARS
     )

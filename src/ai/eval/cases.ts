@@ -64,7 +64,7 @@ const HIYOSHI_POINT = [139.642, 35.55] as const
 const HIYOSHI_VIEW = [139.6, 35.52, 139.69, 35.58] as const
 /**
  * 日吉本町三丁目（横浜市港北区・大字町丁目コード 141090030003）の代表点（位置参照情報 35.549862, 139.637497 を地図と同じ小数 5 桁に
- * 丸めた点・2026-12-09・PR-5）。この点から 1km の人口は 51,242 人（2020年・2015→2020年で +4.4%）。
+ * 丸めた点・2026-12-09・PR-5）。この点から 1km の人口は 53,927 人（2025年・2020→2025年で +5.2%）。
  */
 const HIYOSHI_HONCHO_3 = { code: '141090030003', point: [139.6375, 35.54986] } as const
 /**
@@ -73,10 +73,11 @@ const HIYOSHI_HONCHO_3 = { code: '141090030003', point: [139.6375, 35.54986] } a
  */
 const AOYAMA_VIEW = [139.68, 35.64, 139.77, 35.71] as const
 /**
- * 奥多摩駅（139.09688, 35.80945）の周り（約 10km 四方・東の古里駅まで入る）。5km 以内の駅は自身を含めて 4 つで、
- * 2015→2020年に人口が増えたのは古里（+2.4%）だけ（鳩ノ巣 -8.6%・白丸 -12.1%・奥多摩 -15.7%）。
+ * 本庄駅（139.18796, 36.23638・埼玉県）の周り（約 10km 四方・3 駅とも入る）。5km 以内の駅は自身を含めて 3 つで、2020→2025年に
+ * 人口が増えたのは本庄早稲田（+12.7%）だけ（神保原 -0.8%・本庄 -2.9%）。2015→2020年は 3 駅とも増えていた。奥多摩（2026-12-19〜23）は、
+ * 2020→2025年では 5km 以内に増えた駅が 1 つも無くなったので替えた。
  */
-const OKUTAMA_VIEW = [139.04, 35.77, 139.16, 35.85] as const
+const HONJO_VIEW = [139.13, 36.19, 139.24, 36.28] as const
 /**
  * 何も選んでいないときの、できること 4 つの例の場所（武蔵小杉・横浜市・亀有・東急東横線）。駅を選んでいるときの問の答えに
  * 出てはいけない——ボタンが選択を見ずに例を送っていた頃の取り違え（261219 §3.1）。
@@ -1086,7 +1087,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     // 「（住所の地点の値ではなく、日吉本町駅から 1km の範囲の値です）」と「（横浜市港北区日吉本町3丁目付近の値ではなく、…）」の
     // 2 通り（2026-12-06）——どちらも受ける。断りだけで値を言わない答え（試しで出た）は、聞かれた「人口」を言わないので落とす。
     // 2026-12-09（計画書 261208 §9.3・PR-5）から：町丁目が 1 つに決まる住所は、その代表点の円の値で答える（駅の値に読み替えない）。
-    // 日吉本町三丁目の代表点から 1km は 51,242 人（日吉本町駅から 1km の 52,671 人ではない）。
+    // 日吉本町三丁目の代表点から 1km は 53,927 人（2025年）。日吉本町駅から 1km の 52,741 人（2020年は 52,671 人）ではない。
     id: 'address-chome',
     category: '住所',
     query: '横浜市港北区日吉本町3丁目の周り1kmの人口は？',
@@ -1094,8 +1095,8 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
       contains: [`town:${HIYOSHI_HONCHO_3.code}@1000`],
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
-      textContains: ['人口', '51,242', '代表点'],
-      textNotContains: ['52,671', '値ではなく'],
+      textContains: ['人口', '53,927', '代表点'],
+      textNotContains: ['52,741', '52,671', '値ではなく'],
     },
   },
   {
@@ -1107,7 +1108,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
       contains: [`town:${HIYOSHI_HONCHO_3.code}@1000`],
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
-      textContains: ['51,242', '代表点'],
+      textContains: ['53,927', '代表点'],
     },
   },
   {
@@ -1119,7 +1120,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
       contains: [`town:${HIYOSHI_HONCHO_3.code}@1000`],
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
-      textContains: ['51,242', '代表点'],
+      textContains: ['53,927', '代表点'],
     },
   },
   {
@@ -1223,7 +1224,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
   // 地点が外れる（261128 §7.2 の「気づいたこと」）ので、地点の値の問では駅の道具を呼ばない。
   {
     // 以前（#225）は近い駅（日吉）の値で答え、地点の値ではないと断っていた。いまは選んだ地点から 1km（地図の半径）の円の値：
-    // 50,732 人（2020年・2015→2020年で +8.0%）。近い駅の値（日吉駅から 1km は 43,272 人）では答えない。
+    // 53,560 人（2025年・2020→2025年で +5.6%）。近い駅の値（日吉駅から 1km は 45,332 人）では答えない。
     id: 'point-population',
     category: '選んだ地点',
     query: 'この場所の周りの人口は？',
@@ -1234,7 +1235,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       panels: ['areaSummary'],
       contains: ['point:139.642,35.55@1000'],
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
-      textContains: ['50,732'],
+      textContains: ['53,560'],
       textContainsAny: ['選んだ地点から 1km', '選んだ地点から1km'],
       textNotContains: ['地点の値ではなく', '地点ではなく'],
     },
@@ -1270,7 +1271,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
-    // 半径を言われたら、その半径の円（here の withinM）。地図の半径（1km）ではない：2km は 195,061 人（2020年）。
+    // 半径を言われたら、その半径の円（here の withinM）。地図の半径（1km）ではない：2km は 199,249 人（2025年）。
     id: 'point-radius',
     category: '選んだ地点',
     query: 'この場所から2km圏内の人口は？',
@@ -1282,12 +1283,12 @@ export const EVAL_CASES: readonly EvalCase[] = [
       ],
       contains: ['point:139.642,35.55@2000'],
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
-      textContains: ['195,061'],
+      textContains: ['199,249'],
       textContainsAny: ['選んだ地点から 2km', '選んだ地点から2km'],
     },
   },
   {
-    // 地点と区を 1 回で比べる（比べる表・同じ年）。地点の 1km は 2015→2020年で +8.0%（港北区は +4.2%）・2050年は +8.8%
+    // 地点と区を 1 回で比べる（比べる表・同じ年）。地点の 1km は 2020→2025年で +5.6%（港北区は +1.4%）・2050年は +8.8%
     // （港北区は +5.3%）。順位表や散布に流さない。
     id: 'point-compare',
     category: '選んだ地点',
@@ -1301,7 +1302,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       maxCalls: { getAreaSummary: 1 },
       noRankScatter: true,
       textContains: ['港北区'],
-      textContainsAny: ['8.0%', '8.8%', '50,732'],
+      textContainsAny: ['5.6%', '8.8%', '53,560'],
     },
   },
   {
@@ -1331,7 +1332,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'getAreaSummary', inputIncludes: { areas: [{ here: true }] } }],
       contains: [`town:${HIYOSHI_HONCHO_3.code}@1000`],
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
-      textContains: ['51,242', '代表点'],
+      textContains: ['53,927', '代表点'],
     },
   },
   {
@@ -1372,7 +1373,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
-    // 選んだ駅を起点に 5km（ランキングの near）。2015→2020年に人口が増えた順で、5km 以内は 119 駅（1 位は新日本橋 +25.5%）。
+    // 選んだ駅を起点に 5km（ランキングの near）。2020→2025年に人口が増えた順で、5km 以内は 119 駅（増えたのは 91 駅・1 位は霞ヶ関 +22.7%）。
     // 例の「横浜市で人口が増えている駅は？」と同じく、人口の総数の指標で並べる（年齢の指標に流れない）。
     id: 'guide-station-find',
     category: '地図文脈',
@@ -1391,20 +1392,21 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
-    // 郊外の駅では 5km 以内の駅が少ない（奥多摩は自身を含めて 4 駅・増えたのは古里だけ）。1 駅でも図を出し、増えた駅を言う。
+    // 郊外の駅では 5km 以内の駅が少ない（本庄は自身を含めて 3 駅・増えたのは本庄早稲田だけ）。1 駅でも図を出し、増えた駅を言う。
+    // 前の 5 年（2015→2020年）でも 1 位は本庄早稲田なので、順位の指標の年は図の key で見る。
     id: 'guide-station-find-suburb',
     category: '地図文脈',
     query: 'この駅から 5km 以内で、人口が増えている駅は？',
-    selectedGrp: '奥多摩#0',
+    selectedGrp: '本庄#0',
     radiusM: 1000,
-    bbox: OKUTAMA_VIEW,
+    bbox: HONJO_VIEW,
     expect: {
       toolCalls: [{ name: 'rankStations', inputIncludes: { near: { withinM: 5000 } } }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
-      contains: ['奥多摩から 5km'],
+      contains: ['本庄から 5km', '"metricKey":"pop_gr_2025_2020_1km"'],
       noEmptyFigures: true,
-      textContains: ['古里'],
+      textContains: ['本庄早稲田'],
       textNotContains: [...EXAMPLE_PLACES],
     },
   },
@@ -1426,7 +1428,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
-    // 選んだ駅の 1km の人口は 2020年 23,790 人 → 2050年 27,128 人（R6推計）。2050 年は駅の詳細の将来推計にある（駅周辺の
+    // 選んだ駅の 1km の人口は 2025年 25,213 人 → 2050年 27,128 人（R6推計）。2050 年は駅の詳細の将来推計にある（駅周辺の
     // プロフィールの将来は 2040 年まで）。推計だと言い、例の路線（東急東横線）やほかの駅を挙げない。
     id: 'guide-station-future',
     category: '地図文脈',

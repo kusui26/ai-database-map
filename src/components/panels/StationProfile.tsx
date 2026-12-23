@@ -28,6 +28,7 @@ import {
 import { type StationProfilePanel } from '@/shared/protocol'
 import { HAZARD_TENSE_ASSUMED_JA } from '@/domain/hazard/panels'
 import { cn } from '@/lib/utils'
+import { PHRASE_WRAP_CLASS } from './phraseWrap'
 import { SourceList } from './SourceList'
 
 /**
@@ -85,7 +86,9 @@ function ItemRow({ item }: { item: ProfileItem }) {
           ))}
         </div>
       )}
-      {item.noteJa !== null && <p className="mt-1 text-[11px] text-slate-400">{item.noteJa}</p>}
+      {item.noteJa !== null && (
+        <p className={cn('mt-1 text-[11px] text-slate-400', PHRASE_WRAP_CLASS)}>{item.noteJa}</p>
+      )}
     </li>
   )
 }

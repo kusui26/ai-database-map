@@ -310,6 +310,7 @@ export const PANEL_FIXTURES: readonly Panel[] = [
               textJa: '2025年の実績は推計より 0.9% 少ない',
             },
             headlineJa: '2050年 3,537,253 人（推計・2020年比 -6.4%）',
+            noteJa: null,
           },
         ],
         unavailableJa: ['人口（1995〜2015年）：区の再編で生まれた区'],

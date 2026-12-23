@@ -45,8 +45,8 @@ describe('resolveMetricKey：ファミリ名からの解決（往復削減の本
     const resolution = resolveMetricKey({ metric: 'pop_gr' })
     expect(resolution.ok).toBe(true)
     if (!resolution.ok) return
-    expect(resolution.key).toBe('pop_gr_2020_2015_1km')
-    expect(resolution.note).toContain('2015→2020年')
+    expect(resolution.key).toBe('pop_gr_2025_2020_1km')
+    expect(resolution.note).toContain('2020→2025年')
     expect(resolution.note).toContain('1km')
   })
 
@@ -54,7 +54,7 @@ describe('resolveMetricKey：ファミリ名からの解決（往復削減の本
     const resolution = resolveMetricKey({ metric: 'pop_gr', radiusM: 2000 })
     expect(resolution.ok).toBe(true)
     if (!resolution.ok) return
-    expect(resolution.key).toBe('pop_gr_2020_2015_2km')
+    expect(resolution.key).toBe('pop_gr_2025_2020_2km')
     expect(resolution.note).not.toContain('半径1km')
   })
 
@@ -89,8 +89,30 @@ describe('resolveMetricKey：ファミリ名からの解決（往復削減の本
     expect(defaultKeyForBaseMetric('emp_gr')).toBe('emp_gr_2021_2016_1km')
   })
 
-  it('水準指標は最新年を既定にする（人口＝2020年）', () => {
-    expect(defaultKeyForBaseMetric('pop')).toBe('pop_2020_1km')
+  it('水準指標は最新年を既定にする（人口＝2025年）', () => {
+    expect(defaultKeyForBaseMetric('pop')).toBe('pop_2025_1km')
+  })
+
+  it('人口は年を指定すればその年（2020 年も 2025 年も）・増減率は終点の年の、期間 5 年の組', () => {
+    expect(resolvedKey({ metric: 'pop', year: 2020 })).toBe('pop_2020_1km')
+    expect(resolvedKey({ metric: 'pop', year: 2025, radiusM: 500 })).toBe('pop_2025_500m')
+    expect(resolvedKey({ metric: 'pop_gr', year: 2020 })).toBe('pop_gr_2020_2015_1km')
+    expect(resolvedKey({ metric: 'pop_gr', year: 2025 })).toBe('pop_gr_2025_2020_1km')
+    expect(resolvedKey({ metric: 'pop_gr', year: 2025, yearBase: 1995 })).toBe(
+      'pop_gr_2025_1995_1km',
+    )
+  })
+
+  it('2025 年の人口は、実績（pop）と推計（pop_pred）を取り違えない', () => {
+    expect(resolvedKey({ metric: 'pop_2025' })).toBe('pop_2025_1km')
+    expect(resolvedKey({ metric: 'pop_pred', year: 2025 })).toBe('pop_pred_2024_2025_1km')
+  })
+
+  it('使える年の案内は 2025 年から始まる', () => {
+    const missing = resolveMetricKey({ metric: 'pop', year: 2018 })
+    expect(missing.ok).toBe(false)
+    if (missing.ok) return
+    expect(missing.hint).toContain('利用できる年: 2025・2020・2015')
   })
 
   it('将来推計は最新の推計時点を既定にする', () => {
@@ -147,7 +169,7 @@ describe('resolveMetricKey：将来推計の増減率は 2050 年を既定にす
   })
 
   it('実績の増減率は今までどおり 5 年（例外は将来推計だけ・所得は同じ 2020→2025 年のまま）', () => {
-    expect(defaultKeyForBaseMetric('pop_gr')).toBe('pop_gr_2020_2015_1km')
+    expect(defaultKeyForBaseMetric('pop_gr')).toBe('pop_gr_2025_2020_1km')
     expect(defaultKeyForBaseMetric('inc_gr')).toBe('inc_gr_2025_2020_1km')
   })
 })
@@ -158,7 +180,7 @@ describe('resolveMetricKey：表記ゆれの吸収', () => {
   })
 
   it('年ペアが無いキー（pop_gr_2km）は既定の年ペアで補う', () => {
-    expect(resolvedKey({ metric: 'pop_gr_2km' })).toBe('pop_gr_2020_2015_2km')
+    expect(resolvedKey({ metric: 'pop_gr_2km' })).toBe('pop_gr_2025_2020_2km')
   })
 
   it('半径の表記ゆれ（2000m 表記）を吸収する', () => {
@@ -166,11 +188,11 @@ describe('resolveMetricKey：表記ゆれの吸収', () => {
   })
 
   it('半径を km 数で渡しても解決する（radiusM=2 → 2km）', () => {
-    expect(resolvedKey({ metric: 'pop_gr', radiusM: 2 })).toBe('pop_gr_2020_2015_2km')
+    expect(resolvedKey({ metric: 'pop_gr', radiusM: 2 })).toBe('pop_gr_2025_2020_2km')
   })
 
   it('大文字混じりでも解決する', () => {
-    expect(resolvedKey({ metric: 'POP_GR', radiusM: 5000 })).toBe('pop_gr_2020_2015_5km')
+    expect(resolvedKey({ metric: 'POP_GR', radiusM: 5000 })).toBe('pop_gr_2025_2020_5km')
   })
 
   it('年を1つだけ渡した場合は終点年として扱う', () => {
@@ -225,6 +247,31 @@ describe('resolveMetricKey：確定させないケース（誤った指標を黙
     expect(resolution.ok).toBe(false)
     if (resolution.ok) return
     expect(resolution.error).toContain('使えない')
+  })
+
+  it('基準年だけ（yearBase＝古い方の年）なら、その年から始まる組に解く（その年で終わる組ではない・2026-12-23）', () => {
+    // 評価の「本郷三丁目から 3km 以内」で、モデルが yearBase:2015 だけを渡し、2010→2015 年の順位で答えた
+    expect(resolvedKey({ metric: 'pop_gr', yearBase: 2015 })).toBe('pop_gr_2020_2015_1km')
+    expect(resolvedKey({ metric: 'pop_gr', yearBase: 2020 })).toBe('pop_gr_2025_2020_1km')
+    expect(resolvedKey({ metric: 'pop_gr', yearBase: 1995 })).toBe('pop_gr_2000_1995_1km')
+    // その年から始まる組が無ければ（2025 年・水準の指標）、今までどおりその年の値を探す
+    expect(resolvedKey({ metric: 'pop_gr', yearBase: 2025 })).toBe('pop_gr_2025_2020_1km')
+    expect(resolvedKey({ metric: 'pop', yearBase: 2015 })).toBe('pop_2015_1km')
+    // year（新しい方の年）だけのときと、両方のときは変わらない
+    expect(resolvedKey({ metric: 'pop_gr', year: 2015 })).toBe('pop_gr_2015_2010_1km')
+    expect(resolvedKey({ metric: 'pop_gr', year: 2025, yearBase: 2015 })).toBe(
+      'pop_gr_2025_2015_1km',
+    )
+    // ほかの増減率は、その年で終わる組が無いので前と同じ
+    expect(resolvedKey({ metric: 'emp_gr', yearBase: 2016 })).toBe('emp_gr_2021_2016_1km')
+  })
+
+  it('使える年の案内は全部の組を並べる（途中で切ると、ある組を無いと読ませる）', () => {
+    const resolution = resolveMetricKey({ metric: 'pop_gr', year: 2018, yearBase: 2013 })
+    if (resolution.ok) throw new Error('確定してしまった')
+    const pairs = resolution.hint.replace('利用できる年: ', '').split('・')
+    expect(pairs).toHaveLength(15)
+    expect(pairs).toEqual(expect.arrayContaining(['2020→2025', '1995→2025', '1995→2000']))
   })
 
   it('存在しない年を明示したらエラー＋利用可能な年を返す', () => {
@@ -295,7 +342,7 @@ describe('resolveMetricKey：人口の年齢（2026-11-24・計画書 261122 §7
     expect(resolvedKey({ metric: 'pop_2020' })).toBe('pop_2020_1km')
     expect(resolvedKey({ metric: 'pop_pred_r6_2050' })).toBe('pop_pred_2024_2050_1km')
     expect(resolvedKey({ metric: 'pop_2020年' })).toBe('pop_2020_1km')
-    expect(resolvedKey({ metric: 'pop_gr__2km' })).toBe('pop_gr_2020_2015_2km')
+    expect(resolvedKey({ metric: 'pop_gr__2km' })).toBe('pop_gr_2025_2020_2km')
   })
 
   it('日本語名と同じ指定は、そのファミリで解く（括弧の前でも・全角の括弧でも）。解いたことを注記に書く', () => {
@@ -310,7 +357,7 @@ describe('resolveMetricKey：人口の年齢（2026-11-24・計画書 261122 §7
     )
     expect(resolvedKey({ metric: '将来の高齢化率' })).toBe('pop65_share_pred_2024_2050_1km')
     expect(resolvedKey({ metric: '高齢化率（65歳以上の割合）' })).toBe('pop65_share_2020_1km')
-    expect(resolvedKey({ metric: '人口増減率' })).toBe('pop_gr_2020_2015_1km')
+    expect(resolvedKey({ metric: '人口増減率' })).toBe('pop_gr_2025_2020_1km')
   })
 
   it('あいまいな日本語は解かず、近いファミリを候補に返す（高齢者・働く世代）', () => {
@@ -409,7 +456,7 @@ describe('resolveMetricKey：不変条件', () => {
 
   it('同じ入力は常に同じキーになる（決定的）', () => {
     for (let i = 0; i < 3; i += 1) {
-      expect(resolvedKey({ metric: 'pop_gr', radiusM: 2000 })).toBe('pop_gr_2020_2015_2km')
+      expect(resolvedKey({ metric: 'pop_gr', radiusM: 2000 })).toBe('pop_gr_2025_2020_2km')
     }
   })
 })

@@ -5,8 +5,9 @@
 - **沿線**＝路線（運行系統・`data/derived/lines.csv` の 601 本）の駅から W（500m・1km・2km）の円を重ねた 1 つの面
 - 按分は駅の半径の値と**同じ方法**：正積図法（Albers）で、セルと面の重なりの割合だけセルの値を数える（セルの中は一様と置く）。
   円は 32 分割（駅の値と同じ）。円が重ならない路線では、沿線の値が駅の円の値の和になる（validate_area_values.py が確かめる）
-- 年：人口は 2015・2020 年（250m）、推計は R6 の 2020〜2070 年（250m）、事業所・従業者は 2012・2016・2021 年（500m）。
-  2025 年のメッシュは未公表。2010 年以前は 500m で、250m の年と比べると段差が出るので作らない
+- 年：人口は 2015・2020・2025 年（250m）、推計は R6 の 2020〜2070 年（250m）、事業所・従業者は 2012・2016・2021 年（500m）。
+  2025 年は国のメッシュが出るまでの間、基本単位区の人口を割り振ったセル（駅の 2025 年と同じ・`docs/population_mesh.md` §13）。
+  2010 年以前は 500m で、250m の年と比べると段差が出るので作らない
 - 年齢の 4 区分（2026-11-25）：駅の年齢と同じセルの値（`age_cells_census`＝年齢不詳を補った 2015・2020 年、`age_cells_r6`＝
   R6 の 2025〜2050 年）を、人口と同じセル・同じ重なりで按分する。4 区分の和は沿線の人口・将来推計人口と一致する（落とす）
 
@@ -40,8 +41,8 @@ from area_mesh import (  # noqa: E402
     R6_COLUMNS,
     cell_polygons,
     r6_cells,
-    read_census_mesh,
     read_econ_mesh,
+    read_population_cells,
     to_albers,
 )
 from age_cells import BAND_COLUMNS  # noqa: E402
@@ -104,10 +105,10 @@ def age_cells() -> pd.DataFrame:
 
 
 def population_grid() -> Grid:
-    """250m：国勢調査 2015・2020 と R6 の 2020〜2070、年齢の 4 区分（同じセルにそろえる）。"""
+    """250m：人口 2015・2020・2025 と R6 の 2020〜2070、年齢の 4 区分（同じセルにそろえる）。"""
     cells = None
     for year in LINE_POP_YEARS:
-        mesh = read_census_mesh(year).rename(columns={"pop": f"pop_{year}"})
+        mesh = read_population_cells(year).rename(columns={"pop": f"pop_{year}"})
         cells = mesh if cells is None else cells.merge(mesh, on="code", how="outer")
     r6 = r6_cells().rename(columns={column: f"pop_pred_2024_{column.removeprefix('PTN_')}" for column in R6_COLUMNS})
     ages = age_cells()

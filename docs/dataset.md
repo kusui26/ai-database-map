@@ -6,7 +6,7 @@ Step1 の中核資産である駅×半径データセットの**全体像・全�
 
 ## 1. 概要
 
-- **生成物**：`script/create_dataset_for_AI_Database_Map.ipynb` → **`data/derived/station_dataset.csv`（9,273 駅グループ × 806 列）**。あわせて監査明細 `station_operator_detail.csv`（1群×1社）、地価パネル `station_landprice_yearly.csv`（ロング形式）、路線 `station_routes.csv`（1群×1社×1路線・10,424 行）を出力。年齢の 78 列は `pipeline/build_station_age.py` が `station_age.csv` に作り、カタログと投入では駅で連結して読む（§2.14）。利用者が呼ぶ路線（運行系統）は別の原典（駅データ.jp）から `pipeline/build_lines.py` が `lines.csv`・`line_stations.csv` を作る（261008 L1・`pipeline/README.md`）。駅ではなく**エリア**（行政区域・沿線）を単位とした人口・事業所・従業者は、`pipeline/build_area_values.py`（行政区域の公表値）と `build_line_corridors.py`（沿線のメッシュ按分）が作る（261010 B5a・[`area_values.md`](./area_values.md)）。**駅の値を足してエリアの値にしない**（円が重なる）。
+- **生成物**：`script/create_dataset_for_AI_Database_Map.ipynb` → **`data/derived/station_dataset.csv`（9,273 駅グループ × 806 列）**。あわせて監査明細 `station_operator_detail.csv`（1群×1社）、地価パネル `station_landprice_yearly.csv`（ロング形式）、路線 `station_routes.csv`（1群×1社×1路線・10,424 行）を出力。年齢の 78 列は `pipeline/build_station_age.py` が `station_age.csv` に、2025 年の人口の 48 列は `pipeline/build_pop_2025.py` が `station_pop_2025.csv` に、中古マンションの 110 列は `pipeline/build_condo_prices.py` が `station_condo_columns.csv` に作り、カタログと投入では駅で連結して読む（§2.14〜2.16）。利用者が呼ぶ路線（運行系統）は別の原典（駅データ.jp）から `pipeline/build_lines.py` が `lines.csv`・`line_stations.csv` を作る（261008 L1・`pipeline/README.md`）。駅ではなく**エリア**（行政区域・沿線）を単位とした人口・事業所・従業者は、`pipeline/build_area_values.py`（行政区域の公表値）と `build_line_corridors.py`（沿線のメッシュ按分）が作る（261010 B5a・[`area_values.md`](./area_values.md)）。**駅の値を足してエリアの値にしない**（円が重なる）。
   - **P5d（2026-07-09）**：`station_dataset.csv` を「すべてを含む単一ベース」に統一。地価中央値を**年次系列 `lp_med_{年}_{R}`（2007–2026・単年 `lp_med_{R}` を置換）**にし、運営会社名を `operators`（1群×1社を pax 規模降順で `・` 連結した単一文字列）として畳み込む。監査 CSV（yearly / operator_detail）は温存。UI/API/AI はカタログ再生成＋再ロードで自動追従。
 - **単位＝駅グループ（`grp`）**：同名・近接駅を 1km クラスタで統合した駅単位（`docs/passenger_aggregation.md`）。1 行 1 駅グループ。
 - **半径**：**500m / 1km / 2km / 5km / 10km / 20km**（過去プロジェクトの 1/2/5/10km を刷新・統一。※地価のみ後述の理由で 500m–10km）。
@@ -19,21 +19,25 @@ Step1 の中核資産である駅×半径データセットの**全体像・全�
 |---|---|---|---|
 | 乗降客数 | 国土数値情報 **S12** | 駅グループ集約（空間クラスタ）| `pax_` / `rate_` |
 | 人口（1995–2020）| 国勢調査メッシュ（250m/500m）| **面積按分** | `pop_` |
+| 人口（2025）| 令和7年国勢調査 **小地域集計（基本単位区）** | **2020 年のメッシュを手がかりに 250m のセルへ割り振り → 面積按分** | `pop_2025_` / `pop_gr_2025_` |
 | 所得（2015/20/25年度）| 総務省 **市町村税課税状況等の調** | **市区町村値を 15〜64歳人口メッシュで按分** | `inc_` |
 | 将来推計人口 | R6（250m）・H30（500m）| 面積按分 | `pop_pred_` |
 | 地価 | 国土数値情報 **L01** 地価公示 | 点の**中央値** | `lp_` |
 | バス停 | 国土数値情報 **P11＋P36** | 点**カウント＋≤25m重複排除** | `bus_` |
 | 事業所数・従業者数 | 経済センサス活動調査（2012/16/21）| 面積按分 | `estab_` / `emp_` |
 | 売上（2016/21年調査）| 経済センサス活動調査 | **市区町村の売上をメッシュの産業別従業者数で按分** | `sales_` / `emp_{trade,food,life}_` |
+| 中古マンション（四半期ごと）| 不動産情報ライブラリ（取引価格情報・成約価格情報）| **最寄駅ごとの取引の平均**（半径なし・70㎡換算）| `condo` |
 
 ---
 
-## 2. 全カラム一覧（884列）
+## 2. 全カラム一覧（1,042列）
 
 半径サフィックス `{R}` ∈ `{500m, 1km, 2km, 5km, 10km, 20km}`。増減率（`*_gr_*`）は分母年の値が 0 の駅で NaN。カウント・水準は 0 を有意値として保持（NaN にしない）。
 
-値の表は `station_dataset.csv`（§2.1〜2.13・806 列・ノートブックが作る）の右に、`station_age.csv`（§2.14・78 列・
-`pipeline/build_station_age.py` が作る）を駅（`grp`）で連結したもの（`pipeline/station_columns.py`・2026-11-24）。
+値の表は `station_dataset.csv`（§2.1〜2.13・806 列・ノートブックが作る）の右に、`station_age.csv`（§2.14・78 列）・
+`station_pop_2025.csv`（§2.15・48 列）・`station_condo_columns.csv`（§2.16・110 列）を、この順に駅（`grp`）で連結したもの
+（`pipeline/station_columns.py`）。**列の順が DB の指標の番号になる**ので、作り直す回数の多い列ほど後ろに置く（後ろだけを
+入れ替えられる・`pipeline/load_station_tail.py`）。
 
 ### 2.1 識別・駅属性（10列）
 | 列 | 型 | 説明 |
@@ -188,7 +192,31 @@ N03 2026 年版・政令市は市名＋区名、最近傍フォールバック�
 > DB の `station_age_profiles`（1 駅 1 行の配列）に置く（261125・人口タブの「年齢別の人口」の材料）。カタログの指標にしない——
 > 192 列を足すと、グラフにしか使わない列が順位・色分けの選択肢と AI の一覧に並ぶ（`docs/population_mesh.md` §12.7）。
 
-> **合計**：10＋**19**＋42＋54＋36＋114＋60＋6＋153＋36＋66＋72＋**138**＋**78** ＝ **884 列**（識別 10・乗降 19〔flag_yoy/flag_covid を信頼性フラグ＝乗降指標へ再分類・260727、flag_covid_lown を追加・260731〕。P5d：地価 58→153〔lp_med 年次 100〕。260812：所得 72 を追加。260816：売上 126 を追加。260817：娯楽の集計定義フラグ 12 を追加。261124：人口の年齢 78 を追加〔`station_age.csv`〕）。
+### 2.15 人口 2025 年（基本単位区から割り振り・48列・`station_pop_2025.csv`）→ `docs/population_mesh.md` §13
+| 列パターン | 数 | 型 | 説明 |
+|---|---|---|---|
+| `pop_2025_{R}` | 6 | int | 半径R内の常住人口（2025 年）。国の 250m メッシュが未公表なので、国勢調査の小地域（基本単位区）の人口を当サイトで割り振った値 |
+| `pop_gr_2025_{旧}_{R}` | 36 | float% | 2025 年への増減率（旧 ∈ {2020,2015,2010,2005,2000,1995}・除外は `pop_lowbase_{旧}_{R}`）|
+| `pop_pooled_2025_{R}` | 6 | int8 | 町の番号や区切りが変わり、**まとめて割り振った人が 1 割超**の駅 = 1（**注意用**・順位から外さない）|
+
+> カタログの `provisionalJa`（「2025年は国勢調査の小地域の人口を当サイトで割り振った値です。」）を、画面の値の下の 1 行・図の点の補足・
+> AI の返り値がそのまま使う。国のメッシュが出たら、同じキーのまま値を置き換え、この文と `pop_pooled_2025_*` を外す
+> （`docs/261222_PLAN_population_2025_update.md` §9.2）。`pop_2025_500m_hidden_ratio` は無い（基本単位区の表に秘匿が無い）。
+
+### 2.16 中古マンション（取引価格情報・成約価格情報・最寄駅ごと・110列・`station_condo_columns.csv`）→ `docs/261210_user_feedback_real_estate.md` §3
+| 列パターン | 数 | 型 | 説明 |
+|---|---|---|---|
+| `condo70` / `condo70_med` | 2 | float | 70㎡換算の価格（万円・直近 8 四半期の平均／中央値）|
+| `condo_n` / `condo_n_torihiki` / `condo_n_seiyaku` | 3 | int | 取引の件数（合計・取引価格情報・成約価格情報）|
+| `condo_age` / `condo_area` | 2 | float | 平均築年数・平均面積 |
+| `condo70_gr_{5,10,15}y` | 3 | float% | 70㎡換算の増減率（取引価格情報の線）|
+| `condo70_t_{Y}` / `condo_n_t_{Y}` / `condo_age_t_{Y}` | 60 | float / int | 推移（取引価格情報・`Y` ∈ 2007–2026）の値・件数・平均築年数 |
+| `condo70_s_{Y}` / `condo_n_s_{Y}` / `condo_age_s_{Y}` | 12 | float / int | 推移（成約価格情報・`Y` ∈ 2023–2026）|
+| `condo_lown` ほか 28 列 | 28 | int8 | 件数が少ない（⚠）フラグ（今の値 1・増減率 3・推移 24）|
+
+> **半径が無い**（最寄駅ごとの取引の集まり）。四半期ごとに作り直す（`pipeline/build_condo_prices.py` → `load_condo_prices.py`）。
+
+> **合計**：10＋**19**＋42＋54＋36＋114＋60＋6＋153＋36＋66＋72＋**138**＋**78**＋**48**＋**110** ＝ **1,042 列**（識別 10・乗降 19〔flag_yoy/flag_covid を信頼性フラグ＝乗降指標へ再分類・260727、flag_covid_lown を追加・260731〕。P5d：地価 58→153〔lp_med 年次 100〕。260812：所得 72 を追加。260816：売上 126 を追加。260817：娯楽の集計定義フラグ 12 を追加。261124：人口の年齢 78 を追加〔`station_age.csv`〕。261210：中古マンション 110 を追加〔`station_condo_columns.csv`〕。261223：人口 2025 年 48 を追加〔`station_pop_2025.csv`〕）。
 
 ---
 
@@ -221,7 +249,7 @@ N03 2026 年版・政令市は市名＋区名、最近傍フォールバック�
 
 ## 5. スキーマ設計への含意（Step1→Step2）
 
-- 現状 CSV は 884 列（`station_dataset.csv` 806 ＋ `station_age.csv` 78）の**ワイド表**だが、DB では **正規化（`station_metrics(station_id, metric, radius_m, year, value)` 等）＋メトリクス・カタログ表**へ落とす前提（`.claude/CLAUDE.md` §3）。上記の命名規約 `{接頭辞}_{年}_{半径}` がそのまま `(metric, year, radius)` の 3 軸に対応する。
+- 現状 CSV は 1,042 列（`station_dataset.csv` 806 ＋ `station_age.csv` 78 ＋ `station_pop_2025.csv` 48 ＋ `station_condo_columns.csv` 110）の**ワイド表**だが、DB では **正規化（`station_metrics(station_id, metric, radius_m, year, value)` 等）＋メトリクス・カタログ表**へ落とす前提（`.claude/CLAUDE.md` §3）。上記の命名規約 `{接頭辞}_{年}_{半径}` がそのまま `(metric, year, radius)` の 3 軸に対応する。
 - **メトリクス・カタログ**（指標・単位・ラベル・半径・年・信頼性フラグの定義）は、UI と Gemini が同一の意味で消費するための単一の真実。本カラム一覧がその原型。
 - **`station_values` の格納規約（260816）**：信頼性フラグ（`kind='flag'`）の **値 0 は行として格納しない**（**行が無い＝0**）。フラグの 8 割超は 0 で、1 行あたり 74.5 バイト（本体＋索引）を無情報のまま消費するため。消費側は 3 つとも「行が無い」を 0 と同義に扱う：ランキング RPC は `fv.value is distinct from 1`（left join の NULL）、散布 RPC は `max(value) filter (...)` の NULL、駅詳細は `values.get(key) === 1`。**新しいフラグ列は実質ゼロコストで足せる**（`pipeline/load_to_supabase.py` の `drop_flag_zeros`・`validate_load.py` (f) が不変条件を検証）。
 

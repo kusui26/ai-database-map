@@ -20,8 +20,9 @@ import {
 import { CATEGORY_COLORS, RADII_M, radiusLabel } from '@/shared/constants'
 import { formatNumber, formatWithUnit } from '@/shared/format'
 import { baseMetricLabel } from '@/domain/metrics'
+import { provisionalFlagLabel, provisionalPointNote } from '@/domain/metrics/provisional'
 import { ageStructurePanel } from './age-structure'
-import { seriesAt, toXY } from './series'
+import { chartPoint, seriesAt, toXY } from './series'
 
 /** バス「現行」の代表年（P11 2022年度＋P36 2023年度 → 2023）。2点折れ線の現在側の x。 */
 const BUS_CURRENT_YEAR = 2023
@@ -96,9 +97,18 @@ export function paxTrendPanel(detail: StationDetail, size: PanelSize = 'full'): 
   }
 }
 
-/** 人口タブの信頼性フラグ（lowbase 警告・H30 推計誤差・500m 秘匿割合）。 */
+/** 割り振って作った年の人口に注意の印が立っている駅だけの注意（2025 年・D-10）。無ければ空。 */
+function provisionalFlags(detail: StationDetail, radiusM: number): ReliabilityFlag[] {
+  const points = seriesAt(detail, 'pop', radiusM)?.points ?? []
+  return points.flatMap((point): ReliabilityFlag[] => {
+    const label = point.flagged ? provisionalFlagLabel(point.key) : null
+    return label === null ? [] : [{ label, level: 'warn' }]
+  })
+}
+
+/** 人口タブの信頼性フラグ（2025 年の参考値・lowbase 警告・H30 推計誤差・500m 秘匿割合）。 */
 function populationFlags(detail: StationDetail, radiusM: number): ReliabilityFlag[] {
-  const flags: ReliabilityFlag[] = []
+  const flags: ReliabilityFlag[] = provisionalFlags(detail, radiusM)
 
   const growth = seriesAt(detail, 'pop_gr', radiusM)
   if (growth?.points.some((point) => point.flagged) === true) {
@@ -123,6 +133,24 @@ function populationFlags(detail: StationDetail, radiusM: number): ReliabilityFla
   return flags
 }
 
+/**
+ * 実績の点。割り振って作った年（2025 年）の点だけ、作り方の断りを補足に持つ（ホバーと AI の要約に出る）。線は分けない——どの年も
+ * 国勢調査の人数を円に割り振った値で、2025 年だけ印を変えると、中古マンションの「今の値」の印と意味が混ざる（D-4）。
+ */
+function actualPoints(series: MetricSeries | undefined): ReturnType<typeof chartPoint>[] {
+  return (series?.points ?? []).flatMap((point) =>
+    point.year === null
+      ? []
+      : [
+          chartPoint(
+            point.year,
+            point.value,
+            point.value === null ? undefined : provisionalPointNote(point.key),
+          ),
+        ],
+  )
+}
+
 /** 人口の重ねチャート Panel（実績実線＋R6/H30 推計破線・凡例トグルは Chart.js が担う）。 */
 function populationTrendPanel(
   detail: StationDetail,
@@ -140,7 +168,7 @@ function populationTrendPanel(
     category: 'population',
     flags: populationFlags(detail, radiusM),
     series: [
-      { label: '実績', points: toXY(actual), color: CATEGORY_COLORS.population },
+      { label: '実績', points: actualPoints(actual), color: CATEGORY_COLORS.population },
       { label: 'R6推計', points: toXY(predR6), color: CATEGORY_COLORS.population, dashed: true },
       {
         label: 'H30推計',
@@ -154,7 +182,7 @@ function populationTrendPanel(
 }
 
 /**
- * 人口増減率のミニ表 Panel（選択半径の 9 ペア・lowbase は各行 ⚠）。押すと開くに畳む（D-5）。
+ * 人口増減率のミニ表 Panel（選択半径の年の組・lowbase は各行 ⚠）。押すと開くに畳む（D-5）。
  * 行の無い駅（その半径に人が住んでいない駅＝500m で 29 駅など）では出さない（事業所・従業者の増減率と同じ）。
  */
 function populationGrowthTable(detail: StationDetail, radiusM: number, size: PanelSize): Panel[] {
@@ -166,7 +194,7 @@ function populationGrowthTable(detail: StationDetail, radiusM: number, size: Pan
 /**
  * 人口タブ 1 枚分の Panel[]（人口の推移 → 年齢別の人口 → 人口増減率）。選択半径で再計算（再フェッチ不要）。
  *
- * 人口増減率の表（9 行）は、タブでもチャットの中（compact）でも「人口増減率（9）」の 1 行に畳む（計画書 261122 D-5）——
+ * 人口増減率の表は、タブでもチャットの中（compact）でも「人口増減率（行の数）」の 1 行に畳む（計画書 261122 D-5）——
  * 年齢の図を足しても、タブとチャットが大きく伸びないように。畳んでも行は消さない：AI への要約
  * （`summarizePanels(panelsForStationDetail)`）はこのパネルから作るので、出さないと AI が増減率を読めなくなる。
  * 年齢の図は、年齢の表に無い駅（と、配備の切り替わりの間の古い応答）では出さない。

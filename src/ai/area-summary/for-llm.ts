@@ -16,12 +16,13 @@ import {
   type StationLegend,
 } from '@/shared/area-summary'
 import { radiusLabel } from '@/shared/constants'
+import { valueJa } from '@/domain/area-summary/wording'
 
 /** 答え方（B4 と同じく返却に載せる・§6.12.9 の 6 つ）。 */
 export const AREA_SUMMARY_ANSWER_GUIDE_JA =
   '答え方：①エリア全体の問いには区域の値（areas[].totals）で答え、「どのあたり」の問いには内訳（breakdown）の名前と値で答える。' +
   '駅の周りの値（aroundStations）は「駅の周りでは」と言い分け、エリア全体の値として言わない。' +
-  '②値には必ず年を添える（市区町村・都道府県は 2025 年まで、沿線と駅の周りは 2020 年まで）。比べるときは comparison のそろえた年で比べる。' +
+  '②値には必ず年を添える（人口の実績はどのエリアも 2025 年まで、年齢の実績は 2020 年まで）。比べるときは comparison のそろえた年で比べる。' +
   '③将来推計人口は確定した未来ではない。accuracy（2025 年の実績と推計の差）があれば一言添えてよい。' +
   '④駅の値を足したり、自分で計算したりしない（増減率・差・合計・割合を作らない。返却の文のまま使う。割合は comparison の「占める割合」の行にあるときだけ言う）。' +
   '⑤データに無いことは書かない：増えた・減った理由（再開発・マンション・転入など）、名前から思い浮かべた地域の様子（臨海部・都心・繁華街・住宅街など）、' +
@@ -35,9 +36,8 @@ export const AREA_SUMMARY_ANSWER_GUIDE_JA =
  * 地点の名前（「選んだ地点から 2km」）で作る——半径の入る例を見せる（住所の断りで、半径の無い例は言葉を足された・
  * `address-question.ts`）。答え方の先頭に置くのは、断り方と同じ理由（`result-note.ts`）。地点の無い要約の答え方は前のまま。
  *
- * 比べるときの年のそろえ方は足さない：地点と区を比べると、区だけ 2025 年の値で言う回がある（本物の Gemini で 3 回中 3 回）が、
- * main の「東横線の沿線と港北区」も同じ（2 回中 2 回・年は値ごとに添える）。「comparison のそろえた年で比べる」の 1 文を
- * ここに足しても 3 回中 3 回変わらなかったので、足さない（計画 §18.3）。
+ * 比べるときの年のそろえ方は足さない（計画 §18.3。人口の実績の年がエリアで違っていた間は、区だけ 2025 年の値で言う回があったが、
+ * 1 文を足しても変わらなかった。2026-12-23 からは地点・沿線の人口も 2025 年まであるので、年はそろう）。
  */
 export function pointAnswerLeadJa(pointLabelJa: string): string {
   return (
@@ -57,11 +57,26 @@ function answerGuideOf(response: AreaSummaryResponse): string {
 /** 内訳で LLM に渡す行の数（伸びの上位と下位それぞれ）。 */
 const BREAKDOWN_EDGE_ROWS = 5
 
-/** 区域の値 1 系統（見出しの文に年と増減が入っている・作り方・推計の山・当たり具合）。 */
+/**
+ * 増減の起点の数（人口は 1 つ前の国勢調査・将来推計人口は推計の 2020 年）。見出しの文は率だけなので、無いとモデルが起点の人数を自分で
+ * 作った（「2020年の 50,006 人から」——本当の推計の起点は 49,986 人・2026-12-23 の評価）。2 つの 2020 年は少し違う（推計は国勢調査を
+ * メッシュに置き直した値から始まる）ので、どちらの数かも言う。
+ */
+function startForLlm(total: AreaTotal): { start?: string } {
+  const isFuture = total.id === 'populationFuture'
+  const point = isFuture ? total.points[0] : total.points.at(-2)
+  if (point === undefined || (!isFuture && total.id !== 'population')) return {}
+  const text = `${point.year}年 ${valueJa(point.value, total.unit)}`
+  return { start: isFuture ? `推計の起点 ${text}` : text }
+}
+
+/** 区域の値 1 系統（見出しの文に年と増減が入っている・増減の起点・値の下の断り・作り方・推計の山・当たり具合）。 */
 function totalForLlm(total: AreaTotal) {
   return {
     label: total.labelJa,
     headline: total.headlineJa,
+    ...startForLlm(total),
+    ...(total.noteJa === null ? {} : { note: total.noteJa }),
     method: total.methodJa,
     ...(total.peak === null
       ? {}

@@ -11,7 +11,7 @@
  *   （§5.4-4「欠損とフラグを黙って使わない」を CSV の形で強制する）
  */
 
-import { getEntry, type CatalogEntry } from '@/shared/catalog'
+import { entries, getEntry, type CatalogEntry } from '@/shared/catalog'
 import { companionOf } from '@/domain/metrics/companions'
 import { resolveMetricKey, suggestMetricKeys } from '@/ai/metric-resolver'
 
@@ -34,6 +34,10 @@ export type DatasetColumn = {
   readonly vintage: number | null
   /** この列（値列）の除外用フラグ列 key。フラグ列自身では null。 */
   readonly reliabilityFlagKey: string | null
+  /** この列（値列）の注意用フラグ列 key（除外用と同じ指標が多い）。フラグ列自身では null。 */
+  readonly noticeFlagKey: string | null
+  /** 注意だけのフラグ列（どの指標の除外にも使わない・行を除外しない）。ほかの列には無い。 */
+  readonly noticeOnly?: true
   readonly source: string
   readonly license: string
 }
@@ -66,6 +70,11 @@ export type DatasetColumnsError = {
 
 export type DatasetColumnsResult = DatasetColumnsOk | DatasetColumnsError
 
+/** 除外に使うフラグ列（どれかの指標の `reliabilityFlagKey`）。ここに無いフラグ列は注意だけ（`docs/260731_reliability_flag_semantics.md`）。 */
+const EXCLUDING_FLAGS: ReadonlySet<string> = new Set(
+  entries.flatMap((entry) => (entry.reliabilityFlagKey === null ? [] : [entry.reliabilityFlagKey])),
+)
+
 function toColumn(entry: CatalogEntry, role: DatasetColumnRole): DatasetColumn {
   return {
     key: entry.key,
@@ -79,6 +88,8 @@ function toColumn(entry: CatalogEntry, role: DatasetColumnRole): DatasetColumn {
     yearBase: entry.yearBase,
     vintage: entry.vintage,
     reliabilityFlagKey: role === 'value' ? entry.reliabilityFlagKey : null,
+    noticeFlagKey: role === 'value' ? entry.noticeFlagKey : null,
+    ...(role === 'flag' && !EXCLUDING_FLAGS.has(entry.key) ? { noticeOnly: true } : {}),
     source: entry.source,
     license: entry.license,
   }

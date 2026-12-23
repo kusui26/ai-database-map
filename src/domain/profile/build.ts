@@ -26,6 +26,7 @@ import {
 import type { ProfileRankRow } from '@/db/queries'
 import { periodOf } from '@/domain/metrics'
 import { familyCandidates } from '@/domain/metrics/family'
+import { provisionalNoteJa } from '@/domain/metrics/provisional'
 import { sourcesForKeys } from '@/domain/sources'
 import { CONDO_KEYS, countAgeJa } from '@/domain/stations/condo'
 import { CHARACTER_RADIUS_M, CHARACTER_RULE_JA, classifyArea } from './character'
@@ -129,7 +130,15 @@ function condoNote(values: ReadonlyMap<string, number>): string {
   return basis === undefined ? '' : `${basis}の取引の平均です。`
 }
 
-/** 指標ごとの読み方の注記（推計・按分・調査の年・件数）。 */
+/**
+ * 人口の作り方の断り（割り振って作った 2025 年だけ・印の立っている駅は参考値であることも・D-4・D-10）。値の無い駅には出さない。
+ * すぐ下の「人口の増減」の行には出さない（同じ文を 2 行続けない）。
+ */
+function populationNote(entry: CatalogEntry, values: ReadonlyMap<string, number>): string | null {
+  return values.has(entry.key) ? provisionalNoteJa(entry, isFlagged(entry, values)) : null
+}
+
+/** 指標ごとの読み方の注記（作り方の断り・推計・按分・調査の年・件数）。 */
 function readingNote(
   item: ResolvedProfileItem,
   cityAverage: boolean,
@@ -137,6 +146,8 @@ function readingNote(
 ): string | null {
   const { entry } = item
   switch (item.spec.id) {
+    case 'population':
+      return populationNote(entry, values)
     case 'income':
       return cityAverage
         ? '政令市の所得は市の単位でしか公表されないため、市全体の平均が主です（市内では比べていません）。'

@@ -92,11 +92,13 @@ describe('About のエリアの値の出典（areaDataSources）', () => {
     expect(new Set(about)).toEqual(catalogPairs())
   })
 
-  it('2026-11-25 のカタログでは 12 種類（行政区域 7・沿線 5。年齢の 4 つを含む）', () => {
+  it('2026-12-23 のカタログでは 13 種類（行政区域 7・沿線 6。年齢の 4 つと、沿線の 2025 年の人口を含む）', () => {
     const sources = areaDataSources()
-    expect(sources).toHaveLength(12)
+    expect(sources).toHaveLength(13)
     expect(sources.filter((each) => each.scopesJa.includes('行政区域'))).toHaveLength(7)
-    expect(sources.filter((each) => each.scopesJa.includes('沿線'))).toHaveLength(5)
+    expect(sources.filter((each) => each.scopesJa.includes('沿線'))).toHaveLength(6)
+    const latest = sources.filter((each) => each.source.includes('小地域集計（基本単位区）'))
+    expect(latest.map((each) => [each.scopesJa, each.usedForJa])).toEqual([[['沿線'], ['人口']]])
   })
 
   it('札は画面の「エリア全体の値」と同じ言葉で、範囲（行政区域・沿線）を添える', () => {

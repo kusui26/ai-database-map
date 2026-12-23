@@ -54,10 +54,11 @@ describe('catalog-digest（カタログ駆動）', () => {
 
   it('baseMetricDetail は変種を列挙せず、半径一覧 × 年一覧 ＋ 既定キーに畳む', () => {
     const detail = baseMetricDetail('pop_gr')
-    expect(detail.variantCount).toBeGreaterThan(20) // 実データは 54 変種
+    expect(detail.variantCount).toBeGreaterThan(20) // 実データは 90 変種
     expect(detail.radii).toEqual([500, 1000, 2000, 5000, 10000, 20000])
+    expect(detail.years[0]).toBe('2020→2025') // 新しい年から（見せる並び）
     expect(detail.years).toContain('2015→2020')
-    expect(detail.defaultKey).toBe('pop_gr_2020_2015_1km')
+    expect(detail.defaultKey).toBe('pop_gr_2025_2020_1km')
     expect(detail.usage).toContain('metric="pop_gr"')
   })
 
@@ -127,7 +128,7 @@ describe('catalog-digest（カタログ駆動）', () => {
 
   it('metricsCatalogDigest：baseMetric 指定で詳細、無指定で categories', () => {
     const byBase = JSON.stringify(metricsCatalogDigest({ baseMetric: 'pop_gr' }))
-    expect(byBase).toContain('pop_gr_2020_2015_1km') // 既定キー
+    expect(byBase).toContain('pop_gr_2025_2020_1km') // 既定キー
     const top = JSON.stringify(metricsCatalogDigest({}))
     expect(top).toContain('categories')
     expect(top).toContain('人口')

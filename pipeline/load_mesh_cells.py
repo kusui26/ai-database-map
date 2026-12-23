@@ -16,7 +16,7 @@
    表の大きさは入れ替えのあいだの約 2 倍のまま残り、次の入れ替えで使い回される）
 
     python3 pipeline/build_mesh_cells.py      # 先に作る（約 1 分）
-    python3 pipeline/load_mesh_cells.py       # 本番（.env の SUPABASE_DB_URL）。約 300MB を送る
+    python3 pipeline/load_mesh_cells.py       # 本番（.env の SUPABASE_DB_URL）。約 570MB を送る
     python3 pipeline/load_mesh_cells.py --dsn "host=127.0.0.1 port=5546 user=postgres dbname=pointmesh"   # 手元で試す
 """
 
@@ -42,7 +42,7 @@ from point_mesh_parity import Tally, integers, read_station_values  # noqa: E402
 
 #: 入れ替えのロックを待つ上限（ほかの投入と重なったら待たずに落とす・`load_area_values.py` と同じ）。
 LOCK_TIMEOUT = "10s"
-#: 上りの速さを測るときに送る大きさと、これより遅ければ送らない速さ（MB/秒・約 300MB を 5 分で送れる速さ）。
+#: 上りの速さを測るときに送る大きさと、これより遅ければ送らない速さ（MB/秒・約 570MB を 10 分で送れる速さ）。
 SPEED_PROBE_BYTES = 1 << 20
 MIN_UPLOAD_MB_PER_S = 1.0
 #: CSV に書き出す行のまとまり（メモリを抑える）。

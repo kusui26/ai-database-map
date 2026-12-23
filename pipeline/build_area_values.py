@@ -504,7 +504,8 @@ def catalog_payload() -> dict[str, object]:
     def source(src: object) -> dict[str, str] | None:
         if src is None:
             return None
-        return {"method": src.method, "sourceJa": src.sourceJa, "license": src.license}  # type: ignore[attr-defined]
+        made_how = {} if src.provisionalJa is None else {"provisionalJa": src.provisionalJa}  # type: ignore[attr-defined]
+        return {"method": src.method, "sourceJa": src.sourceJa, "license": src.license, **made_how}  # type: ignore[attr-defined]
 
     return {
         "version": 1,

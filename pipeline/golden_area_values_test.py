@@ -1,22 +1,26 @@
 """B5a — エリアの区域の値のゴールデンテスト（本物の DB・2026-10-10）。
 
 migration `20261010200000_area_values.sql` の 3 つの表（area_metrics・areas・area_values）と、投入した値を確かめる。
-期待値は CSV を通さずに DB の中で数える（区の和・都道府県の和・駅の値との比べ）か、公表値の固定値で持つ。
+期待値は、DB の中で数える（区の和・都道府県の和・駅の値との比べ）か、公表値の固定値で持つ。どちらにも出ない違い（1 つの沿線の値だけが
+古い、など）は、全部の値を手元の CSV と比べて見つける。
 
-  1. 件数と固定値（公表値：横浜市・川崎市・全国…）・カタログの写し
+  1. 件数と固定値（公表値：横浜市・川崎市・全国…）・カタログの写し・**全部の値が手元の CSV と同じ**（投入の元の 2 つのファイル）
   2. 内訳の和：政令市＝区の和・東京 23 区＝23 の区の和・全国＝都道府県の和
   3. 推計の 2020 年（R6 の市区町村ごとの合計）＝国勢調査の 2020 年（行政区域）
-  4. 沿線：幅に対して単調・**DB の駅の値（station_values）と比べて**、最大の駅の円 ≤ 沿線 ≤ 駅の円の和
+  4. 沿線：幅に対して単調・**DB の駅の値（station_values）と比べて**、最大の駅の円 ≤ 沿線 ≤ 駅の円の和（人口の 2020・2025 年）
   5. 無い値の理由（浜松の区の再編・浜通りの推計）
   6. 権限（anon は SELECT だけ・RLS）・大きさ・速さ・PostgREST（anon）から読める・書けない
 
-    python3 pipeline/golden_area_values_test.py           # 当てたあと：全 PASS で exit 0
-    python3 pipeline/golden_area_values_test.py --trial   # 当てる前：migration と投入をトランザクションの中で行い、確かめてロールバック（REST は見ない）
+    python3 pipeline/golden_area_values_test.py           # 当てたあと：全 PASS で exit 0（本番・REST も）
+    python3 pipeline/golden_area_values_test.py --dsn "host=127.0.0.1 port=5546 dbname=trial user=postgres"   # 手元の DB（REST は見ない）
+    python3 pipeline/golden_area_values_test.py --trial   # 表の無い DB だけ（はじめて当てる前）：migration と投入をトランザクションの中で行い、確かめてロールバック
 """
 
 from __future__ import annotations
 
+import argparse
 import json
+import math
 import re
 import sys
 import time
@@ -27,9 +31,11 @@ from pathlib import Path
 import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from area_common import AREA_VALUES_CSV, LINE_CORRIDOR_VALUES_CSV, read_csv  # noqa: E402
 from area_rules import ANCHORS, LINE_WIDTHS_M, RADIUS_SUFFIX  # noqa: E402
 from load_area_values import copy_area_values  # noqa: E402
-from load_to_supabase import ROOT, db_params  # noqa: E402
+from load_to_supabase import ROOT  # noqa: E402
+from station_values_swap import connect  # noqa: E402
 
 MIGRATION = ROOT / "supabase" / "migrations" / "20261010200000_area_values.sql"
 TABLES = ("area_metrics", "areas", "area_values")
@@ -44,6 +50,8 @@ MB = 1024 * 1024
 FAST_MS = 100
 #: 駅の値は整数に四捨五入してあるので、駅 1 つにつき 0.5 まで許す。
 STATION_ROUNDING = 0.5
+#: 沿線を駅の円の値と比べる人口の年（国のメッシュの最新の年と、基本単位区から割り振った年）。
+CORRIDOR_YEARS: tuple[int, ...] = (2020, 2025)
 
 
 class Checks:
@@ -73,8 +81,8 @@ def check_counts_and_anchors(checks: Checks, cur: psycopg.Cursor) -> None:
     counts = {t: one(cur, f"select count(*) from public.{t}") for t in TABLES}
     kinds = dict(cur.execute("select kind, count(*) from public.areas group by kind").fetchall())
     checks.add(
-        counts["area_metrics"] == 56 and counts["areas"] == 3_764 and counts["area_values"] == 201_066,
-        "件数：指標 56（年齢 32 を含む）・区域 3,764（行政 1,961＋沿線 1,803）・値 201,066", json.dumps(counts),
+        counts["area_metrics"] == 56 and counts["areas"] == 3_764 and counts["area_values"] == 202_869,
+        "件数：指標 56（年齢 32 を含む）・区域 3,764（行政 1,961＋沿線 1,803）・値 202,869", json.dumps(counts),
     )
     checks.add(
         kinds.get("prefecture") == 47 and kinds.get("city") == 20 and kinds.get("ward") == 171
@@ -90,6 +98,17 @@ def check_counts_and_anchors(checks: Checks, cur: psycopg.Cursor) -> None:
     catalog = json.loads((ROOT / "src" / "shared" / "catalog" / "area-catalog.json").read_text(encoding="utf-8"))
     mirrored = [row[0] for row in cur.execute("select meta from public.area_metrics order by id").fetchall()]
     checks.add(mirrored == catalog["metrics"], "area_metrics がカタログ（area-catalog.json）の写し", f"{len(mirrored)} 指標")
+
+
+def check_files(checks: Checks, cur: psycopg.Cursor) -> None:
+    """全部の値（区域と沿線 × 指標）が、投入の元の CSV と同じか（値は 8 バイトの実数のまま・許しは相対 1e-12）。"""
+    expected = {(row["area_key"], row["metric_key"]): float(row["value"]) for row in read_csv(AREA_VALUES_CSV) + read_csv(LINE_CORRIDOR_VALUES_CSV)}
+    cur.execute("select a.key, m.key, v.value from public.area_values v join public.areas a on a.id = v.area_id join public.area_metrics m on m.id = v.metric_id")
+    stored = {(area, metric): float(value) for area, metric, value in cur.fetchall()}
+    wrong = [key for key, value in expected.items() if key not in stored or not math.isclose(stored[key], value, rel_tol=1e-12, abs_tol=1e-9)]
+    extra = stored.keys() - expected.keys()
+    checks.add(bool(expected) and not wrong and not extra, f"全部の値（{len(expected):,}）が手元の CSV と同じ（区域と沿線・過不足なし）",
+               f"違う {len(wrong)} {wrong[:3]}・CSV に無い {len(extra)} {sorted(extra)[:3]}")
 
 
 def check_sums(checks: Checks, cur: psycopg.Cursor) -> None:
@@ -155,13 +174,13 @@ def check_corridors(checks: Checks, cur: psycopg.Cursor) -> None:
     """)
     checks.add(not_monotone == 0, "沿線は幅を広げても減らない（全路線・全指標）", f"崩れ {not_monotone}")
 
-    for width in LINE_WIDTHS_M:
-        station_key = f"pop_2020_{RADIUS_SUFFIX[width]}"
+    for year, width in ((year, width) for year in CORRIDOR_YEARS for width in LINE_WIDTHS_M):
+        station_key = f"pop_{year}_{RADIUS_SUFFIX[width]}"
         row = cur.execute("""
             with corridor as (
               select a.line_cd, v.value from public.areas a
               join public.area_values v on v.area_id = a.id join public.area_metrics m on m.id = v.metric_id
-              where a.kind = 'line' and a.width_m = %s and m.key = 'pop_2020'
+              where a.kind = 'line' and a.width_m = %s and m.key = %s
             ), stations as (
               select ls.line_cd, max(sv.value) as top, sum(sv.value) as total, count(*) as n
               from public.line_stations ls
@@ -173,10 +192,10 @@ def check_corridors(checks: Checks, cur: psycopg.Cursor) -> None:
                    count(*) filter (where c.value < s.top - %s),
                    count(*) filter (where c.value > s.total + %s * s.n)
             from corridor c join stations s using (line_cd)
-        """, (width, station_key, STATION_ROUNDING, STATION_ROUNDING)).fetchone()
+        """, (width, f"pop_{year}", station_key, STATION_ROUNDING, STATION_ROUNDING)).fetchone()
         checks.add(
             row is not None and row[0] == 601 and row[1] == 0 and row[2] == 0,
-            f"沿線 {RADIUS_SUFFIX[width]}：DB の駅の値と比べて 最大の駅の円 ≤ 沿線の人口（2020）≤ 駅の円の和",
+            f"沿線 {RADIUS_SUFFIX[width]}：DB の駅の値と比べて 最大の駅の円 ≤ 沿線の人口（{year}）≤ 駅の円の和",
             f"路線 {row[0] if row else '?'}・下回る {row[1] if row else '?'}・上回る {row[2] if row else '?'}",
         )
 
@@ -272,9 +291,13 @@ def check_rest(checks: Checks) -> None:
 
 
 def main() -> int:
-    trial = "--trial" in sys.argv
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--dsn", default=None, help="手元の DB（既定は .env の SUPABASE_DB_URL＝本番）")
+    parser.add_argument("--trial", action="store_true", help="表の無い DB で、migration と投入を試してロールバックする")
+    args = parser.parse_args()
+    trial = args.trial
     checks = Checks()
-    with psycopg.connect(**db_params()) as conn:
+    with connect(args.dsn) as conn:
         with conn.cursor() as cur:
             if trial:
                 cur.execute(MIGRATION.read_text(encoding="utf-8"))
@@ -282,13 +305,14 @@ def main() -> int:
                 print(f"（試し：migration と投入〔指標 {metrics}・区域 {areas:,}・値 {values:,}〕をトランザクションの中で行った。"
                       "最後にロールバックする）")
             check_counts_and_anchors(checks, cur)
+            check_files(checks, cur)
             check_sums(checks, cur)
             check_corridors(checks, cur)
             check_missing(checks, cur)
             check_security_size_speed(checks, cur)
         if trial:
             conn.rollback()
-    if not trial:
+    if not trial and args.dsn is None:
         check_rest(checks)
     print(f"\n{checks.total - checks.failed} / {checks.total} PASS")
     return 0 if checks.failed == 0 else 1

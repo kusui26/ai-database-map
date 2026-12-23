@@ -15,6 +15,8 @@ from dataclasses import asdict, dataclass
 from functools import cache
 from pathlib import Path
 
+from pop_2025_wording import PROVISIONAL_FLAG_JA, PROVISIONAL_JA, PROVISIONAL_YEAR, SOURCE_JA
+
 # --- 半径 ---------------------------------------------------------------
 
 RADIUS_M: dict[str, int] = {
@@ -65,6 +67,8 @@ SRC: dict[str, tuple[str, str]] = {
         "総務省 国勢調査 地域メッシュ統計（e-Stat）",
         "CC BY 4.0（政府統計・出典明記で商用可）",
     ),
+    # 2025 年の人口（2026-12-23・docs/population_mesh.md §13）。国の 2025 年のメッシュが出るまで、基本単位区の人口を割り振った値。
+    "population_2025": (SOURCE_JA, "CC BY 4.0（政府統計・出典明記で商用可）"),
     "income": (
         # 2015/2020年度は e-Stat 社会・人口統計体系、2025年度は総務省サイトの xlsx が出所
         # （SSDS は 2024 年度まで）。どちらも同じ原表＝『市町村税課税状況等の調』第11表。
@@ -205,6 +209,11 @@ class CatalogEntry:
     #: 増減率 rate_covid（2026-12-13）だけが持ち、ほかの項目では JSON に書かない（`entry_to_dict`・既存の項目の JSON は
     #: 変わらない）。年の無い値でも、バス停の数（現行）と増減率（2010→現行）は年から言える（`domain/metrics` の `periodOf`）。
     periodJa: str | None = None
+    #: 作り方の断り（国のメッシュが出るまでの 2025 年の人口だけ・2026-12-23・`pop_2025_wording.py`）。値の下の 1 行・図の点の補足・
+    #: AI の返り値が、この文をそのまま出す。ほかの項目では JSON に書かない。
+    provisionalJa: str | None = None
+    #: 注意のフラグ（`noticeFlagKey`）が立っている駅だけに続ける文（`pop_2025_*` の 6 項目だけ）。ほかの項目では JSON に書かない。
+    provisionalFlagJa: str | None = None
 
 
 def _make(
@@ -225,6 +234,8 @@ def _make(
     rankable: bool = True,
     srckey: str | None = None,
     periodJa: str | None = None,
+    provisionalJa: str | None = None,
+    provisionalFlagJa: str | None = None,
 ) -> CatalogEntry:
     source, lic = SRC[srckey or category]
     return CatalogEntry(
@@ -248,7 +259,54 @@ def _make(
         source=source,
         license=lic,
         periodJa=periodJa,
+        provisionalJa=provisionalJa,
+        provisionalFlagJa=provisionalFlagJa,
     )
+
+
+def _population_entry(col: str) -> CatalogEntry | None:
+    """人口の実績（1995〜2025 年）・増減率と、そのフラグ。該当しなければ None。
+
+    2025 年は、国のメッシュが出るまでの間、基本単位区の人口を割り振った値（`pop_2025_wording.py`）：出典を分け、作り方の断りを持たせる。
+    まとめて割り振った人が 1 割を超える駅の印（`pop_pooled_2025_*`）は**注意だけ**で、順位から外すフラグにはしない——印の付く駅も
+    9 割は 5% 以内で、外すと「人口が増えた駅」の上位がかえって悪くなる（計画書 261222 §4.6・D-10）。
+    """
+    m = re.fullmatch(rf"pop_(\d{{4}})_({RT})", col)
+    if m:
+        y, r = int(m[1]), m[2]
+        provisional = y == PROVISIONAL_YEAR
+        return _make(col, "pop", "level", "population", f"人口（{y}年・{r}圏）", "人", "int", radiusM=RADIUS_M[r], year=y,
+                     notice=f"pop_pooled_{y}_{r}" if provisional else None,
+                     provisionalFlagJa=PROVISIONAL_FLAG_JA if provisional else None, **_made_how(y))
+    m = re.fullmatch(r"pop_(\d{4})_500m_hidden_ratio", col)
+    if m:
+        y = int(m[1])
+        return _make(col, "pop_hidden_ratio", "ratio", "population",
+                     f"人口 秘匿・合算メッシュ割合（{y}年・500m圏）", "%", "ratio1",
+                     radiusM=500, year=y, rankable=False)
+    m = re.fullmatch(rf"pop_gr_(\d{{4}})_(\d{{4}})_({RT})", col)
+    if m:
+        new, old, r = int(m[1]), int(m[2]), m[3]
+        return _make(col, "pop_gr", "growth", "population", f"人口増減率（{old}→{new}年・{r}圏）", "%", "percent1",
+                     radiusM=RADIUS_M[r], year=new, yearBase=old, flag=f"pop_lowbase_{old}_{r}", **_made_how(new))
+    m = re.fullmatch(rf"pop_lowbase_(\d{{4}})_({RT})", col)
+    if m:
+        y, r = int(m[1]), m[2]
+        return _make(col, "pop_lowbase", "flag", "population",
+                     f"人口 低基準フラグ（{y}年・{r}圏／基準人口<50人）", None, None,
+                     radiusM=RADIUS_M[r], year=y, rankable=False)
+    m = re.fullmatch(rf"pop_pooled_(\d{{4}})_({RT})", col)
+    if m:
+        y, r = int(m[1]), m[2]
+        return _make(col, "pop_pooled", "flag", "population",
+                     f"人口 {y}年の参考値フラグ（{r}圏／町の番号や区切りが変わり、まとめて割り振った人>10%）", None, None,
+                     radiusM=RADIUS_M[r], year=y, rankable=False, srckey="population_2025")
+    return None
+
+
+def _made_how(year: int) -> dict[str, str]:
+    """その年の人口の出典と作り方の断り（割り振って作った年だけ。ほかの年は国のメッシュで、カテゴリの出典のまま）。"""
+    return {"srckey": "population_2025", "provisionalJa": PROVISIONAL_JA} if year == PROVISIONAL_YEAR else {}
 
 
 def _age_entry(col: str) -> CatalogEntry | None:
@@ -438,29 +496,9 @@ def build_entry(col: str) -> CatalogEntry:
                      None, None, rankable=False)
 
     # --- 人口 実績（population） ---
-    m = re.fullmatch(rf"pop_(\d{{4}})_({RT})", col)
-    if m:
-        y, r = int(m[1]), m[2]
-        return _make(col, "pop", "level", "population", f"人口（{y}年・{r}圏）", "人", "int",
-                     radiusM=RADIUS_M[r], year=y)
-    m = re.fullmatch(r"pop_(\d{4})_500m_hidden_ratio", col)
-    if m:
-        y = int(m[1])
-        return _make(col, "pop_hidden_ratio", "ratio", "population",
-                     f"人口 秘匿・合算メッシュ割合（{y}年・500m圏）", "%", "ratio1",
-                     radiusM=500, year=y, rankable=False)
-    m = re.fullmatch(rf"pop_gr_(\d{{4}})_(\d{{4}})_({RT})", col)
-    if m:
-        new, old, r = int(m[1]), int(m[2]), m[3]
-        return _make(col, "pop_gr", "growth", "population",
-                     f"人口増減率（{old}→{new}年・{r}圏）", "%", "percent1",
-                     radiusM=RADIUS_M[r], year=new, yearBase=old, flag=f"pop_lowbase_{old}_{r}")
-    m = re.fullmatch(rf"pop_lowbase_(\d{{4}})_({RT})", col)
-    if m:
-        y, r = int(m[1]), m[2]
-        return _make(col, "pop_lowbase", "flag", "population",
-                     f"人口 低基準フラグ（{y}年・{r}圏／基準人口<50人）", None, None,
-                     radiusM=RADIUS_M[r], year=y, rankable=False)
+    entry = _population_entry(col)
+    if entry is not None:
+        return entry
 
     # --- 人口の年齢（population・2026-11-24・計画書 docs/261122_PLAN_population_improvement.md §3） ---
     # 国勢調査 250m の年齢（2015・2020）を、年齢不詳を市区町村の不詳補完値に合わせて割り振ってから駅 × 半径へ
@@ -717,9 +755,10 @@ def build_entry(col: str) -> CatalogEntry:
     raise ValueError(f"未分類の列: {col!r}")
 
 
+#: 持つ項目だけに書く欄（ほかの項目の JSON は前と同じ）。
+OPTIONAL_FIELDS: tuple[str, ...] = ("periodJa", "provisionalJa", "provisionalFlagJa")
+
+
 def entry_to_dict(entry: CatalogEntry) -> dict[str, object]:
-    """JSON の 1 項目。`periodJa` は持つ項目だけに書く（ほかの項目の JSON は前と同じ）。"""
-    data = asdict(entry)
-    if data["periodJa"] is None:
-        del data["periodJa"]
-    return data
+    """JSON の 1 項目。`OPTIONAL_FIELDS` は持つ項目だけに書く。"""
+    return {key: value for key, value in asdict(entry).items() if value is not None or key not in OPTIONAL_FIELDS}

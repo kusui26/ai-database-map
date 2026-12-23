@@ -92,6 +92,7 @@ const BASE_LABELS: Readonly<Record<string, string>> = {
   pop: '人口',
   pop_gr: '人口増減率',
   pop_hidden_ratio: '秘匿・合算メッシュ割合',
+  pop_pooled: '人口 2025年の参考値フラグ',
   pop_pred: '将来推計人口',
   pop_gr_pred: '将来人口増減率',
   pop_err: '人口予測誤差率',

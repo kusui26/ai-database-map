@@ -7,9 +7,9 @@ import catalog from '@/shared/catalog/catalog.json'
  * catalog.json の破損を CI で検知する軽量ガード（本格的な Zod 検証は P3a）。
  */
 describe('metrics catalog (catalog.json)', () => {
-  it('列数の整合（値列984 ＋ 駅属性10 ＝ 994・人口の年齢 78 列は 2026-11-24・中古マンション 110 列は 2026-12-10）', () => {
-    expect(catalog.columnCount).toBe(994)
-    expect(catalog.entryCount).toBe(984)
+  it('列数の整合（値列1,032 ＋ 駅属性10 ＝ 1,042・人口の年齢 78 列は 2026-11-24・中古マンション 110 列は 2026-12-10・2025 年の人口 48 列は 2026-12-23）', () => {
+    expect(catalog.columnCount).toBe(1042)
+    expect(catalog.entryCount).toBe(1032)
     expect(catalog.entries.length).toBe(catalog.entryCount)
     expect(catalog.stationAttributes.length).toBe(10)
     expect(catalog.entries.length + catalog.stationAttributes.length).toBe(catalog.columnCount)

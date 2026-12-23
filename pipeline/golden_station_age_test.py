@@ -3,7 +3,8 @@
 `station_age.csv` の 78 列（第 1 段 66 列・フラグ 12 列）が DB にそのまま入ったかを、**全駅・全列・全セル**で確かめる。
 `validate_load.py`（全列の件数・無作為 300 セル・全国計）では、年齢の列は数十セルしか値を比べない。
 
-1. `metric_columns` がカタログ（`catalog.json`）の全項目と、id（列の並び）・key・meta で一致する。年齢の列は末尾
+1. `metric_columns` がカタログ（`catalog.json`）の全項目と、id（列の並び）・key・meta で一致する。年齢の列は 797 番目から
+   （あとから足した 2025 年の人口・中古マンションの列は、年齢の後ろ）
 2. 年齢の列の値が CSV と 1 セル残らず一致する（`station_values.value` が float4 なら float4 の値どうしで比べる。
    許容誤差は置かない）。NaN のセルとフラグの 0 には行が無い（「行が無い＝0」の規約）
 3. カタログに無い列の行が無い（`--append` が余分な行を残していない）
@@ -45,8 +46,8 @@ def read_age_frame() -> tuple[pd.DataFrame, list[str]]:
     return frame, list(frame.columns)
 
 
-def fetch_age_values(cur: psycopg.Cursor, first_id: int, last_id: int) -> pd.DataFrame:
-    """DB の年齢の列の行（grp・column_id・value）。COPY で一度に読む（60 万行）。"""
+def fetch_column_values(cur: psycopg.Cursor, first_id: int, last_id: int) -> pd.DataFrame:
+    """DB の、続いた番号の列の行（grp・column_id・value）。COPY で一度に読む（年齢の 78 列で 60 万行）。"""
     sql = (
         "copy (select s.grp, v.column_id, v.value from public.station_values v "
         "join public.stations s on s.id = v.station_id "
@@ -82,20 +83,20 @@ def column_problems(key: str, csv: pd.Series, db: pd.Series, value_type: str, is
 
 
 def catalog_checks(cur: psycopg.Cursor, entries: list[dict], age_keys: list[str]) -> list[Check]:
-    """1. metric_columns ＝ カタログ（id・key・meta）。年齢の列は末尾で、CSV の並びのとおり。"""
+    """1. metric_columns ＝ カタログ（id・key・meta）。年齢の列は、前からある列のすぐ後ろで、CSV の並びのとおり。"""
     cur.execute("select id, key, meta from public.metric_columns order by id")
     rows = cur.fetchall()
     id_key_bad = [(row[0], row[1]) for index, (row, entry) in enumerate(zip(rows, entries), start=1)
                   if row[0] != index or row[1] != entry["key"]]
     meta_bad = [row[1] for row, entry in zip(rows, entries) if row[2] != entry]
-    tail = [entry["key"] for entry in entries[ENTRIES_BEFORE_AGE:]]
+    block = [entry["key"] for entry in entries[ENTRIES_BEFORE_AGE:ENTRIES_BEFORE_AGE + len(age_keys)]]
     age_ids = [row[0] for row in rows if row[1] in set(age_keys)]
     expected_ids = list(range(ENTRIES_BEFORE_AGE + 1, ENTRIES_BEFORE_AGE + len(age_keys) + 1))
     return [
         (len(rows) == len(entries), f"metric_columns の行数 = カタログの項目数 = {len(entries)}", f"db={len(rows)}"),
         (not id_key_bad, "metric_columns の id と key がカタログの並びのとおり", f"{id_key_bad[:3]}"),
         (not meta_bad, "metric_columns の meta がカタログの項目と同じ（全項目）", f"{meta_bad[:3]}"),
-        (tail == age_keys, f"カタログの末尾 {len(age_keys)} 項目 = 年齢の CSV の列（並びも同じ）", f"{tail[:3]}"),
+        (block == age_keys, f"カタログの {ENTRIES_BEFORE_AGE + 1} 番目からの {len(age_keys)} 項目 = 年齢の CSV の列（並びも同じ）", f"{block[:3]}"),
         (age_ids == expected_ids, f"年齢の列の id = {expected_ids[0]}〜{expected_ids[-1]}（既存の id は動かない）",
          f"{age_ids[:3]}…"),
     ]
@@ -105,7 +106,7 @@ def value_checks(cur: psycopg.Cursor, age: pd.DataFrame, entries: list[dict]) ->
     """2. 年齢の列の全セル（CSV）＝ DB の行。"""
     value_type = value_column_type(cur)
     ids = {entry["key"]: index for index, entry in enumerate(entries, start=1) if entry["key"] in age.columns}
-    db = fetch_age_values(cur, min(ids.values()), max(ids.values()))
+    db = fetch_column_values(cur, min(ids.values()), max(ids.values()))
     flags = {entry["key"] for entry in entries if entry["key"] in ids and entry["kind"] == "flag"}
     by_column = {column_id: group.set_index("grp")["value"] for column_id, group in db.groupby("column_id")}
     empty = pd.Series(dtype="float64")

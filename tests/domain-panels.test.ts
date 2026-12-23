@@ -240,6 +240,72 @@ describe('populationPanels', () => {
   })
 })
 
+/** 2025 年の人口（国のメッシュが出るまで、国勢調査の小地域の人口を割り振った値・2026-12-23・261222 PR-2）。 */
+describe('populationPanels：2025 年の実績', () => {
+  const PROVISIONAL = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です'
+  const values2025 = new Map<string, number>([
+    ...popValues,
+    ['pop_2025_1km', 6300],
+    ['pop_gr_2025_2020_1km', 5],
+    ['pop_gr_2025_2015_1km', 26],
+    ['pop_2025_500m', 130],
+  ])
+  const trendOf = (values: ReadonlyMap<string, number>, radiusM: number) => {
+    const [chart] = populationPanels(buildStationDetail(station, values), radiusM)
+    if (chart?.type !== 'trendChart') throw new Error('推移の図が無い')
+    return chart
+  }
+
+  it('実績の線は 2025 年まで。2025 年の点だけが作り方の補足を持つ（文末の「。」は無い・印は変えない）', () => {
+    const [actual, r6, h30] = trendOf(values2025, 1000).series
+    expect(actual?.points).toEqual([
+      { x: 2015, y: 5000 },
+      { x: 2020, y: 6000 },
+      { x: 2025, y: 6300, note: PROVISIONAL },
+    ])
+    expect(actual).not.toHaveProperty('marker')
+    // 推計の線の 2025 年には付けない（国の推計で、割り振った値ではない）
+    for (const line of [r6, h30]) {
+      expect(line?.points.some((point) => point.note !== undefined)).toBe(false)
+    }
+  })
+
+  it('2025 年の値が無い駅・半径では、補足のある点も無い', () => {
+    const without = new Map([...values2025].filter(([key]) => key !== 'pop_2025_1km'))
+    expect(trendOf(without, 1000).series[0]?.points.map((point) => point.x)).toEqual([2015, 2020])
+  })
+
+  it('参考値の印の立っている駅だけ、図の下に ⚠ の 1 行（どの年の値かを言う・印の無い駅は今までどおり）', () => {
+    const plain = trendOf(values2025, 1000).flags
+    expect(plain.some((flag) => flag.label.includes('参考値です'))).toBe(false)
+    const flagged = trendOf(new Map([...values2025, ['pop_pooled_2025_1km', 1]]), 1000).flags
+    expect(flagged[0]).toEqual({
+      label: '2025年の人口：この駅の周りは町の番号や区切りが変わったため、参考値です',
+      level: 'warn',
+    })
+    expect(flagged.slice(1)).toEqual(plain)
+    // ほかの半径の印では出さない
+    const other = trendOf(new Map([...values2025, ['pop_pooled_2025_500m', 1]]), 1000).flags
+    expect(other).toEqual(plain)
+  })
+
+  it('増減率の表：2020→2025 年の行が入り、⚠ は母数のフラグだけ（参考値の印では付けない）', () => {
+    const values = new Map([...values2025, ['pop_pooled_2025_1km', 1]] as const)
+    const [, table] = populationPanels(buildStationDetail(station, values), 1000)
+    const rows = table?.type === 'statTable' ? table.rows : []
+    expect(rows).toEqual([
+      { label: '2015→2020', value: '+20.0%', flagged: false },
+      { label: '2020→2025', value: '+5.0%', flagged: false },
+      { label: '2015→2025', value: '+26.0%', flagged: false },
+    ])
+  })
+
+  it('500m の秘匿の注意は、国のメッシュの最新の年（2020 年）のまま（2025 年の値に秘匿は無い）', () => {
+    const labels = trendOf(values2025, 500).flags.map((flag) => flag.label)
+    expect(labels).toContain('500m圏は秘匿・合算メッシュ割合 21.8%（2020年）')
+  })
+})
+
 const p5cValues = new Map<string, number>([
   // 地価（lp_med は年次系列＝P5d。現在値バーは最新年 2026 を使う）
   ['lp_near_price', 37600000],

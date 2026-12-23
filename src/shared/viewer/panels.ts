@@ -429,7 +429,7 @@ function stationProfileNode(panel: StationProfilePanel): VNode {
   ])
 }
 
-/** 区域の値の行（名前 ／ 見出しの文 ／ 作り方）。推計の山と当たり具合は次の行に。 */
+/** 区域の値の行（名前 ／ 見出しの文 ／ 作り方）。作り方の断り・推計の山・当たり具合は次の行に。 */
 function areaTotalRows(total: AreaTotalLine): VNode[] {
   const row = el('tr', {
     children: [
@@ -439,6 +439,7 @@ function areaTotalRows(total: AreaTotalLine): VNode[] {
     ],
   })
   const extras = [
+    total.noteJa,
     total.peak === null ? null : `推計の山：${total.peak.year}年 ${total.peak.valueJa}`,
     total.accuracy?.textJa ?? null,
   ].filter((text): text is string => text !== null)

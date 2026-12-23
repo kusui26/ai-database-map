@@ -190,7 +190,10 @@ describe('GET /api/areas/summary の地点から N m', () => {
     const area = body.areas[0]
     expect(area).toMatchObject({ ref: POINT, kind: 'point', nameJa: '選んだ地点から 1km' })
     expect(area?.stationCount).toBe(POINT_STATION_COUNT)
-    expect(area?.totals.find((total) => total.id === 'population')?.lead.value).toBe(50_732)
+    expect(area?.totals.find((total) => total.id === 'population')?.lead).toMatchObject({
+      year: 2025,
+      value: 53_560,
+    })
     expect(body.coloring).toBeNull()
   })
 

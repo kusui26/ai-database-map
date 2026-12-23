@@ -6,7 +6,8 @@
  * 既定は折れ線。`panel.stacked === true` のときだけ**積み上げ縦棒**にする
  * （内訳の合計そのものが指標のとき＝売上・年齢別の人口）。軸・凡例・ツールチップの見た目は共通。
  * `panel.projectedFrom` があれば、その年からの棒を淡く描き、実績との境に破線と「推計」を置く（年齢別の人口・261125）。
- * 折れ線の `marker` の系列は線を引かず菱形の印だけを描き、点の `note` はツールチップの値に添える（中古マンション・261210）。
+ * 折れ線の `marker` の系列は線を引かず菱形の印だけを描き、点の `note` はツールチップの値に添える（中古マンション・261210。
+ * 長い補足〔2025 年の人口の作り方・261222〕は、値の下の行に折り返す）。
  */
 
 import { useMemo } from 'react'
@@ -22,10 +23,11 @@ import {
   PROJECTION_RULE_DASH_PX,
   SEGMENT_GAP_PX,
 } from '@/shared/constants'
-import { formatNumber, formatTick, formatWithUnit } from '@/shared/format'
+import { formatNumber, formatTick } from '@/shared/format'
 import { ensureChartRegistered } from '@/components/charts/chart-setup'
 import { cn } from '@/lib/utils'
 import { isProjected, labeledTotalXs, projectedIndex, trendXs } from '@/shared/trend-stack'
+import { lineTooltipLabel } from './lineTooltip'
 import {
   shownTotal,
   stackTooltipLabel,
@@ -64,14 +66,6 @@ const MARKER_RING_PX = 2
 /** 凡例の見本（印のある図だけ）：線の長さと菱形の高さ（px）。 */
 const LEGEND_LINE_WIDTH_PX = 12
 const LEGEND_MARKER_HEIGHT_PX = 8
-
-/** ツールチップ 1 項目のうち、折れ線で使うぶんだけ。 */
-type TooltipLike = {
-  dataset: { label?: string }
-  parsed: { y: number | null }
-  datasetIndex: number
-  dataIndex: number
-}
 
 /** hex 色を rgba（低アルフ塗り）に変換する。 */
 function withAlpha(hex: string, alpha: number): string {
@@ -123,26 +117,6 @@ function buildScales(
       border: { display: false },
     },
   }
-}
-
-/** その系列のその年の点の補足（無ければ undefined）。 */
-function pointNote(
-  panel: TrendChartPanel,
-  datasetIndex: number,
-  x: number | undefined,
-): string | undefined {
-  return panel.series[datasetIndex]?.points.find((point) => point.x === x)?.note
-}
-
-/** ツールチップ 1 行（系列名: 値＋単位・点の補足があれば括弧で添える）。 */
-function tooltipLabel(
-  item: TooltipLike,
-  panel: TrendChartPanel,
-  labels: readonly number[],
-): string {
-  const value = `${item.dataset.label ?? ''}: ${formatWithUnit(item.parsed.y, panel.format, panel.unit)}`
-  const note = pointNote(panel, item.datasetIndex, labels[item.dataIndex])
-  return note === undefined ? value : `${value}（${note}）`
 }
 
 /** x（年）の一覧を全系列から統合して昇順に並べる（積み上げの規則と同じ並び・`shared/trend-stack.ts`）。 */
@@ -293,7 +267,7 @@ function LineTrend({ panel, labels }: { panel: TrendChartPanel; labels: number[]
         tooltip: {
           callbacks: {
             title: (items) => (items[0] === undefined ? '' : `${items[0].label}年`),
-            label: (item) => tooltipLabel(item, panel, labels),
+            label: (item) => lineTooltipLabel(item, panel, labels),
           },
         },
       },

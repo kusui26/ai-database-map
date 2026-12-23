@@ -358,9 +358,9 @@ describe('一覧のキャッシュ', () => {
 describe('名前の候補は、指標・年の誤りより先に返す', () => {
   const YEAR_ERROR = '指定した年の指標がありません'
 
-  it('rankStations：無い年（2025）と同じ名前の路線（東西線）→ 年の誤りでなく候補', async () => {
+  it('rankStations：無い年（2018）と同じ名前の路線（東西線）→ 年の誤りでなく候補', async () => {
     const result = await TOOL_SPECS.rankStations.run(
-      { metric: 'pop_gr', year: 2025, routes: ['東西線'] },
+      { metric: 'pop_gr', year: 2018, routes: ['東西線'] },
       CTX,
     )
     expect(result.effects).toEqual([])
@@ -372,7 +372,7 @@ describe('名前の候補は、指標・年の誤りより先に返す', () => {
 
   it('rankStations：名前が決まれば、無い年は今までどおり断る（集計もしない）', async () => {
     const result = await TOOL_SPECS.rankStations.run(
-      { metric: 'pop_gr', year: 2025, routes: ['東急東横線'] },
+      { metric: 'pop_gr', year: 2018, routes: ['東急東横線'] },
       CTX,
     )
     expect(result.effects).toEqual([])
@@ -392,7 +392,7 @@ describe('名前の候補は、指標・年の誤りより先に返す', () => {
 
   it('buildDataset：無い年とセレクタの同じ名前の路線 → 候補', async () => {
     const result = await TOOL_SPECS.buildDataset.run(
-      { stations: { routes: ['東西線'] }, metrics: ['pop_gr'], years: [2025] },
+      { stations: { routes: ['東西線'] }, metrics: ['pop_gr'], years: [2018] },
       CTX,
     )
     expect(result.effects).toEqual([])
@@ -403,7 +403,7 @@ describe('名前の候補は、指標・年の誤りより先に返す', () => {
 
   it('buildDataset：grps で選んだときは、無い年を今までどおり断る', async () => {
     const result = await TOOL_SPECS.buildDataset.run(
-      { grps: ['渋谷#0'], metrics: ['pop_gr'], years: [2025] },
+      { grps: ['渋谷#0'], metrics: ['pop_gr'], years: [2018] },
       CTX,
     )
     expect(result.effects).toEqual([])

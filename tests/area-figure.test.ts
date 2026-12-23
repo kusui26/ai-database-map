@@ -294,7 +294,7 @@ describe('地図の色分けの選び方（areaColor）', () => {
   const DEFAULT_1KM = defaultColorEntry(1000)?.key ?? ''
 
   it('既定（null）は人口の増減（5 年・その半径）を選んだ形で出す', () => {
-    expect(DEFAULT_1KM).toBe('pop_gr_2020_2015_1km')
+    expect(DEFAULT_1KM).toBe('pop_gr_2025_2020_1km')
     expect(colorSelectionOf(null, 1000)).toEqual({
       kind: 'metric',
       key: DEFAULT_1KM,
@@ -305,7 +305,7 @@ describe('地図の色分けの選び方（areaColor）', () => {
 
   it('色分けしない（none）・色分けできない key（既定に戻す）', () => {
     expect(colorSelectionOf(NO_COLORING, 1000)).toEqual({ kind: 'none' })
-    expect(colorSelectionOf('nope', 500)).toMatchObject({ key: 'pop_gr_2020_2015_500m' })
+    expect(colorSelectionOf('nope', 500)).toMatchObject({ key: 'pop_gr_2025_2020_500m' })
     expect(colorSelectionOf('pop_2020_1km_flag', 1000)).toMatchObject({ key: DEFAULT_1KM })
   })
 
@@ -328,9 +328,12 @@ describe('地図の色分けの選び方（areaColor）', () => {
   })
 
   it('変種を選ぶと図の半径の key（人口の増減を選び直せば既定＝null に戻る）', () => {
-    const token = variantTokenOf('pop_gr_2020_2015_2km') ?? ''
+    const token = variantTokenOf('pop_gr_2025_2020_2km') ?? ''
     expect(colorByForVariant('population', token, 1000, 'pax_2024')).toBeNull()
     expect(colorByForVariant('population', token, 2000, null)).toBeNull()
+    // 前の 5 年（2015→2020 年）は既定ではない指標として残る
+    const before = variantTokenOf('pop_gr_2020_2015_2km') ?? ''
+    expect(colorByForVariant('population', before, 1000, null)).toBe('pop_gr_2020_2015_1km')
     expect(colorByForVariant('population', 'nope', 1000, 'pax_2024')).toBe('pax_2024')
   })
 

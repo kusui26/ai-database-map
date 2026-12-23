@@ -6,7 +6,7 @@ import {
   type DatasetColumn,
 } from '@/ai/dataset/columns'
 import { buildDatasetCsv, datasetNotes, datasetPreview, datasetRowCount } from '@/ai/dataset/csv'
-import { passengerColumnNotes } from '@/ai/dataset/column-notes'
+import { passengerColumnNotes, provisionalColumnNotes } from '@/ai/dataset/column-notes'
 import {
   DATASET_URL_TTL_MS,
   datasetQuerySchema,
@@ -34,12 +34,44 @@ describe('resolveDatasetColumns（列解決＝カタログが単一の真実）'
   it('ファミリは既定（1km・直近）で確定し、埋めた事実を notes に残す', () => {
     const result = resolveDatasetColumns(['pop_gr'], undefined, undefined)
     if (!result.ok) throw new Error(result.error)
-    expect(result.valueKeys).toEqual(['pop_gr_2020_2015_1km'])
+    expect(result.valueKeys).toEqual(['pop_gr_2025_2020_1km'])
     expect(result.notes.length).toBeGreaterThan(0)
     // 増減率の信頼性フラグ列が自動で同伴する（§5.4-4 を CSV の形で強制）。
-    expect(result.flagKeys).toContain('pop_lowbase_2015_1km')
-    const flagColumn = result.columns.find((column) => column.key === 'pop_lowbase_2015_1km')
+    expect(result.flagKeys).toContain('pop_lowbase_2020_1km')
+    const flagColumn = result.columns.find((column) => column.key === 'pop_lowbase_2020_1km')
     expect(flagColumn?.role).toBe('flag')
+  })
+
+  it('2025 年の人口には参考値の印の列が同伴し、どの値の印か・注意だけ（行を除外しない）と分かる', () => {
+    const result = resolveDatasetColumns(['pop', 'pop_gr'], undefined, undefined)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.valueKeys).toEqual(['pop_2025_1km', 'pop_gr_2025_2020_1km'])
+    expect(result.flagKeys).toEqual(['pop_pooled_2025_1km', 'pop_lowbase_2020_1km'])
+    const columnOf = (key: string) => result.columns.find((column) => column.key === key)
+    expect(columnOf('pop_2025_1km')).toMatchObject({
+      reliabilityFlagKey: null,
+      noticeFlagKey: 'pop_pooled_2025_1km',
+    })
+    expect(columnOf('pop_pooled_2025_1km')?.noticeOnly).toBe(true)
+    // 除外に使うフラグと値の列には、注意だけの印を付けない（JSON にも出さない）
+    for (const key of ['pop_lowbase_2020_1km', 'pop_2025_1km', 'pop_gr_2025_2020_1km']) {
+      expect(columnOf(key), key).not.toHaveProperty('noticeOnly')
+    }
+  })
+
+  it('注意だけのフラグは、どの指標の除外にも使わないもの（年齢不詳・コロナの被覆・所得の政令市も同じ扱い）', () => {
+    const noticeOnlyOf = (metric: string): readonly string[] => {
+      const result = resolveDatasetColumns([metric], undefined, undefined)
+      if (!result.ok) throw new Error(result.error)
+      return result.columns
+        .filter((column) => column.noticeOnly === true)
+        .map((column) => column.key)
+    }
+    expect(noticeOnlyOf('pop65_share_2020_1km')).toEqual(['pop_ageunk_2020_1km'])
+    expect(noticeOnlyOf('rate_covid')).toEqual(['flag_covid'])
+    expect(noticeOnlyOf('inc_total_2025_1km')).toEqual(['inc_city_only_1km'])
+    expect(noticeOnlyOf('condo70')).toEqual([])
+    expect(noticeOnlyOf('pop_gr_2020_2015_1km')).toEqual([])
   })
 
   it('years 配列はファミリ×各年に展開される', () => {
@@ -51,23 +83,23 @@ describe('resolveDatasetColumns（列解決＝カタログが単一の真実）'
   it('radiusM でファミリの半径が確定する', () => {
     const result = resolveDatasetColumns(['pop'], 2000, undefined)
     if (!result.ok) throw new Error(result.error)
-    expect(result.valueKeys).toEqual(['pop_2020_2km'])
+    expect(result.valueKeys).toEqual(['pop_2025_2km'])
   })
 
   it('重複（ファミリと完全一致キーが同じ列）を落とす', () => {
-    const result = resolveDatasetColumns(['pop', 'pop_2020_1km'], undefined, undefined)
+    const result = resolveDatasetColumns(['pop', 'pop_2025_1km'], undefined, undefined)
     if (!result.ok) throw new Error(result.error)
-    expect(result.valueKeys).toEqual(['pop_2020_1km'])
+    expect(result.valueKeys).toEqual(['pop_2025_1km'])
   })
 
   it('重複は最初に出た順で落とす（値の列も、既定の注記も 1 つずつ）', () => {
     const result = resolveDatasetColumns(
-      ['pop_2020_1km', 'pax_2024', 'pop', 'pax_2024', 'pop_gr', 'pop_gr'],
+      ['pop_2025_1km', 'pax_2024', 'pop', 'pax_2024', 'pop_gr', 'pop_gr'],
       undefined,
       undefined,
     )
     if (!result.ok) throw new Error(result.error)
-    expect(result.valueKeys).toEqual(['pop_2020_1km', 'pax_2024', 'pop_gr_2020_2015_1km'])
+    expect(result.valueKeys).toEqual(['pop_2025_1km', 'pax_2024', 'pop_gr_2025_2020_1km'])
     const popGrNotes = result.notes.filter((note) => note.startsWith('pop_gr: '))
     expect(popGrNotes).toHaveLength(1)
   })
@@ -300,6 +332,7 @@ const valueColumn: DatasetColumn = {
   yearBase: null,
   vintage: null,
   reliabilityFlagKey: 'pop_flag',
+  noticeFlagKey: 'pop_flag',
   source: 'S',
   license: 'L',
 }
@@ -309,6 +342,7 @@ const flagColumn: DatasetColumn = {
   role: 'flag',
   kind: 'flag',
   reliabilityFlagKey: null,
+  noticeFlagKey: null,
 }
 const columns = [valueColumn, flagColumn]
 const values = { 'A#0': { pop_2020_1km: 5000, pop_flag: 1 } } // B は両列とも欠損
@@ -367,6 +401,23 @@ describe('buildDatasetCsv（欠損の非対称と引用）', () => {
     expect(notes.join('\n')).toContain('pop_2020_1km=1')
     expect(notes.join('\n')).toContain('1=注意')
     expect(notes.join('\n')).toContain('pop_flag=1')
+    expect(notes.join('\n')).toContain('該当行は除外するか注記して使うこと')
+    expect(notes.join('\n')).not.toContain('除外せず')
+  })
+
+  it('notes：注意だけのフラグ列は「除外せず、注記して使う」（除外に使うフラグの文とは分ける）', () => {
+    const notice = { ...flagColumn, key: 'pop_notice', noticeOnly: true as const }
+    const both = datasetNotes([stationA], values, [...columns, notice])
+    expect(both).toContain(
+      'フラグ列は 1=注意（低分母・極端値など）・0=該当なし。該当行は除外するか注記して使うこと。',
+    )
+    expect(both).toContain(
+      '注意だけのフラグ列（pop_notice）は 1=注意・0=該当なし。これだけが 1 の行は値を使えるので、除外せず、注記して使うこと（除外のフラグ列も 1 の行は、そちらに従う）。',
+    )
+    // 注意だけのフラグしか無ければ「除外するか」とも「除外のフラグ列」とも言わない
+    const only = datasetNotes([stationA], values, [valueColumn, notice]).join('\n')
+    expect(only).toContain('これだけが 1 の行は値を使えるので、除外せず、注記して使うこと。')
+    expect(only).not.toMatch(/除外するか|除外のフラグ列/)
   })
 })
 
@@ -404,6 +455,40 @@ describe('passengerColumnNotes（乗降客数は駅の全社の合計・会社�
     )
     expect(flagsOnly.some((column) => column.category === 'passenger')).toBe(true) // flag_covid が残る
     expect(passengerColumnNotes(flagsOnly, 'wide')).toEqual([])
+  })
+})
+
+describe('datasetNotes：コロナ前後比（注意のフラグが、除外に使う極端値の行でも 1 になる）', () => {
+  it('除外と注意の両方が 1 の行を「除外せず」と言わない（御厨 +4,778% などの 85 駅）', () => {
+    const result = resolveDatasetColumns(['rate_covid'], undefined, undefined)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.flagKeys).toEqual(['flag_covid_lown', 'flag_covid'])
+    const values = { 'A#0': { rate_covid: 4777.9, flag_covid: 1, flag_covid_lown: 1 } }
+    const notes = datasetNotes([stationA], values, result.columns)
+    const excluding = notes.findIndex((note) => note.includes('該当行は除外するか注記して使うこと'))
+    const notice = notes.findIndex((note) => note.startsWith('注意だけのフラグ列（flag_covid）'))
+    expect(excluding).toBeGreaterThanOrEqual(0)
+    expect(notice).toBe(excluding + 1)
+    expect(notes[notice]).toContain('これだけが 1 の行は')
+    expect(notes[notice]).toContain('除外のフラグ列も 1 の行は、そちらに従う')
+  })
+})
+
+describe('provisionalColumnNotes（2025 年の人口の作り方・2026-12-23）', () => {
+  function notesOf(metrics: readonly string[]): readonly string[] {
+    const result = resolveDatasetColumns(metrics, undefined, undefined)
+    if (!result.ok) throw new Error(result.error)
+    return provisionalColumnNotes(result.columns)
+  }
+
+  it('2025 年の人口・増減率の列を並べて、カタログの文で 1 行（印の列は並べない）', () => {
+    expect(notesOf(['pop', 'pax_2024', 'pop_gr', 'pop_2020_1km'])).toEqual([
+      'pop_2025_1km・pop_gr_2025_2020_1km：2025年は国勢調査の小地域の人口を当サイトで割り振った値です。',
+    ])
+  })
+
+  it('2020 年までの人口・推計・ほかの指標だけなら何も言わない', () => {
+    expect(notesOf(['pop_2020_1km', 'pop_gr_2020_2015_1km', 'pop_pred', 'pax_2024'])).toEqual([])
   })
 })
 

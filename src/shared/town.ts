@@ -57,6 +57,8 @@ const TOWN_SOURCE_PARTS = {
   url: 'https://nlftp.mlit.go.jp/isj/',
   /** 整備年とファイル（版）。 */
   versionJa: '令和7年度 大字・町丁目レベル位置参照情報（19.0b）',
+  /** 2025 年の人口を割り振るとき、新しい町の場所の手がかりに使ったファイル（版・2026-12-23・`pipeline/block_places.py`）。 */
+  streetVersionJa: '令和7年度 街区レベル位置参照情報（24.0a）',
   /** 編集・加工した者と、何をしたか。 */
   editedJa: 'AI Database Map が加工（検索のため名前の表記をそろえた）',
   licenseJa: '公共データ利用規約（第1.0版）・位置参照情報利用約款（測量・各種の証明には使えない）',

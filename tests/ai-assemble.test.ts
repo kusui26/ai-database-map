@@ -495,6 +495,63 @@ describe('summarizePanels', () => {
     )
   })
 
+  it('人口の推移：実績の端点と 2025 年の補足だけ。重ねて描く推計の線（R6・H30）は、今までどおり渡さない', () => {
+    // 武蔵小杉 1km：実績の 2025 年は 78,961 人、R6 推計の 2025 年は 73,458 人（2026-12-23 の値）。H30 推計の 2050 年は見本の数。
+    const values = {
+      ...KOSUGI_VALUES_1KM,
+      pop_2025_1km: 78961,
+      pop_gr_2025_2020_1km: 4.7,
+      pop_pred_2018_2025_1km: 71000,
+      pop_pred_2018_2050_1km: 66000,
+    }
+    const effect: StationDetailEffect = {
+      kind: 'stationDetail',
+      detail: buildStationDetail(KOSUGI_STATION, new Map(Object.entries(values))),
+      category: 'population',
+      radiusM: 1000,
+    }
+    const panels = panelsForStationDetail(effect)
+    const summary = summarizePanels(panels)
+    expect(summary.split('\n')).toContain(
+      '人口の推移（実績・将来推計・1km圏）: 実績 2015年 67,587 → 2025年 78,961（1 つ前の 2020年は 75,418・2025年は国勢調査の小地域の人口を当サイトで割り振った値です）',
+    )
+    expect(summary).toContain('2020→2025 +4.7%')
+    // 図には 3 本とも描く（要約だけの決まり）。推計の値・名前は要約に出ない
+    const chart = panels.find((panel) => panel.type === 'trendChart')
+    expect(chart?.type === 'trendChart' ? chart.series.map((each) => each.label) : []).toEqual([
+      '実績',
+      'R6推計',
+      'H30推計',
+    ])
+    for (const text of ['R6推計', 'H30推計 20', '73,458', '71,000', '66,000']) {
+      expect(summary, text).not.toContain(text)
+    }
+  })
+
+  it('人口の推移：最後の値はいつも 2025 年。1 つ前（2020 年）の値も補足に入れる——30 年で増えて直近の 5 年で減った駅を「増加傾向」と読ませない', () => {
+    const summaryOf = (values: Record<string, number>): string => {
+      const detail = buildStationDetail(KOSUGI_STATION, new Map(Object.entries(values)))
+      const effect: StationDetailEffect = {
+        kind: 'stationDetail',
+        detail,
+        category: 'population',
+        radiusM: 1000,
+      }
+      return summarizePanels(panelsForStationDetail(effect))
+    }
+    const note = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です）'
+    // 東京駅 1km（1995 年 3,239 人から増えたが、2020→2025 年は −5.2%）
+    const tokyo = { pop_1995_1km: 3239, pop_2015_1km: 4126, pop_2020_1km: 4248, pop_2025_1km: 4027 }
+    expect(summaryOf(tokyo)).toContain(
+      `実績 1995年 3,239 → 2025年 4,027（1 つ前の 2020年は 4,248・${note}`,
+    )
+    // 点が 2 つなら同じ年を 2 度書かない・1 つなら 1 つだけ
+    expect(summaryOf({ pop_2020_1km: 4248, pop_2025_1km: 4027 })).toContain(
+      `実績 2020年 4,248 → 2025年 4,027（${note}`,
+    )
+    expect(summaryOf({ pop_2025_1km: 194 })).toContain(`実績 2025年 194（${note}`)
+  })
+
   it('折れ線は以前のまま（最初の系列の端点）', () => {
     const summary = summarizePanels(panelsForStationDetail(paxEffect))
     expect(summary).toContain('乗降客数の推移: 2011年 920,144 → 2024年 1,262,604')
@@ -517,6 +574,28 @@ describe('summarizePanels', () => {
       '駅の周り（1km圏・エリア全体の値ではない）: 人口の増減（2015→2020年）中央値 +2.5%',
     )
     expect(summary).toContain('地図の色分け: 人口増減率（2015→2020年・1km圏）。赤は増加')
+  })
+
+  it('エリアの要約：割り振って作った値の断りは、作り方の札のすぐ後に（区域の値の文と同じ括弧）', () => {
+    const panel = panelFixture('areaSummary')
+    if (panel.type !== 'areaSummary') throw new Error('見本が違う')
+    const [card] = panel.areas
+    const [total] = card?.totals ?? []
+    if (card === undefined || total === undefined) throw new Error('見本が空')
+    const population = {
+      ...total,
+      id: 'population' as const,
+      labelJa: '人口',
+      methodJa: 'メッシュの按分',
+      headlineJa: '770,020 人（2025年）・2020→2025年で +1.3%',
+      peak: null,
+      accuracy: null,
+      noteJa: '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。',
+    }
+    const summary = summarizePanels([{ ...panel, areas: [{ ...card, totals: [population] }] }])
+    expect(summary).toContain(
+      '人口 770,020 人（2025年）・2020→2025年で +1.3%［メッシュの按分］（2025年は国勢調査の小地域の人口を当サイトで割り振った値です。）',
+    )
   })
 
   it('エリアの要約：色分けしなかったら理由だけを渡す（「色分けした」と書かせない）', () => {

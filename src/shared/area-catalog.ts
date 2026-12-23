@@ -31,6 +31,8 @@ export const areaSourceSchema = z.object({
   method: areaMethodSchema,
   sourceJa: z.string(),
   license: z.string(),
+  /** 作り方の断り（沿線の 2025 年の人口だけ・駅の指標の `provisionalJa` と同じ文・2026-12-23）。ほかは null。 */
+  provisionalJa: z.string().nullable().default(null),
 })
 export type AreaSource = z.infer<typeof areaSourceSchema>
 

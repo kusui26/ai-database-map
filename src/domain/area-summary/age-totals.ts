@@ -206,6 +206,7 @@ function ageTotalOf(
     ...spec.parts(points, lead, unit, futureYear),
     peak: null,
     accuracy: null,
+    noteJa: null,
   }
 }
 

@@ -20,11 +20,16 @@
 5. チャットの回答（駅カード＋プロフィール・⤢ は概要タブ）：広い画面は駅詳細が**概要タブ**で開き（覚えたタブが所得でも）、
    チップは「横浜 の概要」。携帯は会話の中にプロフィールが出て、⤢ でシートが概要タブで開く
 
+6. 2025 年の人口（2026-12-23・`docs/261222_PLAN_population_2025_update.md` §6.2・§6.3）：値のすぐ下に作り方の断りが 1 回だけ。
+   町の番号や区切りが変わった駅（桃山台＝1km だけ参考値の印が 1）では、数字に ⚠ が付き、断りに「参考値です」が続く。値も位置
+   （県内・市内の順位）も隠さない。印の無い半径（2km）に替えると、⚠ も「参考値です」も消える
+
 `/api/chat` は差し替える（モデルには触らない）。プロフィールの中身は本物の API（`/api/stations/[grp]/profile`）から取って
 回答に載せる——サーバの `stationProfilePanel` と同じ形に写す。
 """
 
 import json
+import re
 import sys
 import urllib.parse
 import urllib.request
@@ -36,6 +41,11 @@ BASE = sys.argv[2] if len(sys.argv) > 2 else "http://localhost:3399"
 
 STORAGE_KEY = "ai-database-map:detail-tab"
 YOKOHAMA = "横浜#0"
+#: 割り振って作った 2025 年の人口の断りと、参考値の印の断り（`pipeline/pop_2025_wording.py`・カタログの文）。
+PROVISIONAL_JA = "2025年は国勢調査の小地域の人口を当サイトで割り振った値です。"
+REFERENCE_JA = "この駅の周りは町の番号や区切りが変わったため、参考値です。"
+#: 1km の参考値の印（`pop_pooled_2025_1km`）が 1 で、2km の印は無い駅。
+MOMOYAMADAI = "桃山台#0"
 WIDE = {"width": 1440, "height": 900}
 PHONE = {"width": 390, "height": 844}
 WAIT_MS = 20_000
@@ -235,6 +245,9 @@ def scenario_overview(browser: Browser, viewport: dict, name: str) -> None:
     for needle in ["このプロフィールで見ていないこと", "治安（犯罪の件数）", "良し悪しでは", "円で集計"]:
         check(f"「{needle}」は出さない（応答と AI の本文に残す・261110 §7）", needle not in text)
     check("市内では比べない所得には、その理由が出る", "市全体の平均が主" in text)
+    check("人口は 2025 年 45,597 人で、すぐ下に作り方の断りが 1 回だけ", "2025年" in text and "45,597 人" in text and text.count(PROVISIONAL_JA) == 1,
+          f"{text.count(PROVISIONAL_JA)} 回")
+    check("参考値の印の無い駅には、参考値と言わない", "参考値です" not in text)
     check("概要タブは災害の要約を出さない（災害は「災害」タブで見る）", "区域図が無い災害" not in text)
     check("概要タブに災害タブへの案内の文を出さない（タブが見えている・261110 §7.1 案 B）", "上のバッジ" not in text and "「災害」タブで詳しく見る" not in text)
     heights = position_heights(page)
@@ -258,6 +271,33 @@ def scenario_radius(browser: Browser) -> None:
     check("題が「横浜の周辺（2km圏）」になる", wait_for_text(page, "横浜の周辺（2km圏）"))
     check("URL は r=2000", params(page).get("r") == "2000", str(params(page)))
     check("radiusM=2000 で取り直す", any("radiusM=2000" in url for url in requests), "\n".join(requests))
+    check("画面のエラーなし", not errors, "; ".join(errors))
+    context.close()
+
+
+def population_row(page: Page) -> str:
+    """概要タブの「人口」の行（値・位置・すぐ下の断り）の文字。"""
+    row = page.locator("li").filter(has=page.locator("p", has_text=re.compile(r"^人口\s*\d{4}年$")))
+    return row.first.inner_text() if row.count() > 0 else ""
+
+
+def scenario_reference(browser: Browser, viewport: dict, name: str) -> None:
+    print(f"[概要タブ：2025 年の人口が参考値の駅（桃山台 1km）だけ ⚠ と断り・{name}]")
+    context, page, errors = open_page(browser, viewport)
+    page.goto(f"{BASE}/?grp={quote(MOMOYAMADAI)}&tab=overview&r=1000", wait_until="networkidle")
+    check("桃山台のプロフィールが出る", wait_for_text(page, "桃山台の周辺（1km圏）"))
+    row = population_row(page)
+    check("人口は 42,270 人（2025年）で ⚠ が付く", "42,270 人" in row and "2025年" in row and "⚠" in row, row)
+    check("断りの後ろに参考値の理由が続く", f"{PROVISIONAL_JA}{REFERENCE_JA}" in row, row)
+    check("位置（府内 174/480・市内 4/14）は隠さない", "174/480" in row and "4/14" in row, row)
+    check("横にはみ出さない", not overflows_horizontally(page))
+    page.screenshot(path=f"{OUT}/profile-reference-{name}.png")
+    if viewport is WIDE:
+        page.locator("aside").get_by_role("button", name="2km", exact=True).click()
+        check("2km に替わる", wait_for_text(page, "桃山台の周辺（2km圏）"))
+        row = population_row(page)
+        check("印の無い 2km では ⚠ も「参考値です」も無い（作り方の断りは残る）",
+              PROVISIONAL_JA in row and "⚠" not in row and "参考値です" not in row, row)
     check("画面のエラーなし", not errors, "; ".join(errors))
     context.close()
 
@@ -332,6 +372,8 @@ with sync_playwright() as playwright:
     scenario_overview(browser, WIDE, "wide")
     scenario_overview(browser, PHONE, "phone")
     scenario_radius(browser)
+    scenario_reference(browser, WIDE, "wide")
+    scenario_reference(browser, PHONE, "phone")
     scenario_switch_station(browser)
     scenario_chat_wide(browser, PROFILE)
     scenario_chat_phone(browser, PROFILE)

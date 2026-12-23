@@ -1,13 +1,14 @@
 """P1 — メトリクス・カタログ生成。
 
-値の表（`station_dataset.csv` の右に `station_age.csv` を駅で連結した 884 列・`station_columns.py`）のヘッダを読み、
-値列（874）を CatalogEntry へ、識別列（10）を駅属性へ振り分けて `src/shared/catalog/catalog.json` を出力する。
+値の表（`station_dataset.csv` の右に、年齢・2025 年の人口・中古マンションの CSV を駅で連結した 1,042 列・`station_columns.py`）の
+ヘッダを読み、値列（1,032）を CatalogEntry へ、識別列（10）を駅属性へ振り分けて `src/shared/catalog/catalog.json` を出力する。
 あわせて目視レビュー用の日本語ラベル一覧 `docs/catalog_labels.md` を出力する。
 
     python3 pipeline/build_catalog.py
 
 カタログは「コードが正・DB はミラー」（plan_fable §2.2-③）の契約物としてコミットする。
-id は列の並びで振るので、列を足すときは末尾に足す（年齢の列は station_dataset.csv の右・2026-11-24）。
+id は列の並びで振る（足した列より前の id は動かない。並びの決まりは `station_columns.py`）。画面と AI に見せる並びは、アプリが読むときに
+決める（2025 年の人口は後ろに足した列だが、先頭に出す・`src/shared/catalog.ts`）。
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ def render_labels(entries: list, header_len: int) -> str:
     lines: list[str] = [
         "# メトリクス・カタログ ラベル一覧（自動生成）",
         "",
-        f"`pipeline/build_catalog.py` が値の表（`station_dataset.csv` ＋ `station_age.csv`・{header_len}列）から生成。"
+        f"`pipeline/build_catalog.py` が値の表（`station_dataset.csv` ＋ 足した CSV 3 つ・{header_len}列）から生成。"
         f" 値列 {len(entries)} エントリ ＋ 駅属性 {len(IDENTITY_COLUMNS)}。",
         "",
         "凡例: `key` — ラベル 〔単位・format・rankable・⚠→信頼性フラグ〕",

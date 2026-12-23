@@ -96,6 +96,20 @@ function substitutionNote(stat: ResolvedStationStat, requested: RadiusM): string
   return `${radiusLabel(requested)}圏は算出対象外のため、${radiusLabel(stat.entry.radiusM)}圏の値です。`
 }
 
+/**
+ * 割り振って作った 2025 年の人口の断り（「駅の周りの2025年は…割り振った値です。」）。人口の行だけ（増減の行には続けない・駅の概要と
+ * 同じ）。「駅の周りの」を付けるのは、すぐ近くに市区町村の公表値（2025 年）が並ぶため——公表値まで割り振った値と読ませない。
+ */
+function stationsProvisionalNote({ kind, provisionalJa }: CatalogEntry): string | null {
+  return kind !== 'level' || provisionalJa === null ? null : `駅の周りの${provisionalJa}`
+}
+
+/** 分布の行の断り（半径を替えたこと・2025 年の人口の作り方）。無ければ null。 */
+function statNote(stat: ResolvedStationStat, requested: RadiusM): string | null {
+  const notes = [substitutionNote(stat, requested), stationsProvisionalNote(stat.entry)]
+  return notes.filter((note) => note !== null).join('') || null
+}
+
 /** 分布の数と言い方（DB の行が無ければ、値のある駅 0）。 */
 function distributionOf(
   row: StationStatRow | undefined,
@@ -138,6 +152,6 @@ export function stationStatOf(
     format: entry.format,
     ...distribution,
     missingN: Math.max(stationCount - distribution.n - distribution.flaggedN, 0),
-    noteJa: substitutionNote(stat, requested),
+    noteJa: statNote(stat, requested),
   }
 }

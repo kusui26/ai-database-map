@@ -11,7 +11,7 @@
  * - 駅の絞り込み：政令市は名前の前方一致、東京 23 区は区のコードの頭 3 桁、区・市町村は 5 桁、都道府県は名前、全国は絞らない
  */
 
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -248,11 +248,15 @@ describe('地点から N m（point:経度,緯度@m・2026-12-09・計画書 2612
     expect(isPointAreaRef('muni:14100')).toBe(false)
   })
 
-  it('範囲と半径は DB の関数（migration 20261208230000）の入力の確かめと同じ数', () => {
-    const sql = readFileSync(
-      join(process.cwd(), 'supabase/migrations/20261208230000_point_mesh_cells.sql'),
-      'utf8',
-    )
+  it('範囲と半径は DB のいまの関数（point_mesh_values を定義する、いちばん新しい migration）の入力の確かめと同じ数', () => {
+    const folder = join(process.cwd(), 'supabase/migrations')
+    const definitions = readdirSync(folder)
+      .sort()
+      .map((name) => ({ name, sql: readFileSync(join(folder, name), 'utf8') }))
+      .filter(({ sql }) => /create (or replace )?function public\.point_mesh_values\(/.test(sql))
+    // 作った migration（2026-12-08）と、2025 年の人口を足した migration（2026-12-23）。古いほうだけを見ていると、いまの関数が違っても通る
+    expect(definitions.length).toBeGreaterThanOrEqual(2)
+    const sql = definitions.at(-1)?.sql ?? ''
     expect(sql).toContain(
       `in_lon between ${west} and ${east} and in_lat between ${south} and ${north}`,
     )

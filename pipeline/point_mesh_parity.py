@@ -9,8 +9,8 @@
 - 総数（人口・推計・事業所・従業者）と補う前の年齢不詳：四捨五入（`np.rint`＝偶数への丸め。駅の値と同じ）
 - 年齢 4 区分：年ごとに、区分を年齢の順に積んだ累積を四捨五入して差を取る（`age_integers.cumulative_round`・区分の和＝総数）
 
-許す差（計画書 §12）：国勢調査の人口・事業所・従業者は 0（セルの値が整数で、4 バイトでも変わらない）。推計・年齢・年齢不詳は
-±1 人（セルの値の小数の端が 4 バイトで丸まり、0.5 人の境目で四捨五入が逆に転ぶことがある）。
+許す差（計画書 §12）：国勢調査 2015・2020 年の人口・事業所・従業者は 0（セルの値が整数で、4 バイトでも変わらない）。2025 年の人口・推計・
+年齢・年齢不詳は ±1 人（セルの値の小数の端が 4 バイトで丸まり、0.5 人の境目で四捨五入が逆に転ぶことがある）。
 """
 
 from __future__ import annotations
@@ -25,9 +25,9 @@ from age_integers import cumulative_round
 from age_rules import BANDS, CENSUS_YEARS, PROFILE_YEARS
 from area_rules import age_key
 from mesh_cells_common import AGE_UNKNOWN_COLUMNS, GRID_250, GRID_500, INTEGER_COLUMNS, ROOT, mesh_metric_keys
+from station_columns import read_station_columns
 from station_radii import RADIUS_NAMES
 
-STATION_DATASET_CSV = ROOT / "data" / "derived" / "station_dataset.csv"
 STATION_AGE_PROFILES_CSV = ROOT / "data" / "derived" / "station_age_profiles.csv"
 #: 4 バイトにしても変わらない値（セルの値が整数）。駅の値と 1 人も違わないこと。
 EXACT_KEYS: tuple[str, ...] = INTEGER_COLUMNS
@@ -80,13 +80,11 @@ class StationValues:
 
 
 def read_station_values(grps: list[str] | None = None) -> StationValues:
-    """駅の値の CSV（`station_dataset.csv`・`station_age_profiles.csv`）。`grps` を渡すとその駅だけ。"""
-    for path in (STATION_DATASET_CSV, STATION_AGE_PROFILES_CSV):
-        if not path.exists():
-            raise SystemExit(f"{path.relative_to(ROOT)} がありません")
-    columns = ["grp", "lon", "lat", *(f"{key}_{name}" for key in TOTAL_KEYS if key not in AGE_UNKNOWN_COLUMNS
-                                      for name in RADIUS_NAMES.values())]
-    dataset = pd.read_csv(STATION_DATASET_CSV, usecols=columns).set_index("grp")
+    """駅の値の CSV（`station_columns.py` の表・`station_age_profiles.csv`）。`grps` を渡すとその駅だけ。"""
+    if not STATION_AGE_PROFILES_CSV.exists():
+        raise SystemExit(f"{STATION_AGE_PROFILES_CSV.relative_to(ROOT)} がありません")
+    dataset = read_station_columns(["lon", "lat", *(f"{key}_{name}" for key in TOTAL_KEYS if key not in AGE_UNKNOWN_COLUMNS
+                                                    for name in RADIUS_NAMES.values())])
     profiles = pd.read_csv(STATION_AGE_PROFILES_CSV)
     if grps is not None:
         dataset = dataset.loc[grps]

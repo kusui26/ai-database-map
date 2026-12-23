@@ -22,6 +22,7 @@ from pathlib import Path
 
 from age_rules import MUNI_CODE_RENAMES
 from area_rules import ANCHORS, HAMAMATSU_CODE
+from station_columns import STATION_POP_2025_CSV
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
@@ -172,8 +173,8 @@ POOLED_SHARE = 0.10
 
 #: 250m のセルの 2025 年の人口（code・people・pooled）。
 CELLS_PARQUET = DERIVED_DIR / "pop_cells_2025.parquet"
-#: 駅 × 半径の 2025 年の人口・増減率・印（48 列。PR-2 でカタログに入れる）。
-STATION_POP_CSV = DERIVED_DIR / "station_pop_2025.csv"
+#: 駅 × 半径の 2025 年の人口・増減率・印（48 列）。カタログと DB は、駅の値の表（`station_columns.py`）の 1 つとして読む。
+STATION_POP_CSV = STATION_POP_2025_CSV
 #: 人が見て確かめる一覧（つなぎ方・上位と下位の駅）。
 AUDIT_DIR = DERIVED_DIR / "pop_2025_audit"
 #: 増減率の、もとの年（新しい順。`pop_gr_2025_<年>_<半径>`）。

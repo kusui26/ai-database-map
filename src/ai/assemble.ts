@@ -511,6 +511,23 @@ function endpointText(point: ValuedPoint, format: MetricFormat | null): string {
   return point.note === undefined ? value : `${value}（${point.note}）`
 }
 
+/**
+ * 最後の点だけ補足がある（作り方がほかの年と違う＝2025 年の人口）ときは、1 つ前の点の値も補足に入れる（「1 つ前の 2020年は 4,248」）。
+ * 端点だけでは直近の向きが見えず、30 年で増えて直近の 5 年で減った駅（東京駅：3,239 → 4,248 → 4,027 人）を「増加傾向」と言った。
+ * 端点の並びに足す（1995 → 2020 → 2025）と、今度は 2020 年をいまの人口として答えた——最後の値は、いつも端点に置く（2026-12-24 の評価）。
+ */
+function withPointBefore(
+  last: ValuedPoint,
+  before: ValuedPoint | undefined,
+  format: MetricFormat | null,
+): ValuedPoint {
+  if (last.note === undefined || before === undefined || before.note !== undefined) return last
+  return {
+    ...last,
+    note: `1 つ前の ${before.x}年は ${formatNumber(before.y, format)}・${last.note}`,
+  }
+}
+
 /** 折れ線の端点（最初と最後の有効値）を「年 値」に整形。 */
 function endpoints(points: readonly LinePoint[], format: MetricFormat | null): string {
   const valid = points.filter((point): point is ValuedPoint => point.y !== null)
@@ -519,22 +536,28 @@ function endpoints(points: readonly LinePoint[], format: MetricFormat | null): s
   if (first === undefined || last === undefined) return '—'
   const head = endpointText(first, format)
   if (last.x === first.x) return head
-  return `${head} → ${endpointText(last, format)}`
+  // 点が 2 つなら、1 つ前の点は最初の点（もう書いてある）
+  const before = valid.length > 2 ? valid.at(-2) : undefined
+  return `${head} → ${endpointText(withPointBefore(last, before, format), format)}`
 }
 
 const nonEmpty = (part: string): boolean => part.length > 0
 
-/** 点に補足（`note`）のある図か（中古マンション・2026-12-10）。 */
+/** 点に補足（`note`）のある図か（中古マンション・2026-12-10・2025 年の人口・2026-12-23）。 */
 const hasPointNotes = (panel: TrendChartPanel): boolean =>
   panel.series.some((series) => series.points.some((point) => point.note !== undefined))
 
 /**
  * 折れ線の要約（最初の系列の端点）。点に補足のある図は、**系列ごとに名前・端点・補足**を書く——中古マンションは 2 つの情報の
  * 線と今の値（両方の取引の平均）が別の数で、最初の線だけでは今の値と取り違える。件数と平均築年数も点ごとに違う。
+ *
+ * 推計の線（破線）は、補足のある図でも書かない（前から渡していない）。人口の推移は 2 つの版の推計を重ねて見比べる図で、古い
+ * H30 推計の 2050 年の値が、答えに使う R6 推計の 2050 年（年齢別の人口の要約）と並ぶと取り違える（2026-12-23）。
  */
 function lineBody(panel: TrendChartPanel): string {
   if (hasPointNotes(panel)) {
     return panel.series
+      .filter((series) => series.dashed !== true)
       .map((series) => `${series.label} ${endpoints(series.points, panel.format)}`)
       .join('・')
   }
@@ -566,9 +589,10 @@ function stackedBody(panel: TrendChartPanel): string {
   return `${head} ${parts.join('・')}`
 }
 
-/** 区域の値 1 系統（見出しの文に年と増減が入っている・作り方と推計の山・当たり具合を添える）。 */
+/** 区域の値 1 系統（見出しの文に年と増減が入っている・作り方とその断り・推計の山・当たり具合を添える）。 */
 function areaTotalText(total: AreaTotalLine): string {
   const extras = [
+    total.noteJa,
     total.peak === null ? null : `推計の山 ${total.peak.year}年`,
     total.accuracy?.textJa ?? null,
   ].filter((extra): extra is string => extra !== null)

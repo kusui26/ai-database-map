@@ -5,7 +5,7 @@ build_area_values.py・build_line_corridors.py が書いた CSV を、別の経�
 1. **推計＝社人研**：行政区域の将来推計人口（R6 を市区町村ごとに足したもの）が、社人研の地域別推計（令和 5 年推計・
    結果表 xlsx）と 2020〜2050 年のすべての市区町村・政令市・都道府県で 1 人単位で一致する
 2. **固定値**：公表値（横浜市・川崎市・全国…）と一致する（`area_rules.ANCHORS`）
-3. **沿線の不変条件**（駅の半径の値 `station_dataset.csv` と比べる）
+3. **沿線の不変条件**（駅の半径の値〔`station_columns.py` の表。2025 年は `station_pop_2025.csv`〕と比べる）
    - 沿線 ≥ その路線のどの駅の円の値（同じ幅）・沿線 ≤ 駅の円の値の和（円は重なりうる）
    - **円が重ならない路線では、沿線＝駅の円の値の和**（同じ方法で作っていることの確かめ）
 4. **形**：全路線 × 3 幅がそろう・駅の数が路線の駅の数と合う・区域の鍵が重ならない・区域の値の鍵がカタログにある
@@ -53,6 +53,7 @@ from area_rules import (  # noqa: E402
     RADIUS_SUFFIX,
     age_key,
 )
+from station_columns import read_station_columns  # noqa: E402
 
 #: 駅の値は整数に四捨五入してあるので、駅 1 つにつき 0.5 まで許す（沿線との比べ方）。
 #: 実測（2026-10-10）：円の重ならない 6,042 組で、差は駅 1 つあたり最大 0.48＝丸めの分だけ。
@@ -237,12 +238,11 @@ class Bounds:
 
 
 def check_corridors(checks: Checks, values: dict[tuple[str, str], float], corridors: list[Corridor]) -> None:
-    """年齢以外の指標：駅の値（`station_dataset.csv` の同じ名前の列）と比べる。"""
+    """年齢以外の指標：駅の値（同じ名前の列・人口は 2025 年も）と比べる。"""
     catalog = json.loads(AREA_CATALOG_JSON.read_text(encoding="utf-8"))
     line_metrics = [m["key"] for m in catalog["metrics"]
                     if m["sources"]["line"] is not None and m["baseMetric"] not in AGE_KEY_PREFIXES.values()]
-    columns = {f"{m}_{RADIUS_SUFFIX[w]}" for m in line_metrics for w in LINE_WIDTHS_M}
-    stations = pd.read_csv(DERIVED_DIR / "station_dataset.csv", usecols=["grp", *sorted(columns)]).set_index("grp")
+    stations = read_station_columns([f"{m}_{RADIUS_SUFFIX[w]}" for m in line_metrics for w in LINE_WIDTHS_M])
     bounds = Bounds(STATION_ROUNDING)
     for corridor in corridors:
         for metric in line_metrics:

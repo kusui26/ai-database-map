@@ -77,10 +77,10 @@ function itemOf(profile: ReturnType<typeof buildStationProfile>, id: string) {
 // --- 載せる指標（items.ts） --------------------------------------------------
 
 describe('載せる指標と年（カタログから決める）', () => {
-  it('1km 圏：13 指標・人口の増減は 5 年・将来は 20 年先・高齢化率は 2020 年・地価の増減は 5 年・中古マンションは半径なし', () => {
+  it('1km 圏：13 指標・人口は 2025 年・増減は 5 年・将来は 20 年先・高齢化率は 2020 年・地価の増減は 5 年・中古マンションは半径なし', () => {
     expect(rankedKeys(resolveProfileSections(1000))).toEqual([
-      'pop_2020_1km',
-      'pop_gr_2020_2015_1km',
+      'pop_2025_1km',
+      'pop_gr_2025_2020_1km',
       'pop_gr_pred_2024_2040_1km',
       'pop65_share_2020_1km',
       'inc_pc_2025_1km',
@@ -362,14 +362,49 @@ describe('組み立て（buildStationProfile）', () => {
   it('項目：値は単位つき・増減は符号つき・県内と市内の位置', () => {
     const profile = buildStationProfile(inputFor())
     const population = itemOf(profile, 'population')
-    expect(population.valueJa).toBe('43,471 人')
-    expect(population.periodJa).toBe('2020年')
+    expect(population.valueJa).toBe('45,597 人')
+    expect(population.periodJa).toBe('2025年')
     expect(population.positions.map((each) => each.labelJa)).toEqual([
       '神奈川県内 348 駅中 66 位（上位 19%）',
       '横浜市内 137 駅中 37 位（上位 28%）',
     ])
-    expect(itemOf(profile, 'populationChange').valueJa).toBe('+5.3%')
+    const change = itemOf(profile, 'populationChange')
+    expect([change.valueJa, change.periodJa]).toEqual(['+4.9%', '2020→2025年'])
     expect(itemOf(profile, 'landPrice').valueJa).toBe('1,735,000 円/㎡')
+  })
+
+  it('人口の値の下に、作り方の断り 1 行（カタログの文のまま）。すぐ下の「人口の増減」には続けない', () => {
+    const profile = buildStationProfile(inputFor())
+    expect(itemOf(profile, 'population').noteJa).toBe(
+      '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。',
+    )
+    expect(itemOf(profile, 'population').flagged).toBe(false)
+    expect(itemOf(profile, 'populationChange').noteJa).toBeNull()
+  })
+
+  it('参考値の印（まとめて割り振った人が 1 割超）の駅だけ ⚠ が付き、断りに続けてそう言う', () => {
+    const values = new Map(Object.entries({ ...VALUES_1KM, pop_pooled_2025_1km: 1 }))
+    const profile = buildStationProfile(inputFor({ values }))
+    const population = itemOf(profile, 'population')
+    expect(population.flagged).toBe(true)
+    expect(population.noteJa).toBe(
+      '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。' +
+        'この駅の周りは町の番号や区切りが変わったため、参考値です。',
+    )
+    expect(population.valueJa).toBe('45,597 人') // 値は隠さない
+    expect(population.positions).toHaveLength(2) // 位置も出す（順位から外さない・D-10）
+    expect(profile.notesJa).toContain(PROFILE_FLAG_NOTE_JA)
+    // 選んだ半径の印だけを見る（ほかの半径の印では付かない）
+    const other = new Map(Object.entries({ ...VALUES_1KM, pop_pooled_2025_500m: 1 }))
+    expect(itemOf(buildStationProfile(inputFor({ values: other })), 'population').flagged).toBe(
+      false,
+    )
+  })
+
+  it('人口の値が無い駅は「—」で、断りも出さない（「—」の下に「割り振った値です」と言わない）', () => {
+    const values = new Map(Object.entries(VALUES_1KM).filter(([key]) => key !== 'pop_2025_1km'))
+    const population = itemOf(buildStationProfile(inputFor({ values })), 'population')
+    expect([population.valueJa, population.noteJa]).toEqual(['—', null])
   })
 
   it('高齢化率（D-6・2026-11-25）：「住む人」の将来の人口の下・2020 年・県内と市内の位置・注記なし', () => {
@@ -423,7 +458,7 @@ describe('組み立て（buildStationProfile）', () => {
     expect(trend.key).toBe('lp_gr_2026_2021_1km')
     expect(trend.radiusM).toBe(1000)
     expect(trend.noteJa).toBe('500m圏は算出対象外のため、1km圏の値です。')
-    expect(itemOf(profile, 'population').valueJa).toBe('4,881 人')
+    expect(itemOf(profile, 'population').valueJa).toBe('5,329 人')
     expect(profile.character.basisJa).toContain('179,031 人') // 1km 圏の従業者
   })
 
@@ -475,7 +510,7 @@ describe('組み立て（buildStationProfile）', () => {
   it('出典：指標の出典は profile.sources、災害の出典は hazard.sources（分けて持つ）', () => {
     const profile = buildStationProfile(inputFor())
     const metricSources = profile.sources.map((each) => each.source)
-    expect(metricSources.some((source) => source.includes('国勢調査'))).toBe(true)
+    expect(metricSources.some((source) => source.includes('令和7年国勢調査 小地域集計'))).toBe(true)
     expect(new Set(metricSources).size).toBe(metricSources.length) // 重複なし
     const hazardSources = profile.hazard?.sources.map((each) => each.source) ?? []
     expect(hazardSources.length).toBeGreaterThan(0)

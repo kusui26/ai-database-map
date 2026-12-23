@@ -99,8 +99,12 @@ beforeEach(() => {
     { seq: 2, grp: '代官山#0', label: '代官山' },
   ])
   db.datasetRows.mockResolvedValue({
-    '渋谷#0': { pop_2020_1km: 31640, pop_gr_2020_2015_1km: 7.2, pop_gr_pred_2024_2050_1km: -1.6 },
-    '代官山#0': { pop_2020_1km: 52529, pop_gr_2020_2015_1km: 5.7, pop_gr_pred_2024_2050_1km: -0.3 },
+    '渋谷#0': { pop_2025_1km: 31869, pop_gr_2025_2020_1km: 0.7, pop_gr_pred_2024_2050_1km: -1.6 },
+    '代官山#0': {
+      pop_2025_1km: 51177,
+      pop_gr_2025_2020_1km: -2.6,
+      pop_gr_pred_2024_2050_1km: -0.3,
+    },
   })
   db.stationByGrp.mockImplementation(async (grp: string) => (grp === '竹橋#0' ? TAKEBASHI : null))
   // 駅の年齢の表（駅から N m の年齢）：既定は表に無い駅（空）。年齢を見る試験だけ竹橋の表を返す
@@ -152,7 +156,7 @@ describe('GET /api/areas/summary', () => {
       '3,750,952 人（2025年）・2020→2025年で -0.7%（2015→2020年は +1.4%）',
     )
     expect(yokohama?.breakdown?.rows).toHaveLength(18)
-    expect(body.coloring).toEqual({ metricKey: 'pop_gr_2020_2015_1km', areas: ['muni:14100'] })
+    expect(body.coloring).toEqual({ metricKey: 'pop_gr_2025_2020_1km', areas: ['muni:14100'] })
     expect(body.legend?.classes.map((each) => each.count)).toEqual([4, 16, 25, 59, 32])
     expect(body.radiusM).toBe(1000)
     // 区域の行は内訳の子ごと 1 回・分布と色分けの値は政令市の名前の前方一致で
@@ -160,15 +164,15 @@ describe('GET /api/areas/summary', () => {
     expect(db.areaRows).toHaveBeenCalledWith(['muni:14100'], true)
     expect(db.areaStationStats).toHaveBeenCalledWith(
       [
-        'pop_2020_1km',
-        'pop_gr_2020_2015_1km',
+        'pop_2025_1km',
+        'pop_gr_2025_2020_1km',
         'pop_gr_pred_2024_2050_1km',
         'lp_med_2026_1km',
         'emp_n_2021_1km',
       ],
       { municipality: '横浜市' },
     )
-    expect(db.stationMetricValues).toHaveBeenCalledWith('pop_gr_2020_2015_1km', {
+    expect(db.stationMetricValues).toHaveBeenCalledWith('pop_gr_2025_2020_1km', {
       municipality: '横浜市',
     })
   })
@@ -196,16 +200,24 @@ describe('GET /api/areas/summary', () => {
     expect(db.lineStationsInOrder).toHaveBeenCalledWith(26001)
     expect(db.datasetRows).toHaveBeenCalledWith(
       ['渋谷#0', '代官山#0'],
-      ['pop_2020_1km', 'pop_gr_2020_2015_1km', 'pop_gr_pred_2024_2050_1km'],
+      ['pop_2025_1km', 'pop_gr_2025_2020_1km', 'pop_gr_pred_2024_2050_1km'],
     )
     const [toyoko] = body.areas
     expect(toyoko?.breakdown?.rows.map((row) => row.nameJa)).toEqual(['渋谷', '代官山'])
+    expect(toyoko?.breakdown?.rows.map((row) => row.changeJa)).toEqual(['+0.7%', '-2.6%'])
+    // 沿線の 2025 年は割り振って作った値なので、人口の値のすぐ下にそう言う（公表値の市区町村には無い）
+    expect(toyoko?.totals[0]?.headlineJa).toBe(
+      '770,020 人（2025年）・2020→2025年で +1.3%（2015→2020年は +5.3%）',
+    )
+    expect(toyoko?.totals[0]?.noteJa).toBe(
+      '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。',
+    )
     expect(toyoko?.totals.find((total) => total.id === 'populationFuture')?.headlineJa).toBe(
       '2050年 787,122 人（推計・2020年比 +4.9%）',
     )
   })
 
-  it('駅から 5km：起点の駅を引き、区域の値はその円の値（要る key だけ・1995〜2010 年は使わない・1,277,680 人）', async () => {
+  it('駅から 5km：起点の駅を引き、区域の値はその円の値（要る key だけ・1995〜2010 年は使わない・1,346,957 人）', async () => {
     db.datasetRows.mockResolvedValue({ '竹橋#0': TAKEBASHI_5KM })
     db.stationAgeProfile.mockResolvedValue(TAKEBASHI_AGE_ROWS)
     const body = areaSummaryResponseSchema.parse(
@@ -214,9 +226,15 @@ describe('GET /api/areas/summary', () => {
     expect(db.stationByGrp).toHaveBeenCalledWith('竹橋#0')
     const [grps, keys] = db.datasetRows.mock.calls[0] ?? []
     expect(grps).toEqual(['竹橋#0'])
-    expect(keys).toHaveLength(19)
+    expect(keys).toHaveLength(21) // 区域の値の 20 と、2025 年の人口の参考値の印
     expect(keys).toEqual(
-      expect.arrayContaining(['pop_2015_5km', 'pop_pred_2024_2050_5km', 'emp_n_2021_5km']),
+      expect.arrayContaining([
+        'pop_2015_5km',
+        'pop_2025_5km',
+        'pop_pred_2024_2050_5km',
+        'emp_n_2021_5km',
+        'pop_pooled_2025_5km',
+      ]),
     )
     expect(keys).not.toContain('pop_1995_5km')
     expect(db.areaStationStats).toHaveBeenCalledWith(expect.any(Array), {
@@ -224,8 +242,10 @@ describe('GET /api/areas/summary', () => {
     })
     const [near] = body.areas
     expect(near?.ref).toBe('near:竹橋#0@5000')
-    expect(near?.totals[0]?.headlineJa).toBe('1,277,680 人（2020年）・2015→2020年で +9.8%')
-    // 年齢（2026-11-25）：駅の年齢の表の 5km だけを読む（年齢の列は dataset_rows に頼まない＝上の 19 key のまま）
+    expect(near?.totals[0]?.headlineJa).toBe(
+      '1,346,957 人（2025年）・2020→2025年で +5.4%（2015→2020年は +9.8%）',
+    )
+    // 年齢（2026-11-25）：駅の年齢の表の 5km だけを読む（年齢の列は dataset_rows に頼まない＝上の 21 key のまま）
     expect(db.stationAgeProfile).toHaveBeenCalledWith('竹橋#0')
     const age = near?.totals.filter(
       (total) => total.id === 'workingAge' || total.id === 'agingRate',
@@ -237,6 +257,23 @@ describe('GET /api/areas/summary', () => {
     expect(body.sources.map((each) => each.source).join('\n')).toContain(
       '国勢調査 地域メッシュ統計（e-Stat 統計GIS',
     )
+  })
+
+  it('駅から 5km：DB の参考値の印が 1 の駅だけ、人口の断りに参考値の理由が続く（0 と、行の無いときは続かない）', async () => {
+    db.stationAgeProfile.mockResolvedValue(TAKEBASHI_AGE_ROWS)
+    const madeHow = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。'
+    const reference = 'この駅の周りは町の番号や区切りが変わったため、参考値です。'
+    for (const [flag, note] of [
+      [{ pop_pooled_2025_5km: 1 }, `${madeHow}${reference}`],
+      [{ pop_pooled_2025_5km: 0 }, madeHow],
+      [{}, madeHow],
+      [{ pop_pooled_2025_1km: 1 }, madeHow], // ほかの半径の印は見ない
+    ] as const) {
+      db.datasetRows.mockResolvedValue({ '竹橋#0': { ...TAKEBASHI_5KM, ...flag } })
+      const response = await summary('area=near:竹橋%230@5000')
+      const body = areaSummaryResponseSchema.parse(await response.json())
+      expect(body.areas[0]?.totals[0]?.noteJa, JSON.stringify(flag)).toBe(note)
+    }
   })
 
   it('駅から 5km：駅の年齢の表が無い駅（表に無い）は、年齢の 2 行を出さない（人口などはそのまま）', async () => {
@@ -272,8 +309,8 @@ describe('GET /api/areas/summary', () => {
 
   it('半径を替えると、分布と色分けの指標もその半径', async () => {
     await summary('area=muni:14100&radiusM=2000')
-    expect(db.areaStationStats.mock.calls[0]?.[0]).toContain('pop_2020_2km')
-    expect(db.stationMetricValues).toHaveBeenCalledWith('pop_gr_2020_2015_2km', expect.anything())
+    expect(db.areaStationStats.mock.calls[0]?.[0]).toContain('pop_2025_2km')
+    expect(db.stationMetricValues).toHaveBeenCalledWith('pop_gr_2025_2020_2km', expect.anything())
   })
 
   it('colorBy=none は色分けの値を引かない・colorBy に指標を渡すとその指標で（分布にも足す）', async () => {

@@ -43,7 +43,7 @@ from area_common import (  # noqa: E402
 )
 from area_rules import AGE_KEY_PREFIXES, ANCHORS, LINE_WIDTHS_M, area_metrics  # noqa: E402
 
-#: 沿線 1 つが持つ値の数（人口 2・推計 11・事業所 3・従業者 3・年齢 32＝区域の指標のうち沿線でも作るもの）。
+#: 沿線 1 つが持つ値の数（人口 3・推計 11・事業所 3・従業者 3・年齢 32＝区域の指標のうち沿線でも作るもの）。
 LINE_METRIC_COUNT = sum(1 for metric in area_metrics() if metric.line is not None)
 #: 2020 年の年齢の 4 区分（行政区域の和＝人口の照合に使う）。
 AGE_KEYS_2020 = tuple(f"{prefix}_2020" for prefix in AGE_KEY_PREFIXES.values())
@@ -159,7 +159,7 @@ POST_LOAD_CHECKS: tuple[tuple[str, str, object], ...] = (
         0,
     ),
     (
-        f"沿線にはどれも {LINE_METRIC_COUNT} の値がある（人口 2・推計 11・事業所 3・従業者 3・年齢 32）",
+        f"沿線にはどれも {LINE_METRIC_COUNT} の値がある（人口 3・推計 11・事業所 3・従業者 3・年齢 32）",
         "select count(*) from public.areas a where a.kind = 'line' and "
         f"(select count(*) from public.area_values v where v.area_id = a.id) <> {LINE_METRIC_COUNT}",
         0,

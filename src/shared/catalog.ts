@@ -79,6 +79,13 @@ export const catalogEntrySchema = z.object({
    * `domain/metrics` の `periodOf`。年の無いバス停の数は「現行」、増減率は「2010→現行」）。
    */
   periodJa: z.string().nullable().default(null),
+  /**
+   * 作り方の断り（「2025年は国勢調査の小地域の人口を当サイトで割り振った値です。」・2026-12-23）。国の 2025 年のメッシュが出るまでの、
+   * 2025 年の人口と増減率だけが持つ。値の下の 1 行・図の点の補足・AI の返り値は、この文をそのまま出す（受け手で書かない）。
+   */
+  provisionalJa: z.string().nullable().default(null),
+  /** 注意のフラグ（`noticeFlagKey`）が立っている駅だけに続ける断り（「この駅の周りは…参考値です。」・2025 年の人口だけ）。 */
+  provisionalFlagJa: z.string().nullable().default(null),
 })
 export type CatalogEntry = z.infer<typeof catalogEntrySchema>
 
@@ -106,7 +113,36 @@ export type Catalog = z.infer<typeof catalogSchema>
 /** ロード時検証（破損なら throw）。 */
 export const catalog: Catalog = catalogSchema.parse(catalogJson)
 
-export const entries: readonly CatalogEntry[] = catalog.entries
+/**
+ * 新しい年が、あとからカタログの後ろに足された系統（2026-12-23・人口の 2025 年）。カタログの並びは DB の列の番号なので、途中に
+ * 差し込めない（後ろの列の番号が全部ずれる）。
+ */
+const NEWEST_YEAR_APPENDED: readonly string[] = ['pop', 'pop_gr']
+
+/** 1 つの系統の、いちばん新しい年の項目を、その系統の最初の項目の前へ移す（ほかの項目の並びは変えない）。 */
+function newestYearFirst(all: readonly CatalogEntry[], baseMetric: string): CatalogEntry[] {
+  const years = all.flatMap(({ baseMetric: base, year }) =>
+    base === baseMetric && year !== null ? [year] : [],
+  )
+  const newest = Math.max(...years)
+  const isNewest = (entry: CatalogEntry): boolean =>
+    entry.baseMetric === baseMetric && entry.year === newest
+  const head = all.findIndex((entry) => entry.baseMetric === baseMetric)
+  const before = all.slice(0, Math.max(head, 0))
+  const after = all.slice(Math.max(head, 0)).filter((entry) => !isNewest(entry))
+  return [...before, ...all.filter(isNewest), ...after]
+}
+
+/**
+ * 見せる並び：カタログの並びのまま、あとから足した新しい年の項目だけを、同じ系統の先頭へ移す。指標の一覧・カテゴリの既定・AI に
+ * 渡す「使える年」は、この並びの先頭を使う（どれも新しい年から始まる）。
+ */
+export function inDisplayOrder(all: readonly CatalogEntry[]): CatalogEntry[] {
+  return NEWEST_YEAR_APPENDED.reduce<CatalogEntry[]>(newestYearFirst, [...all])
+}
+
+/** 指標の項目（見せる並び）。 */
+export const entries: readonly CatalogEntry[] = inDisplayOrder(catalog.entries)
 export const stationAttributes: readonly StationAttribute[] = catalog.stationAttributes
 
 const byKey = new Map<string, CatalogEntry>(entries.map((entry) => [entry.key, entry]))
@@ -126,7 +162,7 @@ export function requireEntry(key: string): CatalogEntry {
   return entry
 }
 
-/** カテゴリ内のエントリ（表示順＝CSV 列順）。 */
+/** カテゴリ内のエントリ（見せる並び）。 */
 export function entriesForCategory(category: Category): readonly CatalogEntry[] {
   return byCategory.get(category) ?? []
 }

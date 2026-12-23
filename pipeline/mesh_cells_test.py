@@ -2,8 +2,10 @@
 
   1. 格子の位置（`build_mesh_cells.grid_index`）：知っているコードの行・列・`mesh_grid.cell_of_mesh_code` と同じ割り方・
      角の経度緯度と合う・桁の違うコードは落とす
-  2. 列の決まり（`mesh_cells_common`）：250m は 47・500m は 6・区域の指標の key（沿線と同じ 51）と年齢不詳・重なりが無い
-  3. migration と決まりが同じ（DB に当てる前に、文字の上で）：表の列の名前と並び・関数の足し算の列・SRID の定義文字列
+  2. 列の決まり（`mesh_cells_common`）：250m は 48・500m は 6・区域の指標の key（沿線と同じ 52）と年齢不詳・重なりが無い・
+     あとから足した 2025 年の人口は最後
+  3. migration と決まりが同じ（DB に当てる前に、文字の上で）：表の列の名前と並び（作ったときの列 ＋ 足した列）・いまの関数の
+     足し算の列・いまの関数と作ったときの関数の違いが、足した列と区画の数え方だけ・SRID の定義文字列
   4. 送る CSV（`load_mesh_cells.csv_chunks`）：4 バイトの値と 8 バイトの重心が、読み戻して 1 ビットも変わらない・空は \\N
   5. 整数にする（`point_mesh_parity.integers`）：総数は偶数への丸め（np.rint・駅の値と同じ）・年齢は累積の四捨五入（和 ＝ 総数）
   6. 比べる（`point_mesh_parity.Tally`）：国勢調査の人口・事業所・従業者は 1 人でも違えば落とす、推計・年齢は ±1 人まで
@@ -41,7 +43,9 @@ from mesh_grid import cell_of_mesh_code  # noqa: E402
 from point_mesh_parity import AGE_KEYS_BY_YEAR, EXACT_KEYS, TOTAL_KEYS, Tally, integers  # noqa: E402
 
 SEED = 8
+#: 表と SRID を作った migration と、列を足して関数を入れ替えた migration（いまの関数は後ろのほう）。
 MIGRATION = ROOT / "supabase" / "migrations" / "20261208230000_point_mesh_cells.sql"
+ADDED_MIGRATION = ROOT / "supabase" / "migrations" / "20261223203000_mesh_cells_pop_2025.sql"
 #: 乱数で作る 250m のコードの数。
 RANDOM_CODES = 2000
 
@@ -107,7 +111,9 @@ def grid_position(checks: Checks) -> None:
 def column_contract(checks: Checks) -> None:
     columns_250, columns_500 = value_columns(GRID_250), value_columns(GRID_500)
     line_keys = {metric.key for metric in area_metrics() if metric.line is not None}
-    checks.add(len(columns_250) == 47 and len(columns_500) == 6, "値の列は 250m 47・500m 6", f"{len(columns_250)}・{len(columns_500)}")
+    checks.add(len(columns_250) == 48 and len(columns_500) == 6, "値の列は 250m 48・500m 6", f"{len(columns_250)}・{len(columns_500)}")
+    checks.add(columns_250[-1] == "pop_2025" and columns_250[:2] == ["pop_2015", "pop_2020"],
+               "あとから足した 2025 年の人口は、表のいちばん後ろ（ほかの列の並びは前のまま）", f"{columns_250[:3]} … {columns_250[-3:]}")
     checks.add(set(columns_250) | set(columns_500) == line_keys | set(AGE_UNKNOWN_COLUMNS),
                f"値の列 ＝ 沿線と同じ区域の指標 {len(line_keys)} ＋ 年齢不詳 {len(AGE_UNKNOWN_COLUMNS)}")
     checks.add(len(set(columns_250 + columns_500)) == len(columns_250) + len(columns_500), "列の名前が重ならない")
@@ -125,30 +131,61 @@ def create_table_columns(sql: str, table: str) -> list[str]:
     return [match.group(1) for match in re.finditer(r"^\s+(\w+)\s+(?:double precision|smallint|real)\b", body.group(1), re.M)]
 
 
+def added_columns(sql: str, table: str) -> list[str]:
+    """あとから足した列（`alter table public.<表> add column <列> real`）。DB では表のいちばん後ろに付く。"""
+    return re.findall(rf"^alter table public\.{table} add column (\w+) real;", sql, re.M)
+
+
 def summed_columns(sql: str, table: str) -> list[str]:
     """関数の、その表を読む副問い合わせの足し算（`coalesce(sum(w.X * w.weight), 0) as X`）の列（並び）。
 
     その表を読む `from public.<表> m` の直前の `select count(*) …` から数える（2 つの表の足し算を混ぜない）。
     """
     end = sql.find(f"from public.{table} m")
-    start = sql.rfind("select count(*) filter (where w.weight > 0) as cells,", 0, end)
+    start = sql.rfind("select count(*) filter (where w.weight > 0", 0, end)
     if end < 0 or start < 0:
         return []
     pairs = re.findall(r"coalesce\(sum\(w\.(\w+) \* w\.weight\), 0\) as (\w+)", sql[start:end])
     return [left if left == right else f"{left}≠{right}" for left, right in pairs]
 
 
+#: 250m の区画の数え方のうち、足した条件（2025 年にだけ人のいるセルは、推計も年齢も無いので数えない）。
+CENSUS_OR_R6_CELLS = """
+                              and coalesce(w.pop_2015, w.pop_2020, w.pop_pred_2024_2020) is not null"""
+
+
+def function_body(sql: str) -> str:
+    """関数の定義（引数から本文の終わりまで・コメントは除く）。"""
+    start = sql.find("function public.point_mesh_values(\n")  # create function（作ったとき）／create or replace function（いま）
+    body = sql[start:sql.find("$$;", start)]
+    return re.sub(r"--[^\n]*", "", body)
+
+
+def squeezed(text: str) -> str:
+    """空白の違いを無くした文字（折り返しだけの違いを見ない）。"""
+    return " ".join(text.split())
+
+
 def migration_contract(checks: Checks) -> None:
-    sql = MIGRATION.read_text(encoding="utf-8")
+    sql, latest = MIGRATION.read_text(encoding="utf-8"), ADDED_MIGRATION.read_text(encoding="utf-8")
     for grid in (GRID_250, GRID_500):
-        checks.add(create_table_columns(sql, grid.table) == table_columns(grid),
-                   f"migration の {grid.table} の列 ＝ mesh_cells_common（名前と並び）")
-        checks.add(summed_columns(sql, grid.table) == value_columns(grid),
-                   f"関数は {grid.table} の値の列をどれも 1 回ずつ足す（同じ名前で返す）")
+        columns = [*create_table_columns(sql, grid.table), *added_columns(latest, grid.table)]
+        checks.add(columns == table_columns(grid), f"migration の {grid.table} の列（足した列は最後）＝ mesh_cells_common（名前と並び）")
+        checks.add(summed_columns(latest, grid.table) == value_columns(grid),
+                   f"いまの関数は {grid.table} の値の列をどれも 1 回ずつ足す（同じ名前で返す）")
+    # いまの関数は、作ったときの関数と、足した列の足し算と、区画の数え方（2025 年にだけ人のいるセルを数えない）だけが違う
+    changed = function_body(latest).replace(CENSUS_OR_R6_CELLS, "")
+    for grid in (GRID_250, GRID_500):
+        for column in added_columns(latest, grid.table):
+            changed = re.sub(rf",\s*coalesce\(sum\(w\.{column} \* w\.weight\), 0\) as {column}\b", "", changed)
+    checks.add(squeezed(changed) == squeezed(function_body(sql)),
+               "いまの関数は、足した列の足し算と区画の数え方のほか、作ったときの関数と 1 字も違わない（入力の範囲・守り・決まり）")
+    checks.add(CENSUS_OR_R6_CELLS in function_body(latest),
+               "区画の数は、2020 年までの国勢調査か R6 のあるセルだけ（2025 年にだけ人のいるセルは数えない）")
     registered = re.search(r"values \((\d+), null, null, null,\s*'([^']+)'\)", sql)
     checks.add(registered is not None and int(registered.group(1)) == ALBERS_SRID and registered.group(2) == ALBERS_PROJ,
                f"migration が登録する SRID {ALBERS_SRID} の定義 ＝ area_mesh.ALBERS_PROJ")
-    function = sql[sql.find("create function public.point_mesh_values"):]
+    function = latest[latest.find("create or replace function public.point_mesh_values"):]
     to_albers_count = len(re.findall(rf", {ALBERS_SRID}\)", function))
     checks.add(to_albers_count == 3, "関数は地点と、帯のセルの矩形（250m・500m）を登録した SRID で変換する（3 か所）",
                f"{to_albers_count} か所")
@@ -180,9 +217,9 @@ def csv_round_trip(checks: Checks) -> None:
 
 def integer_rules(checks: Checks) -> None:
     base = {key: 0.0 for key in TOTAL_KEYS} | {key: 0.0 for keys in AGE_KEYS_BY_YEAR.values() for key in keys}
-    halves = integers(base | {"pop_2020": 2.5, "pop_2015": 3.5, "emp_n_2021": 1234.4999})
-    checks.add((halves["pop_2020"], halves["pop_2015"], halves["emp_n_2021"]) == (2, 4, 1234),
-               "総数は偶数への丸め（2.5 → 2・3.5 → 4・駅の値の np.rint と同じ）")
+    halves = integers(base | {"pop_2020": 2.5, "pop_2015": 3.5, "pop_2025": 6.5, "emp_n_2021": 1234.4999})
+    checks.add((halves["pop_2020"], halves["pop_2015"], halves["pop_2025"], halves["emp_n_2021"]) == (2, 4, 6, 1234),
+               "総数は偶数への丸め（2.5 → 2・3.5 → 4・2025 年の 6.5 → 6・駅の値の np.rint と同じ）")
     keys = AGE_KEYS_BY_YEAR[2020]
     ages = integers(base | dict(zip(keys, (0.4, 0.4, 0.4, 0.4), strict=True)))
     counts = [ages[key] for key in keys]
@@ -195,6 +232,9 @@ def integer_rules(checks: Checks) -> None:
     checks.add(not tally.breaches and tally.mismatched == 1, "推計の ±1 人は許す（数えるが、超えた例にしない）")
     tally.add("例", {exact_key: 11, rounded_key: 12}, {exact_key: 10, rounded_key: 10})
     checks.add(len(tally.breaches) == 2, f"{exact_key} は 1 人でも、推計は 2 人で超えた例になる", f"{tally.breaches}")
+    latest = Tally()
+    latest.add("例", {"pop_2025": 11}, {"pop_2025": 10})
+    checks.add("pop_2025" not in EXACT_KEYS and not latest.breaches, "2025 年の人口（セルの値が小数）は ±1 人を許す")
 
 
 def main() -> int:

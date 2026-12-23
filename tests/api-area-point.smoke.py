@@ -6,10 +6,11 @@
 要約を比べる相手（省略なら比べない）。DB は `.env` の SUPABASE_DB_URL を**読むだけ**（default_transaction_read_only）。
 
 1. **地点の要約の値 ＝ 本番の関数の返り値を Python の決まり（駅の値と照合した決まり・`pipeline/point_mesh_parity.integers`）で
-   整数にした値**（人口・推計・生産年齢人口・事業所・従業者の年ごとの値と、高齢化率）。地点は 8 つ（ふつうの街・大きな円・6 段で
-   ない半径・南の端・人の住む区画が無い円・海の上・人口が 1 人に満たない円）
+   整数にした値**（人口・推計・生産年齢人口・事業所・従業者の年ごとの値と、高齢化率）。地点は 9 つ（ふつうの街・大きな円・6 段で
+   ない半径・南の端・人の住む区画が無い円・海の上・人口が 1 人に満たない円・2020 年より後に人が住んだ所＝人口だけ・2026-12-23）
 2. **地点の無い要約は REF（main）と同じ**（行政区域・比べる・沿線・駅から N m・範囲・都道府県・全国と、色分け）。`/api/areas` の
-   書き方の一覧は同じ（REF が #228 の前なら、地点が 1 行増えるだけ）
+   書き方の一覧は同じ（REF が #228 の前なら、地点が 1 行増えるだけ）。REF が 2025 年の人口（2026-12-23・261222 PR-2）の前なら、沿線・
+   駅から N m・駅の周りの分布は違う（2020 → 2025 年）ので、この比べは同じ版どうしで使う
 3. 誤り：日本の外・半径の外・壊れた形は 400。色分けは地点の座標で絞る。回数の上限（1 分 30 回・31 回目は 429）
 4. 速さ（往復込み）：地点の要約 1km・20km
 """
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import statistics
 import sys
 import time
@@ -47,6 +49,7 @@ POINTS: tuple[tuple[str, float, float, int], ...] = (
     ("羽田空港 300m", 139.7811, 35.5494, 300),
     ("潮岬の南の海", 135.8, 32.0, 20000),
     ("関西国際空港", 135.244, 34.432, 500),
+    ("晴海（2020 年より後に人が住んだ所）", 139.77656, 35.64688, 500),
 )
 #: 地点の無い要約（REF＝main と同じであること）。
 UNCHANGED_QUERIES: tuple[str, ...] = (
@@ -152,13 +155,17 @@ def check_values(checks: Checks, expected: dict[str, dict[str, int]]) -> None:
             aging = aging_of(want, int(key[6:])) if key.startswith("aging_") else None
             if key.startswith("aging_") and (aging is None or abs(value - aging) > 1e-9):
                 wrong.append(key)
-        # 出す系統：人の住む区画があれば人口・推計・年齢、事業所のある区画があれば事業所・従業者（無ければ出さずに理由を言う）
-        residential = any(key.startswith(("pop", "aging")) for key in values)
-        business = any(key.startswith(("estab", "emp")) for key in values)
-        systems_ok = residential == (want["cells_250"] > 0) and business == (want["cells_500"] > 0)
-        checks.add(not wrong and systems_ok,
-                   f"{name}：{len(values)} 値が同じ（区画 {want['cells_250']}・{want['cells_500']}・人口 {want['pop_2020']:,}）",
-                   f"違う {wrong[:5]}・人口の系統 {residential}・事業所の系統 {business}")
+        # 出す系統：人の住む区画か 2025 年の人口があれば人口、2020 年に人がいれば推計・年齢、事業所のある区画があれば事業所・従業者
+        # （無ければ「0 人」と言わずに、出さない理由を言う）
+        shown = {"人口": any(re.fullmatch(r"pop_\d{4}", key) for key in values),
+                 "推計・年齢": any(key.startswith(("pop_pred", "pop15_64", "aging")) for key in values),
+                 "事業所": any(key.startswith(("estab", "emp")) for key in values)}
+        want_shown = {"人口": want["cells_250"] > 0 or want["pop_2025"] > 0,
+                      "推計・年齢": want["pop_2020"] > 0 and want["pop_pred_2024_2020"] > 0,
+                      "事業所": want["cells_500"] > 0}
+        checks.add(not wrong and shown == want_shown,
+                   f"{name}：{len(values)} 値が同じ（区画 {want['cells_250']}・{want['cells_500']}・人口 2020 年 {want['pop_2020']:,} → 2025 年 {want['pop_2025']:,}）",
+                   f"違う {wrong[:5]}・出した系統 {shown}・出すはず {want_shown}")
 
 
 def comparable(path: str, body: object) -> object:

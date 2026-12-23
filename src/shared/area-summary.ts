@@ -256,10 +256,16 @@ export const areaTotalSchema = z.object({
   changes: z.array(areaChangeSchema),
   /** 推計の山（将来推計人口だけ・いちばん多い年が途中にあるとき。ずっと減る・ずっと増えるなら null）。 */
   peak: areaYearValueSchema.nullable(),
-  /** 推計の当たり具合（将来推計人口・2025 年の実績がある区域だけ）。 */
+  /** 推計の当たり具合（将来推計人口・2025 年が公表値の区域だけ＝行政区域）。 */
   accuracy: areaAccuracySchema.nullable(),
   /** 1 行の要約（「3,750,952 人（2025年）・2020→2025年で -0.7%」）。 */
   headlineJa: z.string(),
+  /**
+   * 値のすぐ下に出す断り（2026-12-23）：人口は作り方（沿線・駅から N m・地点から N m の 2025 年だけ）、将来推計人口は 2020 年が土台で
+   * あること（「2020年比」の向きが 2025 年の実績と食い違うときだけ）。ほかは null。
+   * 配備の切り替わりの間にブラウザに残る古い応答（`max-age=300`）には無い。
+   */
+  noteJa: z.string().nullable().default(null),
 })
 export type AreaTotal = z.infer<typeof areaTotalSchema>
 

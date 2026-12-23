@@ -24,6 +24,7 @@ import {
 } from '@/shared/protocol'
 import { CATEGORY_COLORS, DEEMPHASIS_COLOR } from '@/shared/constants'
 import { formatNumber, formatWithUnit, type MetricFormat } from '@/shared/format'
+import { chartPoint } from './series'
 
 /** 今の値の key（期間を key に持たない・四半期ごとに作り直しても同じ）。 */
 export const CONDO_KEYS = {
@@ -108,11 +109,6 @@ export function countAgeJa(
     age === null ? null : `平均築${formatNumber(age, 'decimal1')}年`,
   ].filter((part): part is string => part !== null)
   return parts.length === 0 ? undefined : parts.join('・')
-}
-
-/** 図の点（補足があれば添える。無い点に `note: undefined` の項目を作らない）。 */
-function chartPoint(x: number, y: number, note: string | undefined): TrendSeries['points'][number] {
-  return note === undefined ? { x, y } : { x, y, note }
 }
 
 /** 線 1 本の点（カタログの全部の年・値の無い年は null＝線を切る・点の補足に件数と平均築年数）。 */

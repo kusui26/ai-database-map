@@ -8,7 +8,8 @@
  *  1. **区域の値と駅の周りの値を分けて見せる**（見出しを分け、駅の周りは「駅の周り（1km 圏・137 駅）」と名乗る）。
  *     横浜市の人口は −0.7% だが、駅の周りの中央値は +2.5%——同じ欄に並べると、駅の値を市の値と読まれる。
  *     駅の周りの分布は**いつも畳む**（エリア全体の値と混ざって読まれやすい）
- *  2. **区域の値は作り方を名乗る**（公表値・推計・メッシュの按分・駅の円の値）。年は見出しの文に入っている
+ *  2. **区域の値は作り方を名乗る**（公表値・推計・メッシュの按分・駅の円の値）。年は見出しの文に入っている。割り振って作った
+ *     2025 年の人口（沿線・駅の円・地点の円）は、値のすぐ下の 1 行で言う（`noteJa`・2026-12-23）
  *  3. **出せない値の理由は常に出す**（そのエリアに固有）。見ていないこと・全体の注記・区域の値の補足（推計の山・当たり具合）は
  *     画面に出さない——応答と AI の本文には残る。比べるときの注記（図の読み方）は残す。出典は「出典（N）」の 1 行に畳む
  *     （2026-11-11・`docs/261110_fix_PLAN.md` §2.2・§4。以前は「見ていないことは常に出す」だった）
@@ -29,6 +30,7 @@ import {
 import { type AreaSummaryPanel } from '@/shared/protocol'
 import { cn } from '@/lib/utils'
 import { MapLegendHiddenContext } from './mapLegendContext'
+import { PHRASE_WRAP_CLASS } from './phraseWrap'
 import { SourceList } from './SourceList'
 
 /** 作り方の札（公表値は濃く、按分・推計は淡く）。 */
@@ -47,7 +49,7 @@ function MethodBadge({ total }: { total: AreaTotalLine }) {
 }
 
 /**
- * 区域の値 1 系統（名前・作り方 ／ 見出しの文）。推計の山と当たり具合は出さない——すぐ下の推移のグラフが、山と、
+ * 区域の値 1 系統（名前・作り方 ／ 見出しの文 ／ 作り方の断り）。推計の山と当たり具合は出さない——すぐ下の推移のグラフが、山と、
  * 実績と推計の差を見せている（応答と AI には残る・261110 §4.1）。
  */
 function TotalRow({ total }: { total: AreaTotalLine }) {
@@ -58,6 +60,9 @@ function TotalRow({ total }: { total: AreaTotalLine }) {
         <MethodBadge total={total} />
       </div>
       <p className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums">{total.headlineJa}</p>
+      {total.noteJa !== null && (
+        <p className={cn('mt-0.5 text-[11px] text-slate-400', PHRASE_WRAP_CLASS)}>{total.noteJa}</p>
+      )}
     </li>
   )
 }

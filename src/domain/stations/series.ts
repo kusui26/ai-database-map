@@ -3,6 +3,16 @@
  */
 
 import { type MetricSeries, type StationDetail } from '@/shared/api'
+import { type TrendSeries } from '@/shared/protocol'
+
+/** 図の点（補足があれば添える。無い点に `note: undefined` の項目を作らない）。 */
+export function chartPoint(
+  x: number,
+  y: number | null,
+  note: string | undefined,
+): TrendSeries['points'][number] {
+  return note === undefined ? { x, y } : { x, y, note }
+}
 
 /** 系列点 → チャート座標（年欠損はスキップ・値欠損は null＝ギャップ）。 */
 export function toXY(series: MetricSeries | undefined): { x: number; y: number | null }[] {

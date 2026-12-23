@@ -61,6 +61,7 @@ function totalLineOf(total: AreaTotal): AreaTotalLine {
     peak: total.peak,
     accuracy: total.accuracy,
     headlineJa: total.headlineJa,
+    noteJa: total.noteJa,
   }
 }
 

@@ -6,8 +6,9 @@
  * 駅から N m は起点の駅の円の値。**駅の値を足したものではない**。
  *
  * - 人口：最新の年の値と、その前の 5 年・さらに前の 5 年の増減（2020→2025 の減少と、2015→2020 の増加を並べて言える）
- * - 将来推計人口：2050 年の値・2020 年（推計の基準）からの増減・山・2025 年の実績との差（推計の当たり具合）。
- *   増減は**推計の中で比べる**（起点も推計の 2020 年・§12-23）
+ * - 将来推計人口：2050 年の値・2020 年（推計の基準）からの増減・山・2025 年の実績との差（推計の当たり具合・公表値の区域だけ）。
+ *   増減は**推計の中で比べる**（起点も推計の 2020 年・§12-23）。その向きが 2025 年の実績から見た向きと食い違うときは、値の下で
+ *   推計の土台が 2020 年だと断る（2026-12-23）
  * - 事業所・従業者（民営）：最新の年の値と、5 年・9 年の増減
  */
 
@@ -33,6 +34,8 @@ import { changeOf, rateOf, valueJa } from './wording'
 export const FUTURE_LEAD_YEAR = 2050
 /** 推計の当たり具合を見る年（実績と推計の両方がある年）。 */
 export const ACCURACY_YEAR = 2025
+/** 推計の土台の断り（「2020年比」の向きが 2025 年の実績と食い違うときだけ出す・`futureNoteOf`）。 */
+export const FUTURE_BASE_NOTE_JA = `2020年の人口をもとにした推計で、${ACCURACY_YEAR}年の人口は反映していません。`
 /** 推計と実績の差がこれ未満（%）なら「ほぼ同じ」。 */
 const ACCURACY_SAME_PERCENT = 0.05
 
@@ -182,6 +185,29 @@ function sourcesOf(metrics: readonly AreaMetric[], methodOf: MethodOf): string {
   return [...new Set(metrics.map((metric) => methodOf(metric).sourceJa))].join('／')
 }
 
+/** 値の下に出す作り方の断り（使った年のどれかが、割り振って作った値のとき）。無ければ null。 */
+function noteOf(metrics: readonly AreaMetric[], methodOf: MethodOf): string | null {
+  return (
+    metrics.map((metric) => methodOf(metric).provisionalJa).find((note) => note !== null) ?? null
+  )
+}
+
+/**
+ * 推計の値の下に出す断り：2050 年の値が「2020年比」では増えるのに 2025 年の実績より少ない（またはその逆）ときだけ。推計は 2020 年の
+ * 人口が土台で、そのあとに建った住宅の人は入っていない——断りが無いと、これから大きく減るように読める（晴海 700m：9,093 人の
+ * すぐ下に「2050年 994 人（推計・2020年比 +42.0%）」）。向きがそろっていれば言わない（文字を増やさない）。
+ */
+function futureNoteOf(
+  values: ReadonlyMap<string, number>,
+  lead: AreaYearValue,
+  changes: readonly AreaChange[],
+): string | null {
+  const actual = values.get(`pop_${ACCURACY_YEAR}`)
+  if (actual === undefined) return null
+  const sinceBase = Math.sign(changes[0]?.rate ?? 0)
+  return sinceBase * Math.sign(lead.value - actual) < 0 ? FUTURE_BASE_NOTE_JA : null
+}
+
 /** 系統の名乗り（名前・単位・作り方・出典）。 */
 function identityOf(
   spec: TotalSpec,
@@ -222,12 +248,14 @@ function totalOf(
     peak: isFuture ? peakOf(points, identity.unit) : null,
     accuracy: isFuture && withAccuracy ? accuracyOf(values) : null,
     headlineJa: headlineOf(spec, lead, changes),
+    noteJa: isFuture ? futureNoteOf(values, lead, changes) : noteOf(metrics, methodOf),
   }
 }
 
 /**
  * 区域の値（区域の指標の key → 値）→ 区域の値の 6 系統（人口・将来推計人口・生産年齢人口・高齢化率・事業所・従業者。
- * 値の無い系統は出さない）。`withAccuracy` は行政区域だけ（推計の当たり具合は、実績の 2025 年がある区域だけで言える）。
+ * 値の無い系統は出さない）。`withAccuracy` は行政区域だけ（推計の当たり具合は、2025 年が公表値の区域だけで言う——沿線・円の
+ * 2025 年は当サイトで割り振った値なので、推計の外れと割り振りのずれを分けられない。国のメッシュが出たら沿線・円でも言える）。
  */
 export function buildTotals(
   values: ReadonlyMap<string, number>,

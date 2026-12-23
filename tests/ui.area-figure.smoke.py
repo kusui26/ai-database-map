@@ -52,7 +52,7 @@ STREAM_HEADERS = {
 #: サーバと同じ定数（`src/hooks/useIsWide.ts`・`src/domain/style/palette.ts`・`src/shared/constants.ts`）。
 AREA_COLUMN_WIDTH_PX = 420
 AREA_SERIES_COLORS = ["#0072b2", "#e69f00", "#009e73", "#cc79a7"]
-DEFAULT_COLOR = "pop_gr_2020_2015_1km"
+DEFAULT_COLOR = "pop_gr_2025_2020_1km"
 POPULATION_COLOR = "#2563eb"
 #: 増減の段の色のうち、地図の地色に無い 4 色（真ん中の灰色は数えない）。
 DIVERGING_SATURATED = ["#0571b0", "#92c5de", "#f4a582", "#ca0020"]

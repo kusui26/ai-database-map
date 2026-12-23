@@ -217,9 +217,9 @@ describe('rankStations：起点の駅から N m 以内（「竹橋から 5km 範
       { metric: 'pop_gr', radiusM: 2000, near: { station: '竹橋', withinM: 5000 } },
       CTX,
     )
-    expect(db.rankByColumn.mock.calls[0]?.[0]).toBe('pop_gr_2020_2015_2km')
+    expect(db.rankByColumn.mock.calls[0]?.[0]).toBe('pop_gr_2025_2020_2km')
     expect(rankFilter().near?.radiusM).toBe(5000)
-    expect(result.forLlm).toMatchObject({ resolvedMetric: 'pop_gr_2020_2015_2km' })
+    expect(result.forLlm).toMatchObject({ resolvedMetric: 'pop_gr_2025_2020_2km' })
   })
 
   it('起点が決まらない（府中は 4 か所）・半径が無いときは、図を作らずに直し方を返す', async () => {

@@ -4,7 +4,7 @@
  * 地点から N m の要約（共通 API `GET /api/areas/summary?area=point:…` の応答）から、カードに出す 3 行までを選ぶ。値と結論を先に、
  * 画面の文字を増やさない（`docs/261110_fix_PLAN.md` の画面の文字を減らす決まり）：
  *
- * 1. 人口（2020 年と、2015 年からの増減）
+ * 1. 人口（2025 年と、2020 年からの増減・すぐ下に作り方の断り 1 行）
  * 2. 高齢化率（2020 年 → 2050 年・推計）
  * 3. 将来の人口（2050 年と、2020 年比・推計）
  *
@@ -15,11 +15,12 @@
 import { type AreaSummary, type AreaTotalId } from '@/shared/area-summary'
 import { radiusLabel } from '@/shared/constants'
 
-/** カードの 1 行（短い名前と、要約の見出しの文）。 */
+/** カードの 1 行（短い名前と、要約の見出しの文。作り方の断りがあれば、値のすぐ下に）。 */
 export type PointCardLine = {
   readonly id: AreaTotalId
   readonly labelJa: string
   readonly valueJa: string
+  readonly noteJa: string | null
 }
 
 /** カードの段の中身（3 行まで。値が 1 つも無ければ、代わりの 1 文）。 */
@@ -49,7 +50,14 @@ export function pointCardAround(summary: AreaSummary): PointCardAround {
     const total = summary.totals.find((each) => each.id === spec.id)
     return total === undefined
       ? []
-      : [{ id: spec.id, labelJa: spec.labelJa, valueJa: total.headlineJa }]
+      : [
+          {
+            id: spec.id,
+            labelJa: spec.labelJa,
+            valueJa: total.headlineJa,
+            noteJa: total.noteJa,
+          },
+        ]
   })
   return { lines, emptyJa: lines.length === 0 ? POINT_CARD_EMPTY_JA : null }
 }

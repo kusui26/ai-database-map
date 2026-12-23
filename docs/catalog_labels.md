@@ -1,6 +1,6 @@
 # メトリクス・カタログ ラベル一覧（自動生成）
 
-`pipeline/build_catalog.py` が値の表（`station_dataset.csv` ＋ `station_age.csv`・994列）から生成。 値列 984 エントリ ＋ 駅属性 10。
+`pipeline/build_catalog.py` が値の表（`station_dataset.csv` ＋ 足した CSV 3 つ・1042列）から生成。 値列 1032 エントリ ＋ 駅属性 10。
 
 凡例: `key` — ラベル 〔単位・format・rankable・⚠→信頼性フラグ〕
 
@@ -26,7 +26,7 @@
 - `flag_covid` — 乗降客数 コロナ前後増減率 注意フラグ（被覆<100%／pre<2019／|率|>100%） 〔—・—・not-rankable〕
 - `flag_covid_lown` — 乗降客数 コロナ前後増減率 低分母フラグ（|率|>100%＝小駅の分母ノイズ） 〔—・—・not-rankable〕
 
-## 人口（population）— 180件
+## 人口（population）— 228件
 
 - `pop_2020_500m` — 人口（2020年・500m圏） 〔人・int・rankable〕
 - `pop_2020_1km` — 人口（2020年・1km圏） 〔人・int・rankable〕
@@ -208,6 +208,54 @@
 - `pop_ageunk_2020_5km` — 年齢不詳 注意フラグ（2020年・5km圏／補う前の年齢不詳≥10%） 〔—・—・not-rankable〕
 - `pop_ageunk_2020_10km` — 年齢不詳 注意フラグ（2020年・10km圏／補う前の年齢不詳≥10%） 〔—・—・not-rankable〕
 - `pop_ageunk_2020_20km` — 年齢不詳 注意フラグ（2020年・20km圏／補う前の年齢不詳≥10%） 〔—・—・not-rankable〕
+- `pop_2025_500m` — 人口（2025年・500m圏） 〔人・int・rankable〕
+- `pop_2025_1km` — 人口（2025年・1km圏） 〔人・int・rankable〕
+- `pop_2025_2km` — 人口（2025年・2km圏） 〔人・int・rankable〕
+- `pop_2025_5km` — 人口（2025年・5km圏） 〔人・int・rankable〕
+- `pop_2025_10km` — 人口（2025年・10km圏） 〔人・int・rankable〕
+- `pop_2025_20km` — 人口（2025年・20km圏） 〔人・int・rankable〕
+- `pop_gr_2025_2020_500m` — 人口増減率（2020→2025年・500m圏） 〔%・percent1・rankable・⚠→pop_lowbase_2020_500m〕
+- `pop_gr_2025_2020_1km` — 人口増減率（2020→2025年・1km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2020_1km〕
+- `pop_gr_2025_2020_2km` — 人口増減率（2020→2025年・2km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2020_2km〕
+- `pop_gr_2025_2020_5km` — 人口増減率（2020→2025年・5km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2020_5km〕
+- `pop_gr_2025_2020_10km` — 人口増減率（2020→2025年・10km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2020_10km〕
+- `pop_gr_2025_2020_20km` — 人口増減率（2020→2025年・20km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2020_20km〕
+- `pop_gr_2025_2015_500m` — 人口増減率（2015→2025年・500m圏） 〔%・percent1・rankable・⚠→pop_lowbase_2015_500m〕
+- `pop_gr_2025_2015_1km` — 人口増減率（2015→2025年・1km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2015_1km〕
+- `pop_gr_2025_2015_2km` — 人口増減率（2015→2025年・2km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2015_2km〕
+- `pop_gr_2025_2015_5km` — 人口増減率（2015→2025年・5km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2015_5km〕
+- `pop_gr_2025_2015_10km` — 人口増減率（2015→2025年・10km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2015_10km〕
+- `pop_gr_2025_2015_20km` — 人口増減率（2015→2025年・20km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2015_20km〕
+- `pop_gr_2025_2010_500m` — 人口増減率（2010→2025年・500m圏） 〔%・percent1・rankable・⚠→pop_lowbase_2010_500m〕
+- `pop_gr_2025_2010_1km` — 人口増減率（2010→2025年・1km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2010_1km〕
+- `pop_gr_2025_2010_2km` — 人口増減率（2010→2025年・2km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2010_2km〕
+- `pop_gr_2025_2010_5km` — 人口増減率（2010→2025年・5km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2010_5km〕
+- `pop_gr_2025_2010_10km` — 人口増減率（2010→2025年・10km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2010_10km〕
+- `pop_gr_2025_2010_20km` — 人口増減率（2010→2025年・20km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2010_20km〕
+- `pop_gr_2025_2005_500m` — 人口増減率（2005→2025年・500m圏） 〔%・percent1・rankable・⚠→pop_lowbase_2005_500m〕
+- `pop_gr_2025_2005_1km` — 人口増減率（2005→2025年・1km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2005_1km〕
+- `pop_gr_2025_2005_2km` — 人口増減率（2005→2025年・2km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2005_2km〕
+- `pop_gr_2025_2005_5km` — 人口増減率（2005→2025年・5km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2005_5km〕
+- `pop_gr_2025_2005_10km` — 人口増減率（2005→2025年・10km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2005_10km〕
+- `pop_gr_2025_2005_20km` — 人口増減率（2005→2025年・20km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2005_20km〕
+- `pop_gr_2025_2000_500m` — 人口増減率（2000→2025年・500m圏） 〔%・percent1・rankable・⚠→pop_lowbase_2000_500m〕
+- `pop_gr_2025_2000_1km` — 人口増減率（2000→2025年・1km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2000_1km〕
+- `pop_gr_2025_2000_2km` — 人口増減率（2000→2025年・2km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2000_2km〕
+- `pop_gr_2025_2000_5km` — 人口増減率（2000→2025年・5km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2000_5km〕
+- `pop_gr_2025_2000_10km` — 人口増減率（2000→2025年・10km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2000_10km〕
+- `pop_gr_2025_2000_20km` — 人口増減率（2000→2025年・20km圏） 〔%・percent1・rankable・⚠→pop_lowbase_2000_20km〕
+- `pop_gr_2025_1995_500m` — 人口増減率（1995→2025年・500m圏） 〔%・percent1・rankable・⚠→pop_lowbase_1995_500m〕
+- `pop_gr_2025_1995_1km` — 人口増減率（1995→2025年・1km圏） 〔%・percent1・rankable・⚠→pop_lowbase_1995_1km〕
+- `pop_gr_2025_1995_2km` — 人口増減率（1995→2025年・2km圏） 〔%・percent1・rankable・⚠→pop_lowbase_1995_2km〕
+- `pop_gr_2025_1995_5km` — 人口増減率（1995→2025年・5km圏） 〔%・percent1・rankable・⚠→pop_lowbase_1995_5km〕
+- `pop_gr_2025_1995_10km` — 人口増減率（1995→2025年・10km圏） 〔%・percent1・rankable・⚠→pop_lowbase_1995_10km〕
+- `pop_gr_2025_1995_20km` — 人口増減率（1995→2025年・20km圏） 〔%・percent1・rankable・⚠→pop_lowbase_1995_20km〕
+- `pop_pooled_2025_500m` — 人口 2025年の参考値フラグ（500m圏／町の番号や区切りが変わり、まとめて割り振った人>10%） 〔—・—・not-rankable〕
+- `pop_pooled_2025_1km` — 人口 2025年の参考値フラグ（1km圏／町の番号や区切りが変わり、まとめて割り振った人>10%） 〔—・—・not-rankable〕
+- `pop_pooled_2025_2km` — 人口 2025年の参考値フラグ（2km圏／町の番号や区切りが変わり、まとめて割り振った人>10%） 〔—・—・not-rankable〕
+- `pop_pooled_2025_5km` — 人口 2025年の参考値フラグ（5km圏／町の番号や区切りが変わり、まとめて割り振った人>10%） 〔—・—・not-rankable〕
+- `pop_pooled_2025_10km` — 人口 2025年の参考値フラグ（10km圏／町の番号や区切りが変わり、まとめて割り振った人>10%） 〔—・—・not-rankable〕
+- `pop_pooled_2025_20km` — 人口 2025年の参考値フラグ（20km圏／町の番号や区切りが変わり、まとめて割り振った人>10%） 〔—・—・not-rankable〕
 
 ## 所得（income）— 72件
 

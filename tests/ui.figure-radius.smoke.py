@@ -206,7 +206,7 @@ def scatter_follows_map(browser: Browser) -> None:
     c.get_by_label("X軸 カテゴリ", exact=True).select_option("establishment")
     s.expect_params("X 軸のカテゴリを替えても 10km のまま（以前は 500m）", {"figX": "estab_n_2021_10km"})
     c.get_by_label("Y軸 カテゴリ", exact=True).select_option("population")
-    s.expect_params("半径なしの Y 軸からカテゴリを替えると地図の 10km（以前は 500m）", {"figY": "pop_2020_10km"})
+    s.expect_params("半径なしの Y 軸からカテゴリを替えると地図の 10km（以前は 500m）", {"figY": "pop_2025_10km"})
     c.get_by_label("X軸 カテゴリ", exact=True).select_option("land_price")
     s.expect_params("地価の先頭（最寄の地価公示・半径なし）", {"figX": "lp_near_price"})
     c.get_by_label("X軸 指標", exact=True).select_option("lp_med|2026||")
@@ -215,7 +215,7 @@ def scatter_follows_map(browser: Browser) -> None:
     click_map_radius(s, "20km")
     s.expect_params(
         "地図を 20km に：地価の中央値は 20km が無いので 10km、Y 軸の人口は 20km",
-        {"r": "20000", "figX": "lp_med_2026_10km", "figY": "pop_2020_20km"},
+        {"r": "20000", "figX": "lp_med_2026_10km", "figY": "pop_2025_20km"},
     )
     s.finish("scatter-follow")
 

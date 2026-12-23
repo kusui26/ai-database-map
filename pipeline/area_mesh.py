@@ -4,7 +4,8 @@
 `_load_eco`）と**同じ規約**で読む。沿線の値が駅の値と同じ方法で作られていることは、validate_area_values.py が
 円の重ならない路線で確かめる（沿線＝駅の円の値の和）。
 
-- 国勢調査：250m（2015・2020）。人口総数（cat01＝0010）を、秘匿・合算の印に関わらずそのまま使う（全国計が公表値と一致）
+- 国勢調査：250m（2015・2020）。人口総数（cat01＝0010）を、秘匿・合算の印に関わらずそのまま使う（全国計が公表値と一致）。
+  2025 年は国のメッシュがまだ無いので、`build_pop_2025.py` のセル（`docs/population_mesh.md` §13）を読む
 - 経済センサス：500m（2012・2016・2021）・民営 A〜R（`docs/establishment_employee.md`）
 - 将来推計人口（R6）：250m の真の値 `PTN_<年>`（`docs/population_mesh.md` §10.4）。県をまたぐセルは県ごとに分けて
   計上されているので、セルの値は足して 1 つにする（市区町村ごとの合計には分けたまま使う）
@@ -26,6 +27,7 @@ from pyproj import Transformer
 
 from area_common import RAW_DIR, ROOT
 from area_rules import ANCHORS, PRED_YEARS
+from block_rules import CELLS_PARQUET, TARGET_YEAR
 
 DATA_DIR = ROOT / "data"
 #: CRS.md の正積図法（Albers・GRS80）。駅の値と同じ定義。
@@ -58,6 +60,19 @@ def to_albers(lon: np.ndarray, lat: np.ndarray) -> tuple[np.ndarray, np.ndarray]
 def _check_total(label: str, got: float, want: int) -> None:
     if round(got) != want:
         raise SystemExit(f"{label}の全国計 {got:,.0f} が公表値 {want:,} と合わない（読み方が崩れた）")
+
+
+def read_population_cells(year: int) -> pd.DataFrame:
+    """250m のセルの人口（code, pop）。2015・2020 年は国のメッシュ、2025 年は基本単位区から割り振ったセル（駅の値と同じ）。"""
+    if year != TARGET_YEAR:
+        return read_census_mesh(year)
+    if not CELLS_PARQUET.exists():
+        raise SystemExit(f"{CELLS_PARQUET.relative_to(ROOT)} がありません（先に pipeline/build_pop_2025.py）")
+    cells = pd.read_parquet(CELLS_PARQUET, columns=["code", "people"]).rename(columns={"people": "pop"})
+    if not cells["code"].is_unique:
+        raise SystemExit(f"{CELLS_PARQUET.name} に同じセルが 2 行ある")
+    _check_total(f"{year} 年の 250m のセル", float(cells["pop"].sum()), ANCHORS[("jp", f"pop_{year}")])
+    return cells
 
 
 def read_census_mesh(year: int) -> pd.DataFrame:

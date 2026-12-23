@@ -255,6 +255,21 @@ function filterByYears(
   return entries.filter((entry) => entry.year === newest && entry.yearBase === oldest)
 }
 
+/**
+ * 基準年だけ（`yearBase`＝増減率の古い方の年）を言われたら、その年から始まる組だけを探す（無ければ null）。
+ *
+ * 1 つの年を終点から探す決まりのままだと、「2020 年から」の指定が 2015→2020 年に、「2015 年から」が 2010→2015 年に解けて、頼まれて
+ * いない 5 年で答える（2025 年の人口が入って、評価の「本郷三丁目から 3km 以内」で起きた・2026-12-23）。
+ */
+function startingFrom(
+  entries: readonly CatalogEntry[],
+  spec: MetricSpec,
+): readonly CatalogEntry[] | null {
+  if (spec.year !== undefined || spec.yearBase === undefined) return null
+  const fromBase = entries.filter((entry) => entry.yearBase === spec.yearBase)
+  return fromBase.length > 0 ? fromBase : null
+}
+
 type Narrowed = { readonly entries: readonly CatalogEntry[]; readonly note: string | null }
 
 /** 推計時点（vintage）を絞る（未指定なら最新の推計＝R6 を既定に）。 */
@@ -351,7 +366,7 @@ function ignoredSpecNote(entry: CatalogEntry, spec: MetricSpec): string | null {
 }
 
 /**
- * 使える年の案内（エラー時のヒント用）。年を持たない値（バス停の数・コロナ前後の増減率）は年の欄に入れず、言い方と
+ * 使える年の案内（エラー時のヒント用・全部並べる——途中で切ると、ある年を「無い」と読ませる。多い系統でも 20 個）。年を持たない値（バス停の数・コロナ前後の増減率）は年の欄に入れず、言い方と
  * 指定のしかたを添える——以前は年の欄に「null」「2010→null」と書いていた（2026-12-13）。
  */
 function yearHint(entries: readonly CatalogEntry[]): string {
@@ -363,7 +378,7 @@ function yearHint(entries: readonly CatalogEntry[]): string {
   )
   const undated = withoutYearLabels(entries)
   const parts = [
-    ...(pairs.size > 0 ? [`利用できる年: ${[...pairs].slice(0, MAX_HINTS).join('・')}`] : []),
+    ...(pairs.size > 0 ? [`利用できる年: ${[...pairs].join('・')}`] : []),
     ...(undated.length > 0
       ? [`年を持たない値（年を付けずにキーで指定）: ${undated.join('・')}`]
       : []),
@@ -415,7 +430,7 @@ export function resolveMetricKey(spec: MetricSpec): MetricResolution {
     spec.year === undefined && spec.yearBase === undefined
       ? parsed.years
       : [spec.year, spec.yearBase].flatMap((year) => (year === undefined ? [] : [year]))
-  const byYear = filterByYears(family, years)
+  const byYear = startingFrom(family, spec) ?? filterByYears(family, years)
   if (byYear.length === 0) {
     return failure(
       `指定した年の指標がありません: ${raw}（${years.join('・')}）`,

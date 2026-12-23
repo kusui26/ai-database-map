@@ -6,14 +6,23 @@
  * | 種類 | 区域の値 | 無い値 | 内訳 |
  * |---|---|---|---|
  * | 行政区域 | 公表値（推計は市区町村ごとの合計） | 区の再編・浜通りの推計など（`areas.missing`） | 区・市区町村・都道府県 |
- * | 沿線 | メッシュの按分 | 2025 年・1995〜2010 年の人口 | 駅（路線の順） |
- * | 駅から N m | 起点の駅の円の値（6 つの半径のどれかのとき） | 6 つ以外の半径は区域の値なし | なし |
- * | 地点から N m | 地点の円の値（その場で数えるメッシュの按分・半径は 100〜20,000m） | 2025 年・1995〜2010 年の人口・円に区画が無い値 | なし |
+ * | 沿線 | メッシュの按分 | 1995〜2010 年の人口 | 駅（路線の順） |
+ * | 駅から N m | 起点の駅の円の値（6 つの半径のどれかのとき） | 6 つ以外の半径は区域の値なし・2020 年に人がいなければ推計と年齢 | なし |
+ * | 地点から N m | 地点の円の値（その場で数えるメッシュの按分・半径は 100〜20,000m） | 1995〜2010 年の人口・円に区画が無い値・同上 | なし |
  * | 地図の範囲 | なし（任意の範囲の合計は持たない） | 区域の値なし | なし |
+ *
+ * 沿線・駅から N m・地点から N m の 2025 年の人口は、国のメッシュが出るまで、国勢調査の小地域の人口を割り振った値（2026-12-23・
+ * `docs/population_mesh.md` §13）。作り方の断りはカタログが持ち、人口の値のすぐ下に出す（`noteJa`）。
  */
 
 import { type LineStation, type StationStatRow } from '@/db/queries'
-import { areaKindLabel, getAreaMetric, isAreaAgeBase, type AreaMetric } from '@/shared/area-catalog'
+import {
+  areaKindLabel,
+  areaMetricsOf,
+  getAreaMetric,
+  isAreaAgeBase,
+  type AreaMetric,
+} from '@/shared/area-catalog'
 import {
   type AreaMissing,
   type AreaStationStat,
@@ -34,7 +43,9 @@ import {
 import { MAP_POINT_LABEL_JA, roundMapPoint, type MapPoint } from '@/shared/map-point'
 import { townCircleNameJa, townCircleNameWithMunicipalityJa, TOWN_SOURCE } from '@/shared/town'
 import { cityOfWard } from '@/shared/municipality'
+import { provisionalNoteJa } from '@/domain/metrics/provisional'
 import { sourcesForKeys } from '@/domain/sources'
+import { valuesWithBase, withoutBaseJa } from './based-on-2020'
 import { adminBreakdown, lineBreakdown } from './breakdown'
 import { compareAreas } from './compare'
 import { ageSourceHeadOf } from './near-age'
@@ -47,9 +58,9 @@ import { type MethodOf } from './method'
 import { AGE_LABEL_JA } from './age-totals'
 import { buildTotals } from './totals'
 
-/** 沿線と駅の円で無い人口の年（メッシュの年が揃わない・2025 年は未公表）。 */
+/** 沿線・駅の円・地点の円で無い人口の年（メッシュの大きさが違う）。 */
 export const MESH_UNAVAILABLE_JA =
-  '人口の 2025 年（国勢調査のメッシュが未公表）と 1995〜2010 年（500m のメッシュで、250m の年と比べると段差が出る）は無い。'
+  '人口の 1995〜2010 年（500m のメッシュで、250m の年と比べると段差が出る）は無い。'
 
 /** 地図の範囲の区域の値を出さない理由（§6.12.4 d・§12-24）。 */
 export const BBOX_UNAVAILABLE_JA =
@@ -100,6 +111,8 @@ export type AreaSummaryParts = {
   } | null
   /** 駅から N m（6 つの半径のどれか）の、起点の駅の円の値（区域の指標の key → 値）。それ以外は null。 */
   readonly circle: ReadonlyMap<string, number> | null
+  /** 起点の駅の円の値のうち、注意の印が立っている区域の指標（2025 年の人口が参考値の駅・駅から N m だけ・無ければ省く）。 */
+  readonly circleNotices?: ReadonlySet<string>
   /** 地点から N m の円の値（駅の値と同じ決まりで整数にした値）と、円にかかる区画の数。地点のときだけ（ほかは null）。 */
   readonly point: PointCircle | null
 }
@@ -108,17 +121,34 @@ export type AreaSummaryParts = {
 const adminMethod: MethodOf = (metric) => ({
   method: metric.sources.admin.method,
   sourceJa: metric.sources.admin.sourceJa,
+  provisionalJa: metric.sources.admin.provisionalJa,
 })
 const lineMethod: MethodOf = (metric) => ({
   method: 'mesh',
   sourceJa: metric.sources.line?.sourceJa ?? '',
+  provisionalJa: metric.sources.line?.provisionalJa ?? null,
 })
 
-/** 駅から N m は起点の駅の円の値（出典は駅の指標のカタログ）。 */
-function nearMethod(radiusM: RadiusM): MethodOf {
+/** 駅の指標のカタログから読む出典と作り方の断り（駅の円・地点の円＝駅の値と同じセル。`noticed` は注意の印が立っているか）。 */
+function stationSourceOf(
+  metric: AreaMetric,
+  radiusM: RadiusM,
+  noticed: boolean,
+): Pick<ReturnType<MethodOf>, 'sourceJa' | 'provisionalJa'> {
+  const entry = getEntry(sourceKeyOf(metric, radiusM))
+  return entry === undefined
+    ? { sourceJa: '', provisionalJa: null }
+    : { sourceJa: entry.source, provisionalJa: provisionalNoteJa(entry, noticed) }
+}
+
+/**
+ * 駅から N m は起点の駅の円の値（出典は駅の指標のカタログ）。参考値の印が立っている値には、駅の概要と同じ断りを続ける——同じ駅の
+ * 同じ数に、画面によって注意が付いたり付かなかったりしないように。
+ */
+function nearMethod(radiusM: RadiusM, notices: ReadonlySet<string>): MethodOf {
   return (metric) => ({
     method: 'stationRadius',
-    sourceJa: getEntry(sourceKeyOf(metric, radiusM))?.source ?? '',
+    ...stationSourceOf(metric, radiusM, notices.has(metric.key)),
   })
 }
 
@@ -136,27 +166,35 @@ function sourceKeyOf(metric: AreaMetric, radiusM: RadiusM): string {
 /** 地点の出典を引く駅の指標の半径（出典は半径によらない・地点の半径は 6 段とは限らない）。 */
 const POINT_SOURCE_RADIUS_M: RadiusM = 1000
 
-/** 地点から N m は地点の円の値（駅の値と同じメッシュ・出典は駅の指標のカタログ）。 */
+/** 地点から N m は地点の円の値（駅の値と同じメッシュ・出典は駅の指標のカタログ。参考値の印は駅の値にだけある）。 */
 const pointMethod: MethodOf = (metric) => ({
   method: 'pointRadius',
-  sourceJa: getEntry(sourceKeyOf(metric, POINT_SOURCE_RADIUS_M))?.source ?? '',
+  ...stationSourceOf(metric, POINT_SOURCE_RADIUS_M, false),
 })
+
+/** いちばん新しい実績の人口（2020 年より後に人が住んだ所は、この年にだけ人がいる）。 */
+const NEWEST_POPULATION_KEY = `pop_${Math.max(...areaMetricsOf('pop').map((metric) => metric.year))}`
 
 /** 事業所・従業者（経済センサスの 500m の区画で数える）。ほかの系統は人の住む 250m の区画。 */
 const BUSINESS_BASES: ReadonlySet<AreaMetric['baseMetric']> = new Set(['estab_n', 'emp_n'])
 
-/** 円に区画のある系統の値だけ（人の住む区画が無ければ人口・推計・年齢を、事業所のある区画が無ければ事業所・従業者を外す）。 */
+/** 円の中に人の住む区画があるか（2020 年までの国勢調査か R6 の区画・または 2020 年より後に人が住んだ所の 2025 年の人口）。 */
+function hasResidents(circle: PointCircle): boolean {
+  return circle.residentialCells > 0 || (circle.values.get(NEWEST_POPULATION_KEY) ?? 0) > 0
+}
+
+/**
+ * 円に区画のある系統の値だけ（人の住む区画が無ければ人口・推計・年齢を、事業所のある区画が無ければ事業所・従業者を外す）。
+ * 2020 年に人のいなかった円の推計と年齢も外す（`based-on-2020.ts`）。
+ */
 export function pointValuesWithCells(circle: PointCircle): ReadonlyMap<string, number> {
-  return new Map(
-    [...circle.values].filter(([key]) => {
-      const metric = getAreaMetric(key)
-      if (metric === undefined) return false
-      const cells = BUSINESS_BASES.has(metric.baseMetric)
-        ? circle.businessCells
-        : circle.residentialCells
-      return cells > 0
-    }),
-  )
+  const residential = hasResidents(circle)
+  const counted = [...circle.values].filter(([key]) => {
+    const metric = getAreaMetric(key)
+    if (metric === undefined) return false
+    return BUSINESS_BASES.has(metric.baseMetric) ? circle.businessCells > 0 : residential
+  })
+  return valuesWithBase(new Map(counted))
 }
 
 /** 地点の名前（「選んだ地点から 1km」・名前と題の両方）。 */
@@ -297,12 +335,14 @@ function lineHead(
 
 function nearHead(
   area: Extract<ResolvedArea, { type: 'near' }>,
-  circle: AreaSummaryParts['circle'],
+  { circle, circleNotices = new Set() }: AreaSummaryParts,
 ): AreaHead {
   const within = area.withinM
   const label = `${area.origin.label}から ${distanceLabel(within)}`
   const totals =
-    circle === null || !isRadiusM(within) ? [] : buildTotals(circle, nearMethod(within), false)
+    circle === null || !isRadiusM(within)
+      ? []
+      : buildTotals(valuesWithBase(circle), nearMethod(within, circleNotices), false)
   return {
     ref: area.ref,
     kind: 'near',
@@ -312,16 +352,24 @@ function nearHead(
     parent: null,
     areaKm2: circleAreaKm2(within),
     totals,
-    unavailableJa: totals.length === 0 ? [nearUnavailableJa(within)] : [MESH_UNAVAILABLE_JA],
+    unavailableJa:
+      circle === null || totals.length === 0
+        ? [nearUnavailableJa(within)]
+        : [MESH_UNAVAILABLE_JA, ...withoutBaseJa(circle)],
     breakdown: null,
   }
 }
 
-/** 地点の円の無い値（人の住む区画が無ければ人口の年の注記の代わりにその理由・事業所のある区画が無ければその理由）。 */
+/**
+ * 地点の円の無い値（人の住む区画が無ければ人口の年の注記の代わりにその理由・2020 年に人がいなければ推計と年齢の理由・事業所のある
+ * 区画が無ければその理由）。
+ */
 function pointUnavailableJa(circle: PointCircle | null): string[] {
   if (circle === null) return [POINT_NOT_COUNTED_JA]
   return [
-    circle.residentialCells > 0 ? MESH_UNAVAILABLE_JA : POINT_NO_RESIDENTS_JA,
+    ...(hasResidents(circle)
+      ? [MESH_UNAVAILABLE_JA, ...withoutBaseJa(circle.values)]
+      : [POINT_NO_RESIDENTS_JA]),
     ...(circle.businessCells > 0 ? [] : [POINT_NO_BUSINESS_JA]),
   ]
 }
@@ -384,7 +432,7 @@ function headOf(parts: AreaSummaryParts): AreaHead {
     case 'line':
       return lineHead(area, parts.line)
     case 'near':
-      return nearHead(area, parts.circle)
+      return nearHead(area, parts)
     case 'point':
       return pointHead(area, parts.point)
     case 'bbox':
@@ -428,7 +476,8 @@ function metricsOf(values: ReadonlyMap<string, number>): AreaMetric[] {
 /** 駅から N m の出典（区域の値に使った駅の指標の出典）。 */
 function nearSourcesOf(withinM: number, circle: AreaSummaryParts['circle']): SourceRow[] {
   if (circle === null || !isRadiusM(withinM)) return []
-  return [...sourcesForKeys(metricsOf(circle).map((metric) => sourceKeyOf(metric, withinM)))]
+  const metrics = metricsOf(valuesWithBase(circle))
+  return [...sourcesForKeys(metrics.map((metric) => sourceKeyOf(metric, withinM)))]
 }
 
 /** 地点から N m の出典（区域の値に使った系統の、駅の指標の出典＝同じメッシュ）。 */

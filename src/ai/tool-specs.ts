@@ -127,7 +127,7 @@ import {
 import { noneChangedJa, type RankAsked } from './ranking-none'
 import { rankRangeOf } from './ranking-range'
 import { baseMetricLabel, DEFAULT_RANKING_KEY, DEFAULT_SCATTER_X, periodOf } from '@/domain/metrics'
-import { provisionalNoteJa } from '@/domain/metrics/provisional'
+import { isAboutOneStation, provisionalNoteJa } from '@/domain/metrics/provisional'
 import { labelsOfOperators } from '@/domain/operators'
 import { areaEcho, areaFilter, type ResolvedArea } from '@/domain/area'
 import { displayOperators, placeLabel } from '@/domain/scope'
@@ -928,28 +928,35 @@ function showsAgeStructure(effect: StationDetailEffect): boolean {
   return showsPopulation(effect) && effect.detail.ageStructure !== null
 }
 
+/** 参考値の駅の断り（「この駅の周りは…」）には駅名を付ける——2 駅を比べる答えで、どの駅のことか分からなくなる。ほかの駅は無し。 */
+function stationOfJa(labelJa: string, noteJa: string): { ofJa?: string } {
+  return isAboutOneStation(noteJa) ? { ofJa: `${labelJa}の周りの` } : {}
+}
+
 /** 出した半径の人口に、割り振って作った年（2025 年）の値があれば、その添え方（無ければ空）。参考値の駅は、参考値であることまで。 */
 function provisionalPopulationGuideJa(effect: StationDetailEffect): string {
+  const { label } = effect.detail.station
   const series = seriesAt(effect.detail, 'pop', effect.radiusM)
   const guides = (series?.points ?? []).flatMap(({ key, value, flagged }) => {
     const provisional = value === null ? null : provisionalOfKey(key)
     const noteJa = provisionalNoteJa(requireEntry(key), flagged)
     if (provisional === null || noteJa === null) return []
     const valueJa = formatWithUnit(value, 'int', series?.unit ?? null)
-    return [provisionalValueGuideJa({ ...provisional, noteJa }, valueJa)]
+    const target = { valueJa, ...stationOfJa(label, noteJa) }
+    return [provisionalValueGuideJa({ ...provisional, noteJa }, target)]
   })
   return guides.join('')
 }
 
 /** プロフィールの 1 項目 → LLM 向け（値と位置は整形済みの文字列のまま・順位を作らせない）。 */
-function profileItemForLlm(item: ProfileItem) {
+function profileItemForLlm(profile: StationProfile, item: ProfileItem) {
   return {
     name: item.labelJa,
     when: item.periodJa,
     value: item.valueJa,
     ...(item.flagged ? { flagged: true as const } : {}),
     ...(item.positions.length > 0 ? { positions: item.positions.map((each) => each.labelJa) } : {}),
-    ...profileNoteForLlm(item),
+    ...profileNoteForLlm(profile, item),
   }
 }
 
@@ -958,15 +965,19 @@ type ProfileItem = StationProfile['sections'][number]['items'][number]
 /**
  * 項目の注記。割り振って作った 2025 年の人口には、答えへの添え方を続ける——答え方（`answerGuide`）の先頭に置くと、「どんなエリア？」の
  * 答えが、聞かれていない人口の数を毎回言うようになった（2026-12-24）。値の横なら、数を書いた回だけ添える。作り方の注記は人口の数の行だけに
- * ある（増減の行には無い・`domain/profile/build.ts`）ので、注記のある行だけを見ればよい。
+ * ある（増減の行には無い・`domain/profile/build.ts`）ので、注記のある行だけを見ればよい。性格の目安の根拠はいつも 1km圏の人口なので、
+ * ほかの半径のプロフィールでは、その数も同じだと言う。
  */
-function profileNoteForLlm({ key, valueJa, noteJa }: ProfileItem): { note?: string } {
+function profileNoteForLlm(profile: StationProfile, item: ProfileItem): { note?: string } {
+  const { station, character, radiusM } = profile
+  const { key, noteJa } = item
   if (noteJa === null) return {}
   const provisional = provisionalOfKey(key)
+  if (provisional === null) return { note: noteJa }
+  const basisJa = radiusM === character.radiusM ? '' : '・性格の目安の根拠の人口'
   // 添える文字は注記の文のまま（参考値の駅なら「…参考値」まで入る）
-  const guide =
-    provisional === null ? '' : provisionalValueGuideJa({ ...provisional, noteJa }, valueJa)
-  return { note: `${noteJa}${guide}` }
+  const target = { valueJa: `${item.valueJa}${basisJa}`, ...stationOfJa(station.label, noteJa) }
+  return { note: `${noteJa}${provisionalValueGuideJa({ ...provisional, noteJa }, target)}` }
 }
 
 /** 災害の要約 → LLM 向け（事前計算・「もし起きたら」・「安全」と言わない）。 */
@@ -1014,7 +1025,7 @@ function stationProfileForLlm(profile: StationProfile, radiusNote: string | null
     positionsLegend: profile.positionsLegendJa,
     sections: profile.sections.map((section) => ({
       title: section.titleJa,
-      items: section.items.map(profileItemForLlm),
+      items: section.items.map((item) => profileItemForLlm(profile, item)),
     })),
     hazard: profileHazardForLlm(profile.hazard),
     notCovered: profile.notCoveredJa,
@@ -1088,17 +1099,22 @@ function condoExampleJa(response: RankingResponse): string | null {
 
 /**
  * 作り方の断りの添え方（割り振って作った 2025 年の人口・増減率を使う順位と散布だけ・2026-12-23・計画 261222 §8）。文はカタログのまま。
- * ほかの順位と散布の返却は以前と同じ。散布は 2 つの指標で期間が違うので、どちらの期間かも言う。
+ * ほかの順位と散布の返却は以前と同じ。`namesJa` は、散布の軸の呼び名（どちらの期間かを言う・順位では要らない）。
  */
-function provisionalReadingJa(keys: readonly string[]): string {
-  const [first] = keys.flatMap((key) => {
+function provisionalReadingJa(keys: readonly string[], namesJa: readonly string[] = []): string {
+  const [first] = keys.flatMap((key, index) => {
     const provisional = provisionalOfKey(key)
     if (provisional === null) return []
-    const entry = requireEntry(key)
-    const metricJa = keys.length === 1 ? '' : baseMetricLabel(entry.baseMetric)
-    return [provisionalFigureReadingJa(provisional, periodOf(entry), metricJa)]
+    return [provisionalFigureReadingJa(provisional, periodOf(requireEntry(key)), namesJa[index])]
   })
   return first ?? ''
+}
+
+/** 散布の軸の呼び名（指標の名前）。2 つの期間の同じ指標を比べる回は同じ名前になるので、「横軸の」「縦軸の」を付ける。 */
+function axisNamesJa(xKey: string, yKey: string): readonly [string, string] {
+  const nameOf = (key: string): string => baseMetricLabel(requireEntry(key).baseMetric)
+  const [x, y] = [nameOf(xKey), nameOf(yKey)]
+  return x === y ? [`横軸の${x}`, `縦軸の${y}`] : [x, y]
 }
 
 /**
@@ -1171,7 +1187,7 @@ function growthForLlm(
   response: GrowthResponse,
   nameNotes: readonly string[],
 ) {
-  const reading = provisionalReadingJa([xKey, yKey])
+  const reading = provisionalReadingJa([xKey, yKey], axisNamesJa(xKey, yKey))
   return {
     x: response.x.labelJa,
     y: response.y.labelJa,

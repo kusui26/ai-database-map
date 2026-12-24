@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { baseMetricDetail } from '@/ai/catalog-digest'
+import { resolveDatasetColumns } from '@/ai/dataset/columns'
 import { MCP_TOOL_CONFIGS } from '@/ai/mcp-tools'
 import { TOOL_SPEC_NAMES } from '@/ai/tool-specs'
 import { FUTURE_LEAD_YEAR } from '@/domain/area-summary/totals'
@@ -335,6 +336,33 @@ describe('2025 年の人口（計画書 261222 PR-3・0.8.29）', () => {
       expect(text).toContain('市区町村・都道府県の全体は公表値')
     }
     expect(csv).toContain(requireEntry('pop_2025_1km').provisionalJa)
+  })
+
+  // 「作り方を 1 回言う」と書くだけでは、黄金テストの 8 回中 3 回しか書かなかった。そのまま使う 1 文は書かれる（0.8.28 の限界の文と同じ）
+  it('人口を使う方法論は、限界に「そのまま使う 1 文」を持つ（型の⑧にも同じ文）', () => {
+    const sentence =
+      '「2025年の人口は、国勢調査の小地域の人口を AI Database Map が割り振った値（国の公表値ではない）」'
+    for (const skill of [
+      'station-analysis',
+      'station-recommendation',
+      'market-analysis',
+      'transport-planning',
+    ]) {
+      const text = read(`${skill}/SKILL.md`)
+      const [before = ''] = text.split(sentence)
+      expect(text, skill).toContain(sentence)
+      expect(before, skill).toMatch(/\*\*この推奨文(?:も|を)そのまま\*\*使う：\s*$/)
+    }
+  })
+
+  it('参考値の印は、2025 年の pop を頼んだときだけ CSV に付く（pop_gr だけでは付かない——文書もそう言う）', () => {
+    const columnsOf = (metric: string): readonly string[] => {
+      const resolved = resolveDatasetColumns([metric], 1000, undefined)
+      return resolved.ok ? resolved.columns.map(({ key }) => key) : []
+    }
+    expect(columnsOf('pop')).toContain('pop_pooled_2025_1km')
+    expect(columnsOf('pop_gr')).not.toContain('pop_pooled_2025_1km')
+    expect(metrics).toContain('増減率 `pop_gr` だけの')
   })
 
   it('フラグは 2 種類（除外の flag・注意だけの noticeFlag）を列メタで見分け、注意だけの行は除外しない', () => {

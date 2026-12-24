@@ -19,6 +19,14 @@ export function provisionalNoteJa(entry: CatalogEntry, flagged: boolean): string
   return `${entry.provisionalJa}${flagJa}`
 }
 
+/**
+ * 断りが 1 つの駅のこと（「この駅の周りは…参考値です。」）を言うか。ほかのエリアや駅と並べて比べるときは、どの駅のことかを添える——
+ * 「この駅」だけでは、2 つ並んだどちらか分からない（2026-12-24・PR-3）。
+ */
+export function isAboutOneStation(noteJa: string): boolean {
+  return noteJa.includes('この駅')
+}
+
 /** 文末の「。」を除く（括弧の中や、句点を付けない札に置くとき）。 */
 function withoutPeriod(sentence: string): string {
   return sentence.replace(/。$/, '')

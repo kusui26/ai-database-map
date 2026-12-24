@@ -41,7 +41,10 @@ export type ToolCallExpectation = {
  * 本文の言い方 1 つ（2026-12-24）。決まった文字列では、正しい言い方が何通りもあるもの（「増えた駅は 1 つもありません」「…は見つかり
  * ませんでした」）を落とし、関係の無い文（「所要時間ではありません」）を通してしまう。`nameJa` は採点の記録に出す名前。
  */
-export type TextPattern = { readonly nameJa: string; readonly pattern: RegExp }
+export type TextPattern = {
+  readonly nameJa: string
+  readonly matches: (text: string) => boolean
+}
 
 /** 1 問の期待。 */
 export type EvalExpectation = {
@@ -259,13 +262,13 @@ function textChecks(expectation: EvalExpectation, observed: EvalObserved): Check
 
 /** 本文の言い方だけを見る（`textMatches`・`textNotMatches`）。 */
 function patternChecks(expectation: EvalExpectation, observed: EvalObserved): CheckResult[] {
-  const said = (expectation.textMatches ?? []).map(({ nameJa, pattern }) => ({
+  const said = (expectation.textMatches ?? []).map(({ nameJa, matches }) => ({
     name: `本文の言い方：${nameJa}`,
-    ok: pattern.test(observed.text),
+    ok: matches(observed.text),
   }))
-  const unsaid = (expectation.textNotMatches ?? []).map(({ nameJa, pattern }) => ({
+  const unsaid = (expectation.textNotMatches ?? []).map(({ nameJa, matches }) => ({
     name: `本文で言わない：${nameJa}`,
-    ok: !pattern.test(observed.text),
+    ok: !matches(observed.text),
   }))
   return [...said, ...unsaid]
 }

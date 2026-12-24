@@ -2,7 +2,8 @@
  * 人口の増減の順位に、頼まれた向きの駅が 1 つも無いとき（2026-12-24・`docs/261222_PLAN_population_2025_update.md` §18.6・PR-3）。
  *
  * 奥多摩から 5km の 4 駅は、いちばん大きい白丸で +0.0%。順位表はそれでも「上位」を返すので、無いことをサーバが言い切る。
- * **言い切ってよい範囲だけ**を言うかを見る（最初の版は、値の範囲や ⚠ の除外を付けた順位で、増えた駅があるのに「無い」と言った・独立した点検）。
+ * **事実と違う言い切りをしないか**を見る。独立した点検で見つかった言い過ぎ：値の範囲や ⚠ の除外を付けた順位で、増えた駅があるのに
+ * 「無い」と言う・期間を言わない（交野市は 2015→2020年に 1 つも無く、2020→2025年には 3 駅が増えた）。
  */
 
 import { describe, expect, it } from 'vitest'
@@ -13,8 +14,13 @@ import { entries } from '@/shared/catalog'
 
 type Rows = readonly (readonly [string, number])[]
 
-/** 駅と値（並びはサーバの順位のまま）→ 順位の応答。 */
-function rankingOf(key: string, order: 'asc' | 'desc', values: Rows): RankingResponse {
+/** 駅と値（並びはサーバの順位のまま）→ 順位の応答。`total` は範囲の中の駅の数。 */
+function rankingOf(
+  key: string,
+  order: 'asc' | 'desc',
+  values: Rows,
+  total = values.length,
+): RankingResponse {
   const rows = values.map(([name, value], index) => ({
     grp: `${name}#0`,
     stationName: name,
@@ -23,7 +29,16 @@ function rankingOf(key: string, order: 'asc' | 'desc', values: Rows): RankingRes
     flagValue: 0,
     rank: index + 1,
   }))
-  return buildRanking(key, [], order, rows, rows.length, 0)
+  return buildRanking(key, [], order, rows, total, 0)
+}
+
+/** 値の範囲を付けた順位（範囲の外に `outside` 駅）。 */
+function withBounds(
+  response: RankingResponse,
+  { min, max }: { readonly min: number | null; readonly max: number | null },
+  outside: number,
+): RankingResponse {
+  return { ...response, bounds: { min, max, labelJa: '範囲' }, outOfBoundsCount: outside }
 }
 
 const TOP = { order: 'desc', excludeLowN: false } as const
@@ -37,9 +52,16 @@ const OKUTAMA: Rows = [
 ]
 
 describe('noneChangedJa', () => {
-  it('上位の先頭が 0 以下なら、増えたと言える駅は無い（0.0% は四捨五入のあと——「増えた駅」とは言い切らない）', () => {
+  it('上位がどれも増えていなければ、期間・範囲・いちばん大きい駅を添えて言い切る', () => {
+    expect(noneChangedJa(rankingOf(CHANGE, 'desc', OKUTAMA.slice(1)), TOP)).toBe(
+      '2020→2025年に人口が増えた駅は 1 つもありません（増減率のある 3 駅のうち、いちばん大きい古里で -9.7%）。' +
+        '「人口が増えた駅」を聞かれたら、最初にそう答える。',
+    )
+  })
+
+  it('いちばん大きい駅が +0.0% なら、「0.1% 以上増えた駅」が無いと言う（四捨五入のあとなので、数人増えていることがある）', () => {
     expect(noneChangedJa(rankingOf(CHANGE, 'desc', OKUTAMA), TOP)).toBe(
-      '人口が増えたと言える駅は 1 つもありません（増減率のある 4 駅のうち、いちばん上の白丸で +0.0%）。' +
+      '2020→2025年に人口が 0.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で +0.0%）。' +
         '「人口が増えた駅」を聞かれたら、最初にそう答える。',
     )
   })
@@ -49,46 +71,81 @@ describe('noneChangedJa', () => {
     expect(noneChangedJa(rankingOf(CHANGE, 'desc', rows), TOP)).toBe('')
   })
 
-  it('下位は「減った」：先頭が 0 以上なら 1 つも無い・負なら言わない', () => {
+  it('下位は「減った」：どれも減っていなければ 1 つも無い（いちばん小さい駅で言う）・負の駅があれば言わない', () => {
     const grown: Rows = [
-      ['関内', 0],
-      ['新高島', 6.9],
+      ['柴又', 0.8],
+      ['京成金町', 6.9],
     ]
     expect(noneChangedJa(rankingOf(CHANGE, 'asc', grown), BOTTOM)).toContain(
-      '人口が減ったと言える駅は 1 つもありません（増減率のある 2 駅のうち、いちばん上の関内で +0.0%）',
+      '2020→2025年に人口が減った駅は 1 つもありません（増減率のある 2 駅のうち、いちばん小さい柴又で +0.8%）',
+    )
+    expect(noneChangedJa(rankingOf(CHANGE, 'asc', [['関内', 0]]), BOTTOM)).toContain(
+      '人口が 0.1% 以上減った駅は',
     )
     expect(noneChangedJa(rankingOf(CHANGE, 'asc', [['奥多摩', -0.1]]), BOTTOM)).toBe('')
   })
 
+  it('前の 5 年の順位では、その期間のことだと言う（今の 5 年には増えていることがある・交野市）', () => {
+    const past = rankingOf('pop_gr_2020_2015_1km', 'desc', [['河内森', -1.2]])
+    expect(noneChangedJa(past, TOP)).toMatch(/^2015→2020年に人口が増えた駅は 1 つもありません/)
+  })
+
   it('⚠ を除いた順位は、除いたあとの駅の話だと言う（除いた駅が増えていることがある：武田尾 16→20 人）', () => {
-    const response = rankingOf(CHANGE, 'desc', [['雲雀丘花屋敷', -0.2]])
+    const response = rankingOf(CHANGE, 'desc', [['雲雀丘花屋敷', -0.2]], 11)
     expect(noneChangedJa(response, { order: 'desc', excludeLowN: true })).toContain(
-      '（⚠ を除く、増減率のある 1 駅のうち、いちばん上の雲雀丘花屋敷で -0.2%）',
+      '（⚠ を除く、増減率のある 11 駅のうち、いちばん大きい雲雀丘花屋敷で -0.2%）',
     )
   })
 
-  it('値の範囲を付けた順位では言わない（「0% 以下」で絞れば、先頭はいつも 0 以下）', () => {
-    const bounds = { min: null, max: 0, labelJa: '0% 以下' }
-    expect(noneChangedJa({ ...rankingOf(CHANGE, 'desc', OKUTAMA), bounds }, TOP)).toBe('')
-    const atLeast = { min: 0, max: null, labelJa: '0% 以上' }
-    const grown = rankingOf(CHANGE, 'asc', [['関内', 0]])
-    expect(noneChangedJa({ ...grown, bounds: atLeast }, BOTTOM)).toBe('')
+  it('いちばん変わった駅が範囲の外に隠れる順位では言わない（「0% 以下」で絞れば、先頭はいつも 0 以下）', () => {
+    const top = withBounds(rankingOf(CHANGE, 'desc', OKUTAMA), { min: null, max: 0 }, 75)
+    expect(noneChangedJa(top, TOP)).toBe('')
+    const bottom = rankingOf(CHANGE, 'asc', [['関内', 0]])
+    expect(noneChangedJa(withBounds(bottom, { min: 0, max: null }, 3), BOTTOM)).toBe('')
   })
 
-  it('将来推計は推計だと言い、これからのこととして言う（将来を断定しない）', () => {
+  it('反対側だけの範囲なら言い切れる：駅の数は範囲の外も数える（「0% 以上」で絞ると白丸だけが残る）', () => {
+    const top = rankingOf(CHANGE, 'desc', OKUTAMA.slice(0, 1))
+    expect(noneChangedJa(withBounds(top, { min: 0, max: null }, 3), TOP)).toContain(
+      '人口が 0.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で +0.0%）',
+    )
+    const bottom = rankingOf(CHANGE, 'asc', [['東根', 0]])
+    expect(noneChangedJa(withBounds(bottom, { min: null, max: 0 }, 2), BOTTOM)).toContain(
+      '（増減率のある 3 駅のうち、いちばん小さい東根で +0.0%）',
+    )
+  })
+
+  it('近い順は、全部の駅が並んでいるときだけ言う（並びの先頭でなく、いちばん大きい駅で）', () => {
+    const near: Rows = [
+      ['奥多摩', -14.9],
+      ['白丸', -0.3],
+      ['鳩ノ巣', -14.4],
+    ]
+    const all: RankingResponse = { ...rankingOf(CHANGE, 'desc', near), sort: 'distance' }
+    expect(noneChangedJa(all, TOP)).toContain('いちばん大きい白丸で -0.3%')
+    const cut: RankingResponse = { ...rankingOf(CHANGE, 'desc', near, 20), sort: 'distance' }
+    expect(noneChangedJa(cut, TOP)).toBe('')
+  })
+
+  it('将来推計は推計だと言い、期間とともにこれからのこととして言う（将来を断定しない）', () => {
     const future = noneChangedJa(
       rankingOf('pop_gr_pred_2024_2050_1km', 'desc', [['奥多摩', -52.1]]),
       TOP,
     )
-    expect(future).toMatch(/^推計では、人口が増えると言える駅は 1 つもありません/)
+    expect(future).toMatch(/^2020→2050年・R6推計で、人口が増える駅は 1 つもありません/)
+    expect(future).toContain('「人口が増える駅」を聞かれたら')
     expect(future).not.toContain('増えた')
+    const aged = rankingOf('pop65_gr_pred_2024_2050_1km', 'asc', [['豊洲', 7.8]])
+    expect(noneChangedJa(aged, BOTTOM)).toMatch(
+      /^2020→2050年・R6推計で、65歳以上の人口が減る駅は 1 つもありません/,
+    )
   })
 
   it('年齢の順位は、だれの増減かを言う', () => {
     const working = rankingOf('pop15_64_gr_pred_2024_2050_1km', 'desc', [['奥多摩', -60]])
-    expect(noneChangedJa(working, TOP)).toMatch(/^推計では、生産年齢人口が増えると言える駅は/)
+    expect(noneChangedJa(working, TOP)).toMatch(/推計で、生産年齢人口が増える駅は/)
     const past = rankingOf('pop15_64_gr_2020_2015_1km', 'desc', [['奥多摩', -20]])
-    expect(noneChangedJa(past, TOP)).toMatch(/^生産年齢人口が増えたと言える駅は/)
+    expect(noneChangedJa(past, TOP)).toMatch(/^2015→2020年に生産年齢人口が増えた駅は/)
   })
 
   it('人口の増減率のファミリは、どれも呼び名を持つ（カタログに足したら、ここで落ちる）', () => {
@@ -106,12 +163,10 @@ describe('noneChangedJa', () => {
     }
   })
 
-  it('人口の増減でない順位（地価・乗降客数・人口の数）と、近い順・0 件では言わない', () => {
+  it('人口の増減でない順位（地価・乗降客数・人口の数）と、0 件では言わない', () => {
     for (const key of ['lp_gr_2026_2025_1km', 'rate_covid', 'pop_2025_1km']) {
       expect(noneChangedJa(rankingOf(key, 'desc', [['奥多摩', -3]]), TOP), key).toBe('')
     }
-    const nearest: RankingResponse = { ...rankingOf(CHANGE, 'desc', OKUTAMA), sort: 'distance' }
-    expect(noneChangedJa(nearest, TOP)).toBe('')
     expect(noneChangedJa(rankingOf(CHANGE, 'desc', []), TOP)).toBe('')
   })
 })

@@ -18,6 +18,7 @@ import {
 import { radiusLabel } from '@/shared/constants'
 import { valueJa } from '@/domain/area-summary/wording'
 import { provisionalValueGuideJa, type ProvisionalValue } from '@/ai/provisional-guide'
+import { isAboutOneStation } from '@/domain/metrics/provisional'
 
 /** 答え方（B4 と同じく返却に載せる・§6.12.9 の 6 つ）。 */
 export const AREA_SUMMARY_ANSWER_GUIDE_JA =
@@ -46,14 +47,14 @@ export function pointAnswerLeadJa(pointLabelsJa: readonly string[]): string {
 }
 
 /**
- * 地点の円の値の作り方（年齢・将来の人口・事業所など）。2025 年の人口を書く答えには、その作り方の断り（下の `provisionalLeadJa`）だけを
- * 添えさせる——「250m の区画で按分」は 2025 年の作り方としては足りず、2 つ続けると読みにくい（2026-12-24・261222 PR-3）。
+ * 地点の円の値の作り方（年齢・将来の人口・事業所など）。2025 年の人口か増減率を書く答えには、その作り方の断り（下の `provisionalLeadJa`）
+ * だけを添えさせる——「250m の区画で按分」は 2025 年の作り方としては足りず、2 つ続けると読みにくい（2026-12-24・261222 PR-3）。
  * 円でないエリアと並べるときは、どこの値かを括弧の中でも言う（公表値の区に「按分」と付けさせない）。
  */
 export function pointMethodJa(pointLabelsJa: readonly string[], mixed: boolean): string {
   const ofJa = mixed ? `${placesJa(pointLabelsJa)}は ` : ''
   return (
-    `2025年の人口を書かない答えでは、円の値を言う最初の文の「。」の前に「（${ofJa}250m の区画で按分）」と添える` +
+    `2025年の人口も増減率も書かない答えでは、円の値を言う最初の文の「。」の前に「（${ofJa}250m の区画で按分）」と添える` +
     '（事業所・従業者は 500m の区画）。'
   )
 }
@@ -64,44 +65,60 @@ type MadeGroup = ProvisionalValue & {
   readonly valuesJa: readonly string[]
 }
 
-/**
- * 割り振って作った人口（沿線・駅から N m・地点の 2025 年）を、断りの文ごとにまとめる。公表値の市区町村には断りが無い。参考値の印のある駅の
- * 円は文が違うので分ける——ほかのエリアまで参考値と読ませない（比べる表の注記と同じ決まり・`domain/area-summary/compare.ts`）。
- */
-function madeGroupsOf(areas: readonly AreaSummary[]): readonly MadeGroup[] {
-  const made = areas.flatMap(({ labelJa, totals }) => {
+/** 割り振って作った人口（沿線・駅から N m・地点の 2025 年）を、エリアごとに。公表値の市区町村には断りが無い。 */
+function madeAreasOf(areas: readonly AreaSummary[]): readonly MadeGroup[] {
+  return areas.flatMap(({ labelJa, totals }) => {
     const population = totals.find((total) => total.id === 'population')
     if (population === undefined || population.noteJa === null) return []
     const { year, valueJa } = population.lead
-    return [{ year, noteJa: population.noteJa, labelJa, valueJa }]
+    return [{ year, noteJa: population.noteJa, labelsJa: [labelJa], valuesJa: [valueJa] }]
   })
-  return made
-    .filter(({ noteJa }, index) => made.findIndex((each) => each.noteJa === noteJa) === index)
-    .map(({ year, noteJa }) => {
-      const same = made.filter((each) => each.noteJa === noteJa)
-      return {
-        year,
-        noteJa,
-        labelsJa: same.map(({ labelJa }) => labelJa),
-        valuesJa: same.map(({ valueJa }) => valueJa),
-      }
-    })
 }
 
 /**
- * 断りの中で言う、どこの値か（「東急東横線の沿線」・2 つ以上なら「・」でつなぐ）。題の括弧（「（駅から 1km）」・地点の緯度経度）は外す——
- * 括弧の中に括弧が入ると読みにくい。外して同じ名前になった地点は 1 つにまとめる。
+ * 同じ断りのエリアを 1 つにまとめる（比べる表の注記と同じ決まり・`domain/area-summary/compare.ts`）。参考値の駅の断りは「この駅の周りは」と
+ * 1 つの駅のことを言うので、まとめない——ほかの駅まで参考値と読ませず、どの駅かも分かるように。
  */
-function placesJa(labelsJa: readonly string[]): string {
-  return [...new Set(labelsJa.map((labelJa) => labelJa.replace(/（[^）]*）/g, '')))].join('・')
+function madeGroupsOf(areas: readonly AreaSummary[]): readonly MadeGroup[] {
+  return madeAreasOf(areas).reduce<readonly MadeGroup[]>((groups, area) => {
+    const found = groups.findIndex(({ noteJa }) => noteJa === area.noteJa)
+    if (found < 0 || isAboutOneStation(area.noteJa)) return [...groups, area]
+    return groups.map((group, index) =>
+      index === found
+        ? {
+            ...group,
+            labelsJa: [...group.labelsJa, ...area.labelsJa],
+            valuesJa: [...group.valuesJa, ...area.valuesJa],
+          }
+        : group,
+    )
+  }, [])
 }
 
-/** 割り振って作った 2025 年の人口の添え方。全部のエリアが同じ断りなら名前は付けず、そうでなければ、どこの値かを言う。 */
+/**
+ * 断りの中で言う、どこの値か（「東急東横線の沿線」・2 つ以上なら「・」でつなぐ）。沿線の幅「（駅から 1km）」と地点の緯度・経度は外す——
+ * 括弧の中に括弧が入ると読みにくい。外して同じ名前になった地点は 1 つにまとめる。**同じ名前の駅・町の見分け（「泉（福島交通）」）は残す**
+ * ——外すと、参考値の泉とそうでない泉の区別が付かない。
+ */
+function placesJa(labelsJa: readonly string[]): string {
+  const plain = labelsJa.map((labelJa) => labelJa.replace(/（(?:駅から|北緯) [^）]*）/g, ''))
+  return [...new Set(plain)].join('・')
+}
+
+/**
+ * 割り振って作った 2025 年の人口の添え方。全部のエリアが同じ断りなら名前は付けず、そうでなければ（参考値の駅も）、どこの値かを言う。
+ * 沿線の内訳・地点のまわりの駅の値も同じ作り方なので、駅ごとの値にも添えさせる。
+ */
 function provisionalLeadJa(areas: readonly AreaSummary[]): string {
   return madeGroupsOf(areas)
     .map((group) => {
-      const ofJa = group.labelsJa.length === areas.length ? '' : `${placesJa(group.labelsJa)}の`
-      return provisionalValueGuideJa(group, group.valuesJa.join('・'), ofJa)
+      const named = group.labelsJa.length < areas.length || isAboutOneStation(group.noteJa)
+      const ofJa = named ? `${placesJa(group.labelsJa)}の` : ''
+      return provisionalValueGuideJa(group, {
+        valueJa: group.valuesJa.join('・'),
+        ofJa,
+        perStation: true,
+      })
     })
     .join('')
 }

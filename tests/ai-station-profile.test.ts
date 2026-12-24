@@ -103,7 +103,7 @@ describe('getStationProfile（ツール）', () => {
     expect(db.stationProfileRanks.mock.calls[0]?.[2]).toBe('横浜市')
   })
 
-  it('参考値の駅の人口は、参考値であることまで添えさせる（値にも ⚠・2026-12-24）', async () => {
+  it('参考値の駅の人口は、駅名と、参考値であることまで添えさせる（値にも ⚠・2026-12-24）', async () => {
     const values = { ...VALUES_1KM, ...VALUES_500M, pop_pooled_2025_1km: 1 }
     db.stationBundle.mockResolvedValue(new Map(Object.entries(values)))
     const { forLlm } = await runTool({ grp: '横浜#0' })
@@ -111,8 +111,20 @@ describe('getStationProfile（ツール）', () => {
     expect(pick(forLlm, 'sections', 0, 'items', 0)).toMatchObject({
       name: '人口',
       flagged: true,
-      note: `${noteJa}${provisionalValueGuideJa({ ...MADE_2025, noteJa }, '45,597 人')}`,
+      note: `${noteJa}${provisionalValueGuideJa({ ...MADE_2025, noteJa }, { valueJa: '45,597 人', ofJa: '横浜の周りの' })}`,
     })
+  })
+
+  it('1km圏でないプロフィールでは、性格の目安の根拠の人口（いつも 1km圏）にも添えさせる', async () => {
+    const { forLlm } = await runTool({ grp: '横浜#0', radiusM: 500 })
+    const item = pick(forLlm, 'sections', 0, 'items', 0)
+    expect(pick(forLlm, 'character', 'basis')).toContain('人口 45,597 人（2025年）')
+    expect(pick(item, 'note')).toBe(
+      `${MADE_2025.noteJa}${provisionalValueGuideJa(MADE_2025, {
+        valueJa: `${String(pick(item, 'value'))}・性格の目安の根拠の人口`,
+      })}`,
+    )
+    expect(pick(item, 'value')).not.toBe('45,597 人')
   })
 
   it('LLM には、サーバが決めた性格・位置・注記・見ていないことを文字列のまま渡す', async () => {
@@ -129,7 +141,7 @@ describe('getStationProfile（ツール）', () => {
       value: '45,597 人',
       positions: ['神奈川県内 348 駅中 66 位（上位 19%）', '横浜市内 137 駅中 37 位（上位 28%）'],
       // 作り方の断り（画面の値の下の 1 行と同じ文・2026-12-23）に、答えへの添え方が続く（2026-12-24・数を書いた回だけ添える）
-      note: `${MADE_2025.noteJa}${provisionalValueGuideJa(MADE_2025, '45,597 人')}`,
+      note: `${MADE_2025.noteJa}${provisionalValueGuideJa(MADE_2025, { valueJa: '45,597 人' })}`,
     })
     // ほかの項目の注記には足さない
     const notes = z

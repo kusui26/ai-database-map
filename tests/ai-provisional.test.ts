@@ -118,13 +118,15 @@ describe('順位（rankStations）', () => {
     it('そのことを先に言い、作り方の添え方を続ける', async () => {
       const reading = await readingAt(0, {})
       expect(reading).toMatch(
-        /^人口が増えたと言える駅は 1 つもありません（増減率のある 4 駅のうち、いちばん上の白丸で \+0\.0%）/,
+        /^2020→2025年に人口が 0\.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で \+0\.0%）/,
       )
       expect(reading.endsWith(readingOf('2020→2025年'))).toBe(true)
     })
 
     it('頼まれた向きで言う（下位なら「減った」・上位の先頭が増えていれば言わない）', async () => {
-      expect(await readingAt(0.4, { order: 'asc' })).toMatch(/^人口が減ったと言える駅は 1 つも/)
+      expect(await readingAt(0.4, { order: 'asc' })).toMatch(
+        /^2020→2025年に人口が減った駅は 1 つも/,
+      )
       expect(await readingAt(-0.4, { order: 'asc' })).toBe(readingOf('2020→2025年'))
       expect(await readingAt(0.4, { order: 'desc' })).toBe(readingOf('2020→2025年'))
     })
@@ -157,6 +159,11 @@ describe('散布（compareGrowth）', () => {
     expect(await figureReading('rate_covid', 'pop')).toBe(readingOf('2025年', '人口'))
     expect(await figureReading('pop_gr', 'pop')).toBe(readingOf('2020→2025年', '人口増減率'))
     expect(await figureReading('pop_gr_2020_2015_1km', 'rate_covid')).toBeUndefined()
+    // 同じ指標の 2 つの期間を比べる回は、軸で言い分ける（2015→2020年の軸まで 2020→2025年と読ませない）
+    expect(await figureReading('pop_gr', 'pop_gr_2020_2015_1km')).toBe(
+      readingOf('2020→2025年', '横軸の人口増減率'),
+    )
+    expect(await figureReading('pop_2020_1km', 'pop')).toBe(readingOf('2025年', '縦軸の人口'))
   })
 })
 

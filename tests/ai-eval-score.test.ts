@@ -179,7 +179,8 @@ describe('scoreCase', () => {
   })
 
   it('textMatches・textNotMatches は、本文の言い方だけを見る（図の JSON は見ない・記録には名前を出す・2026-12-24）', () => {
-    const none = { nameJa: '増えた駅は無い', pattern: /増えた駅は[^。]*ありません/ }
+    const matches = (text: string): boolean => /増えた駅は[^。]*ありません/.test(text)
+    const none = { nameJa: '増えた駅は無い', matches }
     const observed: EvalObserved = {
       ...base,
       text: '白丸駅は横ばいです。',
@@ -322,9 +323,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('109 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(109)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(109)
+  it('110 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(110)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(110)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -401,6 +402,7 @@ describe('EVAL_CASES', () => {
     expect(area.map((testCase) => testCase.id)).toEqual([
       'area-summary',
       'area-population-line',
+      'area-growth-line',
       'area-summary-line',
       'guide-future',
       'guide-future-compare',
@@ -427,6 +429,7 @@ describe('EVAL_CASES', () => {
       'rank-national-population',
       'compare-two',
       'area-population-line',
+      'area-growth-line',
       'point-population',
       'point-compare',
     ])
@@ -449,6 +452,7 @@ describe('EVAL_CASES', () => {
       'compare-two': ['2025年の人口（4,027・25,543）は推計'],
       'context-explicit-override': ['2025年の人口（25,543）は推計'],
       'area-population-line': ['2025年の人口（770,020）は推計'],
+      'area-growth-line': ['2025年の人口（770,020）は推計'],
     })
     expect(idsOf('textMatches')).toEqual({
       'point-compare': ['割り振った値なのは、選んだ地点の周りの人口'],

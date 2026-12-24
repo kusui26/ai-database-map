@@ -77,7 +77,7 @@ function pointGuideOf(labelJa: string): string {
   const noteJa = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。'
   return [
     pointAnswerLeadJa([labelJa]),
-    provisionalValueGuideJa({ year: 2025, noteJa }, '53,560 人'),
+    provisionalValueGuideJa({ year: 2025, noteJa }, { valueJa: '53,560 人', perStation: true }),
     pointMethodJa([labelJa], false),
     AREA_SUMMARY_ANSWER_GUIDE_JA,
   ].join('')

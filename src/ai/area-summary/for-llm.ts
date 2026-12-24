@@ -131,13 +131,17 @@ function provisionalLeadJa(areas: readonly AreaSummary[]): string {
     .join('')
 }
 
+/** 将来推計人口のあるエリアか（2020 年に人のいなかった円には無い・`domain/area-summary/based-on-2020.ts`）。 */
+const hasProjection = ({ totals }: AreaSummary): boolean =>
+  totals.some(({ id }) => id === 'populationFuture')
+
 /**
  * 答え方（割り振って作った 2025 年の人口があればその添え方、地点の円があれば名前と作り方の言い方を、先頭に置く）。これからの人口だけを
- * 聞く回（`futureOnly`）は、2025 年の添え方を載せない（`future-question.ts`）。
+ * 聞く回（`futureOnly`）は、2025 年の添え方を載せない（`future-question.ts`）——ただし、推計の無いエリアがあれば載せる（答えが実績になる）。
  */
 function answerGuideOf({ areas }: AreaSummaryResponse, futureOnly: boolean): string {
   const points = areas.filter(({ kind }) => kind === 'point').map(({ labelJa }) => labelJa)
-  const madeLeadJa = futureOnly ? '' : provisionalLeadJa(areas)
+  const madeLeadJa = futureOnly && areas.every(hasProjection) ? '' : provisionalLeadJa(areas)
   const setting = { mixed: points.length < areas.length, besideMade: madeLeadJa !== '' }
   const [pointLeadJa, methodJa] =
     points.length === 0 ? ['', ''] : [pointAnswerLeadJa(points), pointMethodJa(points, setting)]

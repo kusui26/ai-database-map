@@ -9,6 +9,7 @@ import {
   isProjected,
   labeledTotalXs,
   projectedIndex,
+  projectionStartJa,
   stackTotalAt,
   summaryXs,
   trendXs,
@@ -44,6 +45,16 @@ describe('年と推計', () => {
     expect(isProjected(panelOf({ projectedFrom: undefined }), 2050)).toBe(false)
     expect(projectedIndex(panelOf(), YEARS)).toBe(2)
     expect(projectedIndex(panelOf({ projectedFrom: undefined }), YEARS)).toBe(-1)
+  })
+})
+
+describe('推計の始まりを言う文（AI の文・ECharts の副題）', () => {
+  it('版の名前があれば名前で、無ければ「推計」とだけ言う。推計の無い図は null', () => {
+    expect(projectionStartJa(panelOf({ projectedLabel: 'R6推計' }))).toBe('2025年からはR6推計')
+    expect(projectionStartJa(panelOf())).toBe('2025年からは推計')
+    expect(
+      projectionStartJa(panelOf({ projectedFrom: undefined, projectedLabel: 'R6推計' })),
+    ).toBeNull()
   })
 })
 

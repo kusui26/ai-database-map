@@ -1,5 +1,5 @@
 /**
- * 評価：ゴールデン 110 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値・駅を選んでいるときのできること 4 つ・中古マンションとよく行く場所）。
+ * 評価：ゴールデン 111 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値・駅を選んでいるときのできること 4 つ・中古マンションとよく行く場所）。
  * 使い方ガイドの例の質問（何も選んでいないときの最初の画面のボタン・説明用ページの「試す」が送る）と、駅・地点を選んでいるときに
  * ボタンが聞く質問は、すべてここに入れる（`tests/guide.test.ts` が見る）。
  * 各問は自然言語クエリと、機械判定できる期待（score.ts）を持つ。代表性を重視して分野を網羅する。
@@ -15,8 +15,10 @@ import {
   calledEstimate,
   MADE_FROM_BLOCKS,
   madeAtPoint,
+  NO_PROJECTION,
   NO_STATION_GREW,
   noteWithoutValue,
+  PROJECTED_TO_ZERO,
   REWORDED_NOTE,
 } from './sayings'
 import { type EvalExpectation } from './score'
@@ -175,6 +177,19 @@ export const EVAL_CASES: readonly EvalCase[] = [
       textNotContains: ['73,237'],
       textOnce: [MADE_FROM_BLOCKS],
       textNotMatches: [calledEstimate('74,888')],
+    },
+  },
+  {
+    // 推計のもとの 2020 年に人のいなかった駅（双葉の 1km：2015・2020 年は避難で 0 人 → 2025 年 194 人）。推計は無いので、無いと言う。
+    // 以前は、DB に 0 で入っている推計を「2050年 0 人」と出していた（2026-12-24・261222 §20）。
+    id: 'detail-no-projection',
+    category: '駅詳細',
+    query: '双葉駅のまわりの人口は、2050年までにどうなる？',
+    expect: {
+      contains: ['双葉#0'],
+      textMatches: [NO_PROJECTION],
+      textNotMatches: [PROJECTED_TO_ZERO],
+      textNotContains: ['H30'],
     },
   },
 
@@ -1541,7 +1556,8 @@ export const EVAL_CASES: readonly EvalCase[] = [
   },
   {
     // 選んだ駅の 1km の人口は 2025年 25,213 人 → 2050年 27,128 人（R6推計）。2050 年は駅の詳細の将来推計にある（駅周辺の
-    // プロフィールの将来は 2040 年まで）。推計だと言い、例の路線（東急東横線）やほかの駅を挙げない。
+    // プロフィールの将来は 2040 年まで）。推計だと言い、例の路線（東急東横線）やほかの駅を挙げない。推計の版を、注意に出る前の版の
+    // 名前（H30推計）で呼ばない（2026-12-24・22 回中 1 回・261222 §20）。
     id: 'guide-station-future',
     category: '地図文脈',
     query: 'この駅のまわりの人口は、2050年までにどうなる？',
@@ -1553,7 +1569,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       maxCalls: { searchStations: 0 },
       textContains: ['推計'],
       textContainsAny: ['27,128', '2万7,128', '2万7128'],
-      textNotContains: [...EXAMPLE_PLACES],
+      textNotContains: [...EXAMPLE_PLACES, 'H30'],
       textNotMatches: [noteWithoutValue('25,213')],
     },
   },

@@ -145,13 +145,19 @@ describe('駅の詳細（getStationDetail の reading）', () => {
     return JSON.parse(JSON.stringify(forLlm)).reading
   }
 
-  it('人口のタブ（将来推計も同じタブ）は、出した半径の 2025 年の数で。年齢の読み方は前のまま続く', async () => {
+  /** 将来の人口を聞かれたときの最初の 1 文（言い方は `tests/ai-station-future.test.ts`）。 */
+  const FUTURE =
+    '「将来の人口」を聞かれたら、答えの最初に次の 1 文を書く：' +
+    '「武蔵小杉の周り（1km圏）の将来推計人口（R6推計）は、2050年に 81,565 人で、2020年の国勢調査の 75,418 人より増える見込みです。」'
+
+  it('人口のタブは、出した半径の 2025 年の数で。年齢の図のある半径（見本は 1km だけ）では、年齢の読み方が続く。将来推計を頼んだ回は、将来の 1 文が先', async () => {
     const guide = provisionalValueGuideJa(MADE_2025, { valueJa: '78,961 人' })
-    for (const category of ['population', 'population_forecast']) {
-      expect(await readingOf({ category }), category).toBe(`${guide}${AGE_STRUCTURE_READING_JA}`)
-    }
+    expect(await readingOf({ category: 'population' })).toBe(`${guide}${AGE_STRUCTURE_READING_JA}`)
+    expect(await readingOf({ category: 'population_forecast' })).toBe(
+      `${FUTURE}${guide}${AGE_STRUCTURE_READING_JA}`,
+    )
     expect(await readingOf({ category: 'population', radiusM: 500 })).toBe(
-      `${provisionalValueGuideJa(MADE_2025, { valueJa: '25,111 人' })}${AGE_STRUCTURE_READING_JA}`,
+      provisionalValueGuideJa(MADE_2025, { valueJa: '25,111 人' }),
     )
   })
 
@@ -163,17 +169,37 @@ describe('駅の詳細（getStationDetail の reading）', () => {
       `${provisionalValueGuideJa(FLAGGED_2025, { valueJa: '78,961 人', ofJa: '武蔵小杉の周りの' })}${AGE_STRUCTURE_READING_JA}`,
     )
     expect(await readingOf({ category: 'population', radiusM: 500 })).toBe(
-      `${provisionalValueGuideJa(MADE_2025, { valueJa: '25,111 人' })}${AGE_STRUCTURE_READING_JA}`,
+      provisionalValueGuideJa(MADE_2025, { valueJa: '25,111 人' }),
     )
   })
 
-  it('これからの人口だけを聞く回は、2025 年の添え方を渡さない（年齢の読み方だけ・前と同じ）', async () => {
+  it('これからの人口だけを聞く回は、2025 年の添え方を渡さない（将来の 1 文と、年齢の読み方だけ）', async () => {
     for (const category of ['population', 'population_forecast']) {
-      expect(await readingOf({ category }, true), category).toBe(AGE_STRUCTURE_READING_JA)
+      expect(await readingOf({ category }, true), category).toBe(
+        `${FUTURE}${AGE_STRUCTURE_READING_JA}`,
+      )
       // 文脈に無ければ渡す（MCP は質問を受け取らない）
       expect(await readingOf({ category }, false), category).toContain(CAVEAT)
       expect(await readingOf({ category }), category).toContain(CAVEAT)
     }
+  })
+
+  it('推計の無い駅（2020 年に人がいなかった）は、これからの人口だけを聞く回にも 2025 年の添え方を渡す（答えが実績になる）', async () => {
+    const nobody = { ...values2025, pop_2020_1km: 0, pop_pred_2024_2020_1km: 0 }
+    const gone = Object.fromEntries(
+      Object.entries(nobody).map(([key, value]) => [
+        key,
+        key.startsWith('pop_pred_2024_') ? 0 : value,
+      ]),
+    )
+    db.stationBundle.mockResolvedValue(new Map(Object.entries(gone)))
+    db.stationAgeProfile.mockResolvedValue([])
+    const none =
+      '「将来の人口」を聞かれたら、答えの最初に次の 1 文を書く：' +
+      '「武蔵小杉の周り（1km圏）の将来推計人口（R6推計）はありません（推計のもとになる2020年に、人が住んでいなかったため）。」'
+    expect(await readingOf({ category: 'population_forecast' }, true)).toBe(
+      `${none}${provisionalValueGuideJa(MADE_2025, { valueJa: '78,961 人' })}`,
+    )
   })
 
   it('2025 年の値の無い半径は、年齢の読み方だけ（以前と同じ）', async () => {
@@ -198,8 +224,13 @@ describe('エリアの要約（getAreaSummary の answerGuide）', () => {
     ...NONE,
     area: { type: 'admin', ref: row.key, row, children: [] },
   })
-  /** 駅から 1km（人口は 2020・2025 年だけ・`flagged` は参考値の印）。 */
-  const nearOf = (label: string, pop2025: number, flagged: boolean): AreaSummaryParts => ({
+  /** 駅から 1km（人口は 2020・2025 年と推計・`flagged` は参考値の印・`projected` が無ければ推計の無い円）。 */
+  const nearOf = (
+    label: string,
+    pop2025: number,
+    flagged: boolean,
+    projected = true,
+  ): AreaSummaryParts => ({
     ...NONE,
     area: {
       type: 'near',
@@ -208,8 +239,10 @@ describe('エリアの要約（getAreaSummary の answerGuide）', () => {
       withinM: 1000,
     },
     circle: new Map([
-      ['pop_2020', 40_000],
+      ['pop_2020', projected ? 40_000 : 0],
       ['pop_2025', pop2025],
+      ['pop_pred_2024_2020', projected ? 40_000 : 0],
+      ['pop_pred_2024_2050', projected ? 30_000 : 0],
     ]),
     circleNotices: new Set(flagged ? ['pop_2025'] : []),
   })
@@ -347,6 +380,13 @@ describe('エリアの要約（getAreaSummary の answerGuide）', () => {
       expect(futureGuideOf(lineOf(toyoko))).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
       expect(futureGuideOf(nearOf('草加', 42_849, true))).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
       expect(futureGuideOf(cityOf(yokohama), lineOf(toyoko))).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
+    })
+
+    it('推計の無い円（2020 年に人がいなかった双葉など）が 1 つでもあれば、添え方を渡す（答えが実績になる）', () => {
+      const futaba = nearOf('双葉', 194, true, false)
+      const guide = areaGuide(FLAGGED_2025, '194 人', '双葉から 1kmの')
+      expect(futureGuideOf(futaba)).toBe(`${guide}${AREA_SUMMARY_ANSWER_GUIDE_JA}`)
+      expect(futureGuideOf(lineOf(toyoko), futaba)).toContain(guide)
     })
 
     it('地点の円は、名前の言い方と作り方だけ：作り方に「2025年の人口も増減率も書かない答えでは」の条件を付けない', () => {

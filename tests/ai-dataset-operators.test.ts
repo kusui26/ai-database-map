@@ -219,3 +219,52 @@ describe('/api/dataset：CSV と meta.json にも同じ列と注意', () => {
     expect(header.split(',').slice(0, meta.idColumns.length)).toEqual(meta.idColumns)
   })
 })
+
+describe('将来推計の無い駅の注意（2026-12-24）：道具の応答と meta.json の両方で、駅の名前を挙げて言う', () => {
+  const PRED = 'pop_pred_2024_2050_1km'
+  const BASE = 'pop_pred_2024_2020_1km'
+  const QUERY: DatasetQuery = { grps: ['中目黒#0', '祐天寺#0'], keys: [PRED], shape: 'wide' }
+  const NOTE = `${PRED}：祐天寺 には推計が無い（R6推計の2020年が 0 人）。ここに挙げた駅の 0 は、「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`
+  const metaSchema = z.object({
+    columns: z.array(z.object({ key: z.string() })),
+    notes: z.array(z.string()),
+  })
+  /** 中目黒は 2 人から 0 人になる推計、祐天寺は推計が無い（どちらも 2050 年は 0）。DB と同じく、頼んだ列だけを返す。 */
+  const STORED: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+    '中目黒#0': { [PRED]: 0, [BASE]: 2 },
+    '祐天寺#0': { [PRED]: 0, [BASE]: 0 },
+  }
+
+  beforeEach(() => {
+    db.datasetRows.mockImplementation(async (grps: readonly string[], keys: readonly string[]) =>
+      Object.fromEntries(
+        grps.map((grp) => [
+          grp,
+          Object.fromEntries(
+            Object.entries(STORED[grp] ?? {}).filter(([key]) => keys.includes(key)),
+          ),
+        ]),
+      ),
+    )
+  })
+
+  it('build_dataset：もとの年の列を引いて見分け、その列は CSV にもプレビューにも足さない', async () => {
+    const result = await buildDataset({ grps: ['中目黒#0', '祐天寺#0'], metrics: [PRED] })
+    expect(result.notes).toContain(NOTE)
+    expect(result.preview?.header.at(-1)).toBe(PRED)
+    expect(result.preview?.header).not.toContain(BASE)
+  })
+
+  it('meta.json にも同じ注意が入り、columns は頼んだ列だけ', async () => {
+    const meta = metaSchema.parse(await (await open(QUERY, 'meta')).json())
+    expect(meta.notes).toContain(NOTE)
+    expect(meta.columns.map(({ key }) => key)).toEqual([PRED])
+  })
+
+  it('CSV は頼んだ列だけを引き、値は 0 のまま', async () => {
+    const lines = (await (await open(QUERY)).text()).trimEnd().split('\n')
+    expect(lines[0]?.endsWith(`,operators,${PRED}`)).toBe(true)
+    expect(lines.slice(1).every((line) => line.endsWith(',0'))).toBe(true)
+    expect(db.datasetRows).toHaveBeenLastCalledWith(QUERY.grps, [PRED])
+  })
+})

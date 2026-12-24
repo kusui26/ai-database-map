@@ -7,6 +7,8 @@
  *
  * 年齢別の人口（`station_age_profile` の行・2026-11-25）は半径ごとにまとめて `ageStructure` に載せる。
  * 値の表の指標ではない（グラフにしか使わない）ので、系列には混ぜない。
+ *
+ * 将来推計と年齢は、もとの国勢調査の年に人のいた半径だけを載せる（2026-12-24・`projection-base.ts`）——DB の 0 は「推計が無い」のことがある。
  */
 
 import { type CatalogEntry, entries } from '@/shared/catalog'
@@ -19,6 +21,7 @@ import {
 import { formatNumber } from '@/shared/format'
 import type { AgeProfileRow } from '@/db/queries'
 import { baseMetricLabel } from '@/domain/metrics'
+import { ageRadiiWithBase, seriesWithBase } from './projection-base'
 
 /** 系列としてプロットする種別（フラグは除外）。 */
 const PLOTTABLE_KINDS = new Set(['level', 'growth', 'ratio', 'error'])
@@ -28,19 +31,19 @@ function groupKey(entry: CatalogEntry): string {
   return `${entry.baseMetric}|${entry.radiusM ?? 'none'}|${entry.vintage ?? 'none'}`
 }
 
-/** 年齢の行（半径 × 年）→ 半径ごと・年の昇順。行が無い（表に無い駅）なら null。 */
+/** 年齢の行（半径 × 年）→ 半径ごと・年の昇順。行が無い（表に無い駅・もとの年にどの半径も人がいない）なら null。 */
 export function ageStructureOf(rows: readonly AgeProfileRow[]): AgeStructure | null {
-  if (rows.length === 0) return null
   const radii = [...new Set(rows.map((row) => row.radiusM))].sort((a, b) => a - b)
-  return {
-    radii: radii.map((radiusM) => ({
+  const shown = ageRadiiWithBase(
+    radii.map((radiusM) => ({
       radiusM,
       years: rows
         .filter((row) => row.radiusM === radiusM)
         .sort((a, b) => a.year - b.year)
         .map(({ year, projected, counts, unknown }) => ({ year, projected, counts, unknown })),
     })),
-  }
+  )
+  return shown.length === 0 ? null : { radii: shown }
 }
 
 /** 駅の属性＋値の束（＋年齢の行）から StationDetail を組み立てる。 */
@@ -95,7 +98,7 @@ export function buildStationDetail(
     })
   }
 
-  return { station, series, ageStructure: ageStructureOf(ageRows) }
+  return { station, series: seriesWithBase(series), ageStructure: ageStructureOf(ageRows) }
 }
 
 /** 便宜：カテゴリ・半径で系列を絞り込む（UI タブ用）。 */

@@ -21,6 +21,11 @@ export function toXY(series: MetricSeries | undefined): { x: number; y: number |
   )
 }
 
+/** 系列の、その年の値（系列か年が無ければ null）。 */
+export function valueInYear(series: MetricSeries | undefined, year: number): number | null {
+  return series?.points.find((point) => point.year === year)?.value ?? null
+}
+
 /** 半径・ビンテージ指定で系列を1本引く。 */
 export function seriesAt(
   detail: StationDetail,

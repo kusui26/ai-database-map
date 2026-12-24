@@ -18,6 +18,11 @@
 4. 2020 年より後に人が住んだ所（晴海の、選手村だった街区・地点のカード）：500m は 2025 年の人口だけ（「2050年 0 人」と言わない）で、
    エリアの図は推計と年齢が無い理由を言う。1km は、推計（2020年比で増える）が 2025 年の人口より少ないので、推計の土台が 2020 年だと断る
 5. 画面のどこにも「2025 年は無い」「未公表」が無い・横にはみ出さない・画面のエラーなし
+6. もとの国勢調査の年に人のいなかった駅（2026-12-24・計画書 §20）：双葉の 1km は実績の線だけで、推計と年齢が無い理由を 1 行で言う
+   （「2050年 0 人」の線も、0 人の年齢の図も出さない）。5km に変えると、推計と年齢が出て、その 1 行は消える。浪江の 10km は R6 だけで、
+   「H30推計は…-100.0% 乖離」と言わない。2 人から 0 人になる推計（土合）は、そのまま出す
+7. 推計が 2025 年の人口と食い違う駅（計画書 §20）：安比高原の 1km（5 人 → 2025年 406 人・推計は 2050年 0 人）と堺筋本町では、推計が
+   2025 年を反映していないと 1 行で言う。ふつうの駅（勝どき）には出さない
 """
 
 import re
@@ -40,12 +45,19 @@ SETTLE_MS = 1_500
 KACHIDOKI = "勝どき#0"
 #: 1km だけ参考値の印（`pop_pooled_2025_1km`）が 1 の駅。
 MOMOYAMADAI = "桃山台#0"
+#: 2020 年（R6 推計と年齢のもとの年）に 1km 圏の人口が 0 人の駅・2015 年（H30 推計のもとの年）だけ 0 人の駅（10km 圏）・2 人いた駅。
+FUTABA, NAMIE, DOAI = "双葉#0", "浪江#0", "土合#0"
+#: 2020 年から大きく動いた駅（5 人 → 406 人）・増える推計が 2025 年の人口より少ない駅（どちらも 1km 圏）。
+APPI, SAKAISUJI = "安比高原#0", "堺筋本町#0"
 #: 晴海の、東京 2020 大会の選手村だった街区（2020 年の人口は 0 人）。
 HARUMI = (139.77656, 35.64688)
 CARD = "aside[aria-label='選んだ地点']"
 #: カタログの文（`pipeline/pop_2025_wording.py`）と、推計の土台の断り（`src/domain/area-summary/totals.ts`）。
 PROVISIONAL_JA = "2025年は国勢調査の小地域の人口を当サイトで割り振った値です。"
 FLAG_LINE_JA = "2025年の人口：この駅の周りは町の番号や区切りが変わったため、参考値です"
+NO_PROJECTION_JA = "将来推計人口と、2020年以降の年齢別の人口は無い（2020年に人が住んでいなかったため）"
+#: 推計が 2025 年の人口と食い違う駅だけに出る 1 行（文は区域・地点の値の下と同じ・`futureBaseNoteJa`）。
+NOT_REFLECTED_JA = "R6推計：2020年の人口をもとにした推計で、2025年の人口は反映していません"
 FUTURE_BASE_JA = "2020年の人口をもとにした推計で、2025年の人口は反映していません。"
 NO_BASE_JA = "将来推計人口と年齢（2020 年に人の住んでいた区画だけにある統計）は無い。"
 #: ツールチップの字が収まる余白（字の幅の測り方の揺れ・px）。
@@ -143,7 +155,8 @@ def scenario_chart(browser: Browser, name: str, viewport: dict) -> None:
         each["left"] >= -EDGE_SLACK_PX and each["right"] <= width + EDGE_SLACK_PX for each in tooltip),
         "・".join(f"{each['left']:.0f}〜{each['right']:.0f}" for each in tooltip))
     page.screenshot(path=f"{OUT}/population-2025-tooltip-{name}.png")
-    check(f"[{name}] 印の無い駅（勝どき）には参考値の行が無い", FLAG_LINE_JA not in detail_root(page).inner_text())
+    check(f"[{name}] 印の無い駅（勝どき）には参考値の行も、推計の断りも無い", not any(
+        line in detail_root(page).inner_text() for line in (FLAG_LINE_JA, NOT_REFLECTED_JA, NO_PROJECTION_JA)))
     check(f"[{name}] 横にはみ出さない（人口タブ）", not overflows(page))
     check(f"[{name}] 画面のエラーなし（勝どき）", not errors, "; ".join(errors))
     context.close()
@@ -243,6 +256,65 @@ def scenario_new_town(browser: Browser, name: str, viewport: dict) -> None:
     context.close()
 
 
+# --- 6 もとの年に人のいなかった駅 ------------------------------------------------------------------
+
+
+def lines_at_2025(page: Page) -> list[str]:
+    """人口の推移の図で、2025 年に値のある線（吹き出しの字「R6推計: 4,770 人」。折れ線の図は凡例を出さない）。"""
+    drawn = [each["text"] for each in hover_year(page, detail_root(page).locator("canvas").first, "2025")]
+    lines = [text for text in drawn if text.startswith(("実績: ", "R6推計: ", "H30推計: "))]
+    return list(dict.fromkeys(lines))  # 吹き出しは、動くあいだ何度か描き直す
+
+
+def names_of(lines: list[str]) -> list[str]:
+    return [line.split(": ")[0] for line in lines]
+
+
+def scenario_no_base(browser: Browser, name: str, viewport: dict) -> None:
+    context, page, errors = open_page(browser, viewport)
+    goto(page, f"grp={quote(FUTABA)}&tab=population&r=1000", "人口の推移（実績・1km圏）")
+    text = detail_root(page).inner_text()
+    lines = lines_at_2025(page)
+    check(f"[{name}] 双葉 1km：線は実績だけ・年齢の図は無い", lines == ["実績: 194 人"] and "年齢別の人口（" not in text, str(lines))
+    check(f"[{name}] 双葉 1km：推計と年齢が無い理由を 1 行で言う", text.count(NO_PROJECTION_JA) == 1)
+    page.screenshot(path=f"{OUT}/population-2025-futaba-{name}.png")
+    detail_root(page).get_by_role("button", name="5km", exact=True).click()
+    page.get_by_text("人口の推移（実績・将来推計・5km圏）").first.wait_for(state="visible", timeout=WAIT_MS)
+    page.get_by_text("年齢別の人口（5km圏）").first.wait_for(state="visible", timeout=WAIT_MS)
+    page.wait_for_timeout(SETTLE_MS)
+    lines = lines_at_2025(page)
+    check(f"[{name}] 双葉 5km：R6 と年齢が出て、「無い」の行が消える（H30 は無い）", names_of(lines) == ["実績", "R6推計"]
+          and NO_PROJECTION_JA not in detail_root(page).inner_text(), str(lines))
+    check(f"[{name}] 横にはみ出さない（双葉）", not overflows(page))
+
+    goto(page, f"grp={quote(NAMIE)}&tab=population&r=10000", "人口の推移（実績・将来推計・10km圏）")
+    lines = lines_at_2025(page)
+    check(f"[{name}] 浪江 10km：R6 だけ・「乖離」と言わない", lines == ["実績: 6,492 人", "R6推計: 4,770 人"]
+          and "乖離" not in detail_root(page).inner_text(), str(lines))
+    goto(page, f"grp={quote(DOAI)}&tab=population&r=1000", "人口の推移（実績・将来推計・1km圏）")
+    lines = lines_at_2025(page)
+    check(f"[{name}] 土合 1km：0 人になる推計はそのまま（無いとは言わない）", names_of(lines) == ["実績", "R6推計", "H30推計"]
+          and "R6推計: 0 人" in lines and NO_PROJECTION_JA not in detail_root(page).inner_text(), str(lines))
+    check(f"[{name}] 画面のエラーなし（もとの年に人のいない駅）", not errors, "; ".join(errors))
+    context.close()
+
+
+# --- 7 推計が 2025 年の人口と食い違う駅 ----------------------------------------------------------
+
+
+def scenario_not_reflected(browser: Browser, name: str, viewport: dict) -> None:
+    context, page, errors = open_page(browser, viewport)
+    for grp, now in ((APPI, "実績: 406 人"), (SAKAISUJI, "実績: 56,058 人")):
+        goto(page, f"grp={quote(grp)}&tab=population&r=1000", "人口の推移（実績・将来推計・1km圏）")
+        lines = lines_at_2025(page)
+        check(f"[{name}] {grp} 1km：推計が 2025 年を反映していないと 1 行で言う",
+              now in lines and detail_root(page).inner_text().count(NOT_REFLECTED_JA) == 1, str(lines))
+        page.screenshot(path=f"{OUT}/population-2025-{'appi' if grp == APPI else 'sakaisuji'}-{name}.png")
+    check(f"[{name}] 横にはみ出さない（食い違う駅）", not overflows(page))
+    check(f"[{name}] 画面のエラーなし（食い違う駅）", not errors, "; ".join(errors))
+    context.close()
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
     scenario_defaults(browser)
@@ -252,6 +324,8 @@ with sync_playwright() as playwright:
         scenario_chart(browser, viewport_name, size)
         scenario_reference(browser, viewport_name, size)
         scenario_new_town(browser, viewport_name, size)
+        scenario_no_base(browser, viewport_name, size)
+        scenario_not_reflected(browser, viewport_name, size)
     browser.close()
 
 print()

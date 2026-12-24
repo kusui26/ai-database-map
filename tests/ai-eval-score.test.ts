@@ -324,9 +324,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('110 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(110)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(110)
+  it('111 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(111)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(111)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -452,6 +452,7 @@ describe('EVAL_CASES', () => {
     expect(idsOf('textNotMatches')).toEqual({
       'detail-radius': ['2025年の人口（473,340）は推計', reworded],
       'detail-population-2025': ['2025年の人口（74,888）は推計'],
+      'detail-no-projection': ['推計が無いのに、将来 0 人と言う'],
       'compare-two': ['2025年の人口（4,027・25,543）は推計'],
       'ambiguous-amagasaki': [reworded],
       'ambiguous-kamimichi': [reworded],
@@ -470,11 +471,17 @@ describe('EVAL_CASES', () => {
       'guide-station-future': [noteOnly('25,213')],
     })
     expect(idsOf('textMatches')).toEqual({
+      'detail-no-projection': ['将来推計人口は無い'],
       'point-population': ['選んだ地点から 1km の値'],
       'point-radius': ['選んだ地点から 2km の値'],
       'point-compare': ['割り振った値なのは、選んだ地点の周りの人口（港北区は公表値）'],
       'guide-station-find-none': ['人口が増えた駅は 1 つも無い'],
     })
+  })
+
+  it('駅 1 つの将来の人口を聞く問は、前の版の名前（H30）で推計を呼ばないかを見る（2026-12-24・261222 §20）', () => {
+    const avoided = EVAL_CASES.filter(({ expect: each }) => each.textNotContains?.includes('H30'))
+    expect(avoided.map(({ id }) => id)).toEqual(['detail-no-projection', 'guide-station-future'])
   })
 
   it('どの駅かを聞く人口の順位の問は、どれも 1 位の駅の名前を本文で言うかを見る（図だけ見せて終わる回があった・2026-12-24）', () => {

@@ -131,6 +131,7 @@ describe('asksOnlyAboutFuture', () => {
   it('評価の問いで当たるのは、これからを聞く問だけ（ほかの問に渡す言葉は変わらない）', () => {
     const asked = EVAL_CASES.filter(({ query }) => asksOnlyAboutFuture(query)).map(({ id }) => id)
     expect(asked).toEqual([
+      'detail-no-projection',
       'rank-future-2050',
       'rank-working-age-line',
       'scatter-age-future',

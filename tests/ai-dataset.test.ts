@@ -6,7 +6,12 @@ import {
   type DatasetColumn,
 } from '@/ai/dataset/columns'
 import { buildDatasetCsv, datasetNotes, datasetPreview, datasetRowCount } from '@/ai/dataset/csv'
-import { passengerColumnNotes, provisionalColumnNotes } from '@/ai/dataset/column-notes'
+import {
+  noProjectionNotes,
+  passengerColumnNotes,
+  projectionBaseKeys,
+  provisionalColumnNotes,
+} from '@/ai/dataset/column-notes'
 import {
   DATASET_URL_TTL_MS,
   datasetQuerySchema,
@@ -489,6 +494,68 @@ describe('provisionalColumnNotes（2025 年の人口の作り方・2026-12-23）
 
   it('2020 年までの人口・推計・ほかの指標だけなら何も言わない', () => {
     expect(notesOf(['pop_2020_1km', 'pop_gr_2020_2015_1km', 'pop_pred', 'pax_2024'])).toEqual([])
+  })
+})
+
+describe('noProjectionNotes（将来推計の無い駅・2026-12-24）', () => {
+  const R6 = 'pop_pred_2024_2050_1km'
+  const H30 = 'pop_pred_2018_2050_1km'
+  const ERROR = 'pop_err_2020_pred_2018_1km'
+  const R6_BASE = 'pop_pred_2024_2020_1km'
+  const H30_BASE = 'pop_pred_2018_2015_1km'
+  const columnsOf = (metrics: readonly string[]): readonly DatasetColumn[] => {
+    const result = resolveDatasetColumns(metrics, undefined, undefined)
+    if (!result.ok) throw new Error(result.error)
+    return result.columns
+  }
+  const notesOf = (
+    metrics: readonly string[],
+    values: Readonly<Record<string, Record<string, number>>>,
+  ): readonly string[] => {
+    const stations = Object.keys(values).map((grp) => ({ grp, label: grp.replace(/#\d+$/, '') }))
+    return noProjectionNotes(columnsOf(metrics), stations, values)
+  }
+
+  it('もとの年の列（版 × 半径のいちばん古い年）を、頼んだ推計ごとに 1 つずつ引く。推計でない列には要らない', () => {
+    expect(projectionBaseKeys(columnsOf([R6, 'pop_pred_2024_2030_1km', H30, ERROR]))).toEqual([
+      R6_BASE,
+      H30_BASE,
+    ])
+    expect(projectionBaseKeys(columnsOf([ERROR]))).toEqual([H30_BASE])
+    expect(projectionBaseKeys(columnsOf(['pop_2020_1km', 'pop_gr_pred', 'pax_2024']))).toEqual([])
+  })
+
+  it('推計の無い駅の名前と理由を、版ごとに言う。0 人になる推計の駅（土合）は挙げない', () => {
+    const values = {
+      '双葉#0': { [R6]: 0, [R6_BASE]: 0, [H30]: 0, [H30_BASE]: 0 },
+      '押角#0': { [R6]: 0, [R6_BASE]: 0, [H30]: 2, [H30_BASE]: 3 },
+      '土合#0': { [R6]: 0, [R6_BASE]: 2, [H30]: 0, [H30_BASE]: 2 },
+      '富岡#0': { [R6]: 526, [R6_BASE]: 834, [H30]: 0, [H30_BASE]: 0, [ERROR]: -100 },
+    }
+    const r6Note = `${R6}：双葉・押角 には推計が無い（R6推計の2020年が 0 人）。ここに挙げた駅の 0 は、「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`
+    expect(notesOf([R6, 'pop_2020_1km'], values)).toEqual([r6Note])
+    expect(notesOf([R6, H30, ERROR], values)).toEqual([
+      r6Note,
+      `${H30}・${ERROR}：双葉・富岡 には推計が無い（H30推計の2015年が 0 人）。ここに挙げた駅の 0（誤差の列は -100 か空欄）は、「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`,
+    ])
+  })
+
+  it('推計の無い駅が無ければ、0 人になる推計があっても何も言わない', () => {
+    expect(notesOf([R6], { '土合#0': { [R6]: 0, [R6_BASE]: 2 } })).toEqual([])
+    expect(notesOf([R6], { '富岡#0': { [R6]: 526, [R6_BASE]: 834 }, '無い#0': {} })).toEqual([])
+    expect(notesOf(['pop_2020_1km', 'pop_gr_pred'], { '双葉#0': { pop_2020_1km: 0 } })).toEqual([])
+  })
+
+  it('列は 10 までを並べて残りは数で言う。駅の名前は全部挙げる（値だけでは見分けられない）', () => {
+    const values = Object.fromEntries(
+      Array.from({ length: 12 }, (_, i) => [`駅${i + 1}#0`, { [R6_BASE]: 0 }]),
+    )
+    const keysUpTo = (count: number): readonly string[] =>
+      Array.from({ length: count }, (_, i) => `pop_pred_2024_${2020 + i * 5}_1km`)
+    const [note = ''] = notesOf(keysUpTo(11), values)
+    expect(note).toContain('・pop_pred_2024_2065_1km ほか 1 列：駅1・')
+    expect(note).toContain('・駅11・駅12 には推計が無い')
+    expect(notesOf(keysUpTo(10), values)[0]).toContain('・pop_pred_2024_2065_1km：駅1・')
   })
 })
 

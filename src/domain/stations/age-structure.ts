@@ -22,10 +22,9 @@ import {
 } from '@/shared/protocol'
 import { CATEGORY_COLORS, radiusLabel } from '@/shared/constants'
 import { formatNumber, formatWithUnit } from '@/shared/format'
+import { vintageLabel } from '@/domain/metrics'
+import { R6_VINTAGE } from './projection-base'
 import { seriesAt } from './series'
-
-/** R6 推計（将来推計人口メッシュ・2024 年）の推計時点。将来の指標の `vintage`。 */
-const R6_VINTAGE = 2024
 
 /**
  * AI に渡す読み方（**画面には出さない**——どの駅でも同じ一般論なので・計画書 261122 §1.1・§7.4・261110 §2.2）。
@@ -165,10 +164,13 @@ function bandTotals(radius: AgeRadius): NonNullable<TrendChartPanel['totals']> {
   return radius.years.map((year) => ({ x: year.year, y: sumOf(year.counts) }))
 }
 
-/** 推計の始まり（最初の推計の年）。推計の年が無ければ指定しない（全部を濃く描く）。 */
-function projectionOf(radius: AgeRadius): Pick<TrendChartPanel, 'projectedFrom'> {
+/** 推計の始まり（最初の推計の年）と、推計の版の名前。推計の年が無ければ指定しない（全部を濃く描く）。 */
+function projectionOf(
+  radius: AgeRadius,
+): Pick<TrendChartPanel, 'projectedFrom' | 'projectedLabel'> {
   const projectedFrom = radius.years.find((year) => year.projected)?.year
-  return projectedFrom === undefined ? {} : { projectedFrom }
+  if (projectedFrom === undefined) return {}
+  return { projectedFrom, projectedLabel: vintageLabel(R6_VINTAGE) }
 }
 
 /** どの駅・半径でも同じ、図の形（人数の積み上げ縦棒・人口の色の系統）。 */

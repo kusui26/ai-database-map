@@ -75,8 +75,9 @@ const BASE_URL = process.env.CHAT_BASE_URL ?? 'http://localhost:3000'
  * 106 問（計画書 261219 PR-1）。同じ理由で 104 へ上げる。
  * 2026-12-24：2025 年の人口の 4 問（駅の実績と推計の取り違え・沿線の人口・沿線の増減・増えた駅が 1 つも無い所）を足して 110 問
  * （計画書 261222 PR-3）。同じ理由で 108 へ上げる。
+ * 2026-12-24：推計のもとの年に人のいなかった駅（双葉）の 1 問を足して 111 問（計画書 261222 §20）。同じ理由で 109 へ上げる。
  */
-const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '108')
+const PASS_THRESHOLD = Number(process.env.EVAL_PASS ?? '109')
 
 /**
  * **1 問でも落としてはいけない分野。**

@@ -34,8 +34,12 @@ import { changeOf, rateOf, valueJa } from './wording'
 export const FUTURE_LEAD_YEAR = 2050
 /** 推計の当たり具合を見る年（実績と推計の両方がある年）。 */
 export const ACCURACY_YEAR = 2025
-/** 推計の土台の断り（「2020年比」の向きが 2025 年の実績と食い違うときだけ出す・`futureNoteOf`）。 */
+/** 推計の土台の断り（2025 年の実績と食い違うときだけ出す・`futureBaseNoteJa`）。 */
 export const FUTURE_BASE_NOTE_JA = `2020年の人口をもとにした推計で、${ACCURACY_YEAR}年の人口は反映していません。`
+/** 2025 年の実績が、推計のもとの 2020 年のこの倍以上（またはこの倍ぶんの 1 以下）なら、大きく動いたと見る。 */
+const FAR_FROM_BASE_RATIO = 1.5
+/** 2020 年からの動きがこの割合以上で、推計の 2050 年までの動きを超えていても、大きく動いたと見る。 */
+const NOTABLE_MOVE = 0.1
 /** 推計と実績の差がこれ未満（%）なら「ほぼ同じ」。 */
 const ACCURACY_SAME_PERCENT = 0.05
 
@@ -192,20 +196,47 @@ function noteOf(metrics: readonly AreaMetric[], methodOf: MethodOf): string | nu
   )
 }
 
+/** 推計のもとの 2020 年の人数・2050 年の推計・2025 年の実績（無ければ比べない）。 */
+type FutureBasis = {
+  readonly base: number
+  readonly future: number
+  readonly actual: number | null
+}
+
+/** 2020 → 2025 年の 5 年で、もう大きく動いたか。推計が 30 年で見込む動きを 5 年で超えた所も、大きく動いたと見る。 */
+function hasMovedOn(base: number, future: number, actual: number): boolean {
+  const isFar = actual >= base * FAR_FROM_BASE_RATIO || actual * FAR_FROM_BASE_RATIO <= base
+  const move = Math.abs(actual - base)
+  return isFar || (move >= base * NOTABLE_MOVE && move > Math.abs(future - base))
+}
+
 /**
- * 推計の値の下に出す断り：2050 年の値が「2020年比」では増えるのに 2025 年の実績より少ない（またはその逆）ときだけ。推計は 2020 年の
- * 人口が土台で、そのあとに建った住宅の人は入っていない——断りが無いと、これから大きく減るように読める（晴海 700m：9,093 人の
- * すぐ下に「2050年 994 人（推計・2020年比 +42.0%）」）。向きがそろっていれば言わない（文字を増やさない）。
+ * 推計の値に添える断り：推計は 2020 年の人口が土台で、そのあとの動き（移ってきた人・災害で離れた人）は入っていない。2025 年の実績と
+ * 食い違うときだけ言う（文字を増やさない）：
+ * - 2050 年の値が 2020 年からは増えるのに 2025 年の実績より少ない（またはその逆）——断りが無いと、これから大きく減るように読める
+ *   （晴海 700m：9,093 人のすぐ下に「2050年 994 人（推計・2020年比 +42.0%）」）
+ * - 2025 年までに大きく動いた：安比高原 1km（5 人 → 406 人で、推計は 2050年 0 人）・名古屋市中区（93,100 人 → 107,571 人で、推計は
+ *   「2020年比 -0.7%」の 92,444 人）
+ *
+ * 駅の人口タブと、駅の将来の答えも同じ決まり（`domain/stations/projection-base.ts`）。
  */
+export function futureBaseNoteJa({ base, future, actual }: FutureBasis): string | null {
+  if (actual === null) return null
+  const turnsBack = Math.sign(future - base) * Math.sign(future - actual) < 0
+  return turnsBack || hasMovedOn(base, future, actual) ? FUTURE_BASE_NOTE_JA : null
+}
+
+/** 区域の将来推計人口の値の下に出す断り（もとの年は、推計の最初の点）。 */
 function futureNoteOf(
   values: ReadonlyMap<string, number>,
+  points: readonly AreaPoint[],
   lead: AreaYearValue,
-  changes: readonly AreaChange[],
 ): string | null {
-  const actual = values.get(`pop_${ACCURACY_YEAR}`)
-  if (actual === undefined) return null
-  const sinceBase = Math.sign(changes[0]?.rate ?? 0)
-  return sinceBase * Math.sign(lead.value - actual) < 0 ? FUTURE_BASE_NOTE_JA : null
+  return futureBaseNoteJa({
+    base: points[0]?.value ?? lead.value,
+    future: lead.value,
+    actual: values.get(`pop_${ACCURACY_YEAR}`) ?? null,
+  })
 }
 
 /** 系統の名乗り（名前・単位・作り方・出典）。 */
@@ -248,7 +279,7 @@ function totalOf(
     peak: isFuture ? peakOf(points, identity.unit) : null,
     accuracy: isFuture && withAccuracy ? accuracyOf(values) : null,
     headlineJa: headlineOf(spec, lead, changes),
-    noteJa: isFuture ? futureNoteOf(values, lead, changes) : noteOf(metrics, methodOf),
+    noteJa: isFuture ? futureNoteOf(values, points, lead) : noteOf(metrics, methodOf),
   }
 }
 

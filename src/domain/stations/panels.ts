@@ -16,12 +16,20 @@ import {
   type StationCardPanel,
   type StatTablePanel,
   type TrendChartPanel,
+  type TrendSeries,
 } from '@/shared/protocol'
 import { CATEGORY_COLORS, RADII_M, radiusLabel } from '@/shared/constants'
 import { formatNumber, formatWithUnit } from '@/shared/format'
-import { baseMetricLabel } from '@/domain/metrics'
+import { baseMetricLabel, vintageLabel } from '@/domain/metrics'
 import { provisionalFlagLabel, provisionalPointNote } from '@/domain/metrics/provisional'
 import { ageStructurePanel } from './age-structure'
+import {
+  H30_VINTAGE,
+  isWithoutProjection,
+  projectionBaseNoteJa,
+  R6_BASE_YEAR,
+  R6_VINTAGE,
+} from './projection-base'
 import { chartPoint, seriesAt, toXY } from './series'
 
 /** バス「現行」の代表年（P11 2022年度＋P36 2023年度 → 2023）。2点折れ線の現在側の x。 */
@@ -106,7 +114,21 @@ function provisionalFlags(detail: StationDetail, radiusM: number): ReliabilityFl
   })
 }
 
-/** 人口タブの信頼性フラグ（2025 年の参考値・lowbase 警告・H30 推計誤差・500m 秘匿割合）。 */
+/**
+ * 将来推計の断り：もとの年に人がいなかったので無い（`projection-base.ts` が外す）か、2025 年の人口を反映していない（食い違う駅だけ）。
+ * どちらでもない駅では空。
+ */
+function projectionFlags(detail: StationDetail, radiusM: number): ReliabilityFlag[] {
+  if (isWithoutProjection(detail, radiusM)) {
+    const noneJa = `将来推計人口と、${R6_BASE_YEAR}年以降の年齢別の人口は無い`
+    return [{ label: `${noneJa}（${R6_BASE_YEAR}年に人が住んでいなかったため）`, level: 'info' }]
+  }
+  const noteJa = projectionBaseNoteJa(detail, radiusM)
+  if (noteJa === null) return []
+  return [{ label: `${vintageLabel(R6_VINTAGE)}：${noteJa.replace(/。$/, '')}`, level: 'info' }]
+}
+
+/** 人口タブの信頼性フラグ（2025 年の参考値・lowbase 警告・将来推計の断り・H30 推計誤差・500m 秘匿割合）。 */
 function populationFlags(detail: StationDetail, radiusM: number): ReliabilityFlag[] {
   const flags: ReliabilityFlag[] = provisionalFlags(detail, radiusM)
 
@@ -114,6 +136,8 @@ function populationFlags(detail: StationDetail, radiusM: number): ReliabilityFla
   if (growth?.points.some((point) => point.flagged) === true) {
     flags.push({ label: '母数が小さく増減率は参考値', level: 'warn' })
   }
+
+  flags.push(...projectionFlags(detail, radiusM))
 
   const errPoint = seriesAt(detail, 'pop_err', radiusM, 2018)?.points[0]
   if (errPoint !== undefined && errPoint.value !== null) {
@@ -151,6 +175,26 @@ function actualPoints(series: MetricSeries | undefined): ReturnType<typeof chart
   )
 }
 
+/**
+ * 将来推計の線（R6・前の版の H30）。R6 が無い所（2020 年に人がいなかった）では、H30 だけを出さない——当たり具合を見比べるための線で、
+ * 1 本だけだと今の推計に見える。H30 だけが無い所（2015 年は避難で人のいなかった浪江など）は、R6 だけを出す。
+ */
+function projectionLines(detail: StationDetail, radiusM: number): readonly TrendSeries[] {
+  const predR6 = seriesAt(detail, 'pop_pred', radiusM, R6_VINTAGE)
+  const predH30 = seriesAt(detail, 'pop_pred', radiusM, H30_VINTAGE)
+  if (predR6 === undefined) return []
+  const lines: readonly TrendSeries[] = [
+    { label: 'R6推計', points: toXY(predR6), color: CATEGORY_COLORS.population, dashed: true },
+    {
+      label: 'H30推計',
+      points: toXY(predH30),
+      color: CATEGORY_COLORS.population_forecast,
+      dashed: true,
+    },
+  ]
+  return lines.filter(({ points }) => points.length > 0)
+}
+
 /** 人口の重ねチャート Panel（実績実線＋R6/H30 推計破線・凡例トグルは Chart.js が担う）。 */
 function populationTrendPanel(
   detail: StationDetail,
@@ -158,24 +202,18 @@ function populationTrendPanel(
   size: PanelSize,
 ): TrendChartPanel {
   const actual = seriesAt(detail, 'pop', radiusM)
-  const predR6 = seriesAt(detail, 'pop_pred', radiusM, 2024)
-  const predH30 = seriesAt(detail, 'pop_pred', radiusM, 2018)
+  const projections = projectionLines(detail, radiusM)
+  const linesJa = projections.length === 0 ? '実績' : '実績・将来推計'
   return {
     type: 'trendChart',
-    title: `人口の推移（実績・将来推計・${radiusLabel(radiusM)}圏）`,
+    title: `人口の推移（${linesJa}・${radiusLabel(radiusM)}圏）`,
     unit: actual?.unit ?? '人',
     format: actual?.format ?? 'int',
     category: 'population',
     flags: populationFlags(detail, radiusM),
     series: [
       { label: '実績', points: actualPoints(actual), color: CATEGORY_COLORS.population },
-      { label: 'R6推計', points: toXY(predR6), color: CATEGORY_COLORS.population, dashed: true },
-      {
-        label: 'H30推計',
-        points: toXY(predH30),
-        color: CATEGORY_COLORS.population_forecast,
-        dashed: true,
-      },
+      ...projections,
     ],
     size,
   }

@@ -46,6 +46,7 @@ describe('年齢別の人口の図（武蔵小杉 1km 圏）', () => {
     expect(panel.unit).toBe('人')
     expect(panel.format).toBe('int')
     expect(panel.projectedFrom).toBe(2025)
+    expect(panel.projectedLabel).toBe('R6推計')
     expect(() => panelSchema.parse(panel)).not.toThrow()
   })
 

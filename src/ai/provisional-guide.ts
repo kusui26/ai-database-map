@@ -17,6 +17,7 @@
  */
 
 import { getEntry } from '@/shared/catalog'
+import { lastSentenceJa } from './answer-sentence'
 
 /** 作り方の断りを添える値：いつの値か・断りの文（画面の値の下の 1 行と同じ）。 */
 export type ProvisionalValue = { readonly year: number; readonly noteJa: string }
@@ -66,5 +67,5 @@ export function provisionalFigureReadingJa(
   { metricJa, periodJa }: ProvisionalFigure,
 ): string {
   const sentenceJa = `${metricJa}は${periodJa}の値です${provisionalCaveatJa(noteJa)}。`
-  return `答えの終わりに、次の 1 文をそのまま添える：「${sentenceJa}」`
+  return lastSentenceJa(sentenceJa)
 }

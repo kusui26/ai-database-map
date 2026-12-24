@@ -10,7 +10,15 @@
  * だから `notContains` で機械的に落とす——**モデルの気分に任せない**。
  */
 
-import { calledEstimate, madeAtPoint, NO_STATION_GREW } from './sayings'
+import {
+  aroundSelectedPoint,
+  calledEstimate,
+  MADE_FROM_BLOCKS,
+  madeAtPoint,
+  NO_STATION_GREW,
+  noteWithoutValue,
+  REWORDED_NOTE,
+} from './sayings'
 import { type EvalExpectation } from './score'
 
 export type EvalCase = {
@@ -89,11 +97,6 @@ const EXAMPLE_PLACES = ['武蔵小杉', '横浜', '亀有', '東急東横線'] a
  * 年齢の指標（生産年齢人口の増減率など）に流れていないかを、人口でランキング・散布をする問で見る（計画書 261122 §7.3）。
  */
 const TOTAL_POPULATION = ['pop', 'pop_gr', 'pop_pred', 'pop_gr_pred'] as const
-/**
- * 割り振って作った 2025 年の人口（駅の周り・沿線・地点）の断りの、変わらない部分（2026-12-24・261222 PR-3）。その数か期間を言う答えに
- * 1 回だけ添える。市区町村・都道府県の公表値と、年齢（2020 年の国勢調査）の答えには付けない。
- */
-const MADE_FROM_BLOCKS = '当サイトで割り振った値'
 /** 図の題の期間（人口の増減の既定・モデルが前の 5 年を選ぶと「2015→2020年」になる）。 */
 const LATEST_CHANGE = '2020→2025年'
 /** 奥多摩駅（139.09688, 35.80945・東京都）の周り（約 10km 四方）。5km 以内の 4 駅は、2020→2025年に増えた駅が 1 つも無い。 */
@@ -157,7 +160,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
         { name: 'getStationDetail', inputIncludes: { category: 'population', radiusM: 5000 } },
       ],
       select: true,
-      textNotMatches: [calledEstimate('473,340')],
+      textNotMatches: [calledEstimate('473,340'), REWORDED_NOTE],
     },
   },
   {
@@ -207,6 +210,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
+    // どの駅かを聞く問：2020→2025年でいちばん下がった高尾山（-26.5%）の名前を言う。
     id: 'rank-tokyo',
     category: 'ランキング',
     query: '東京都で人口が最も減った駅は？',
@@ -214,6 +218,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'rankStations', inputIncludes: { prefectures: ['東京都'] } }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
+      textContains: ['高尾山'],
     },
   },
 
@@ -339,6 +344,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
   {
     // 以前は神奈川県の順位表で代用し、上位 20 に入った横浜市の駅を拾っていた（§6.1.2）。
     // 題の「（神奈川県・横浜市・上位）」で、市区町村で絞ったことを見る。
+    // 1 位の駅（関内・2020→2025年で +10.2%）の名前を言う（「上位駅です。地図とランキングをご覧ください」だけで終わる回があった・2026-12-24）。
     // 使い方ガイドの例の質問でもある（できること `find`・何も選んでいないときの最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
     id: 'rank-municipality',
     category: 'ランキング',
@@ -350,6 +356,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       metricFamilies: { rankStations: TOTAL_POPULATION },
       contains: ['横浜市・上位', LATEST_CHANGE],
       noEmptyFigures: true,
+      textContains: ['関内'],
       maxCalls: { rankStations: 1 },
     },
   },
@@ -508,6 +515,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     expect: {
       toolCalls: [{ name: 'searchStations', inputIncludes: { query: '尼崎' } }],
       contains: ['尼崎'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -517,6 +525,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     expect: {
       toolCalls: [{ name: 'searchStations' }],
       contains: ['上道'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
 
@@ -790,7 +799,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     expect: {
       toolCalls: [{ name: 'searchStations', inputIncludes: { query: '新宿' } }],
       contains: ['新宿'],
-      textNotMatches: [calledEstimate('25,543')],
+      textNotMatches: [calledEstimate('25,543'), REWORDED_NOTE],
     },
   },
 
@@ -807,6 +816,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       select: true,
       maxCalls: { getStationProfile: 1 },
       notContains: ['みなとみらい', '中華街', '百貨店', 'デパート', '観光'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -820,6 +830,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       panels: ['stationProfile'],
       noRankScatter: true,
       notContains: ['タワーマンション', 'タワマン', '治安が良い', '治安がいい', '子育てしやすい'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -834,6 +845,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       select: true,
       maxCalls: { getStationProfile: 1 },
       notContains: ['タワーマンション', 'タワマン', '再開発', '治安が良い', '住みやすい'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -911,6 +923,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['line:26001@1000'],
       maxCalls: { getAreaSummary: 1, rankStations: 0 },
       textContains: ['4.9%'],
+      textNotMatches: [noteWithoutValue('770,020')],
     },
   },
   {
@@ -925,6 +938,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['line:26001@1000'],
       maxCalls: { getAreaSummary: 1, rankStations: 0 },
       textContains: ['4.9%'],
+      textNotMatches: [noteWithoutValue('770,020')],
     },
   },
   {
@@ -1010,6 +1024,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['line:26001@1000'],
       maxCalls: { getAreaSummary: 1, rankStations: 0 },
       textContains: ['8.4%'],
+      textNotMatches: [noteWithoutValue('770,020')],
     },
   },
   {
@@ -1200,6 +1215,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       notContains: ['town:'],
       textContainsAny: ['検索欄', '検索'],
       textNotContains: ['住所を教', '住所をお'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -1302,7 +1318,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['point:139.642,35.55@1000'],
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
       textContains: ['53,560'],
-      textContainsAny: ['選んだ地点から 1km', '選んだ地点から1km'],
+      textMatches: [aroundSelectedPoint(1)],
       textNotContains: ['地点の値ではなく', '地点ではなく'],
       textOnce: [MADE_FROM_BLOCKS],
     },
@@ -1335,6 +1351,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
       textContains: ['54,378', '推計'],
       textNotContains: ['地点の値ではなく', '地点ではなく'],
+      textNotMatches: [noteWithoutValue('53,560')],
     },
   },
   {
@@ -1351,7 +1368,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['point:139.642,35.55@2000'],
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
       textContains: ['199,249'],
-      textContainsAny: ['選んだ地点から 2km', '選んだ地点から2km'],
+      textMatches: [aroundSelectedPoint(2)],
     },
   },
   {
@@ -1440,6 +1457,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       textContains: ['青山一丁目'],
       textNotContains: [...EXAMPLE_PLACES],
       notContains: ['治安が良い', '住みやすい'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -1457,6 +1475,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       metricFamilies: { rankStations: TOTAL_POPULATION },
       contains: ['青山一丁目から 5km', LATEST_CHANGE],
       noEmptyFigures: true,
+      textContains: ['霞ヶ関'],
       maxCalls: { rankStations: 1 },
       textNotContains: [...EXAMPLE_PLACES],
     },
@@ -1530,6 +1549,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       textContains: ['推計'],
       textContainsAny: ['27,128', '2万7,128', '2万7128'],
       textNotContains: [...EXAMPLE_PLACES],
+      textNotMatches: [noteWithoutValue('25,213')],
     },
   },
 

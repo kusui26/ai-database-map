@@ -8,6 +8,8 @@
  * - エリア：沿線・駅から N m・地点だけ。公表値の市区町村には無い。**作り方の違うエリアと並べるときは、どこの値かを括弧の中でも言う**
  *   （言わないと、同じ文にある公表値まで「割り振った値」と読める）。参考値の駅も、どの駅かを言う（「この駅の周りは」だけでは分からない）
  * - 条件は「その数か、2025年までの増減率」（「+1.3% 増えた」とだけ答える回にも要る）。どれも独立した点検で見つけた
+ * - **これからの人口だけを聞く回（`futureOnly`）には、添え方を渡さない**：渡すと、2025 年の数を言わない将来の答えにも断りだけが付いた
+ *   （判定は `tests/future-question.test.ts`・配線は `tests/api-chat-point.test.ts`）
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,9 +135,13 @@ describe('駅の詳細（getStationDetail の reading）', () => {
     db.stationAgeProfile.mockResolvedValue(ageRowsOf(1000, KOSUGI_1KM))
   })
 
-  async function readingOf(input: { category?: string; radiusM?: number }): Promise<unknown> {
+  async function readingOf(
+    input: { category?: string; radiusM?: number },
+    futureOnly?: boolean,
+  ): Promise<unknown> {
     const spec = TOOL_SPECS.getStationDetail
-    const { forLlm } = await spec.run(spec.inputSchema.parse({ grp: '武蔵小杉#0', ...input }), CTX)
+    const parsed = spec.inputSchema.parse({ grp: '武蔵小杉#0', ...input })
+    const { forLlm } = await spec.run(parsed, { ...CTX, futureOnly })
     return JSON.parse(JSON.stringify(forLlm)).reading
   }
 
@@ -159,6 +165,15 @@ describe('駅の詳細（getStationDetail の reading）', () => {
     expect(await readingOf({ category: 'population', radiusM: 500 })).toBe(
       `${provisionalValueGuideJa(MADE_2025, { valueJa: '25,111 人' })}${AGE_STRUCTURE_READING_JA}`,
     )
+  })
+
+  it('これからの人口だけを聞く回は、2025 年の添え方を渡さない（年齢の読み方だけ・前と同じ）', async () => {
+    for (const category of ['population', 'population_forecast']) {
+      expect(await readingOf({ category }, true), category).toBe(AGE_STRUCTURE_READING_JA)
+      // 文脈に無ければ渡す（MCP は質問を受け取らない）
+      expect(await readingOf({ category }, false), category).toContain(CAVEAT)
+      expect(await readingOf({ category }), category).toContain(CAVEAT)
+    }
   })
 
   it('2025 年の値の無い半径は、年齢の読み方だけ（以前と同じ）', async () => {
@@ -311,15 +326,42 @@ describe('エリアの要約（getAreaSummary の answerGuide）', () => {
       [
         pointAnswerLeadJa([POINT_1KM]),
         areaGuide(MADE_2025, '53,560 人'),
-        pointMethodJa([POINT_1KM], false),
+        pointMethodJa([POINT_1KM], { mixed: false, besideMade: true }),
         AREA_SUMMARY_ANSWER_GUIDE_JA,
       ].join(''),
     )
     expect(pointAnswerLeadJa([POINT_1KM])).toContain('「選んだ地点から 1km」')
-    expect(pointMethodJa([POINT_1KM], false)).toBe(
+    expect(pointMethodJa([POINT_1KM], { mixed: false, besideMade: true })).toBe(
       '2025年の人口も増減率も書かない答えでは、円の値を言う最初の文の「。」の前に「（250m の区画で按分）」と添える' +
         '（事業所・従業者は 500m の区画）。',
     )
+  })
+
+  describe('これからの人口だけを聞く回（futureOnly）', () => {
+    const futureGuideOf = (...parts: readonly AreaSummaryParts[]): string => {
+      const response = buildAreaSummaryResponse(parts, [], 1000, null)
+      return areaSummaryForLlm(response, [], { futureOnly: true }).answerGuide
+    }
+
+    it('沿線・参考値の駅の円に、2025 年の添え方を渡さない（答え方は市区町村と同じ）', () => {
+      expect(futureGuideOf(lineOf(toyoko))).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
+      expect(futureGuideOf(nearOf('草加', 42_849, true))).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
+      expect(futureGuideOf(cityOf(yokohama), lineOf(toyoko))).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
+    })
+
+    it('地点の円は、名前の言い方と作り方だけ：作り方に「2025年の人口も増減率も書かない答えでは」の条件を付けない', () => {
+      const guide = futureGuideOf(pointOf(HIYOSHI, 1000))
+      expect(guide).toBe(
+        [
+          pointAnswerLeadJa([POINT_1KM]),
+          '円の値を言う最初の文の「。」の前に「（250m の区画で按分）」と添える（事業所・従業者は 500m の区画）。',
+          AREA_SUMMARY_ANSWER_GUIDE_JA,
+        ].join(''),
+      )
+      expect(futureGuideOf(pointOf(HIYOSHI, 1000), cityOf(yokohama))).toContain(
+        '。円の値を言う最初の文の「。」の前に「（選んだ地点から 1kmは 250m の区画で按分）」と添える',
+      )
+    })
   })
 
   it('地点と区を比べるときは、断りも按分も、地点の値だと括弧の中で言う（区は公表値）', () => {

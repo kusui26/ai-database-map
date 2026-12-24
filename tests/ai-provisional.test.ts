@@ -4,7 +4,8 @@
  * 国の 2025 年のメッシュが出るまで、2025 年の人口は国勢調査の小地域の人口を割り振った値。画面の値の下の 1 行と同じ文
  * （カタログの `provisionalJa`）を、順位と散布は `reading`、データセットは `notes` と meta.json に載せる。使わない指標の返却は
  * 以前と同じ形（知らない欄を足すと、関係の無い答えが変わる）。順位と散布の `reading` は、答えの終わりに添える 1 文（指標・期間・
- * 作り方・2026-12-24・PR-3・言葉は `tests/ai-provisional-guide.test.ts`）。
+ * 作り方・2026-12-24・PR-3・言葉は `tests/ai-provisional-guide.test.ts`）。順位は、答えの最初に書く 1 文（いちばんの駅か、頼まれた
+ * 向きの駅が無いこと・言葉は `tests/ai-ranking-lead.test.ts`）が先に付く。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -83,19 +84,44 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+/** 答えの最初に書かせる 1 文。 */
+const firstSaid = (askedJa: string, sentenceJa: string): string =>
+  `「${askedJa}」を聞かれたら、答えの最初に次の 1 文を書く：「${sentenceJa}」`
+
 describe('順位（rankStations）', () => {
-  it('既定の年（2020→2025 年・人口も 2025 年）の順位には、どの指標がいつの値か・作り方を言う 1 文を reading に', async () => {
-    for (const [metric, metricJa, periodJa] of [
-      ['pop_gr', '人口増減率', '2020→2025年'],
-      ['pop', '人口', '2025年'],
-      ['pop_gr_2025_1995_5km', '人口増減率', '1995→2025年'],
+  it('既定の年（2020→2025 年・人口も 2025 年）の順位には、いちばんの駅を言う 1 文と、いつの値か・作り方を言う 1 文を reading に', async () => {
+    for (const [metric, metricJa, periodJa, firstJa] of [
+      [
+        'pop_gr',
+        '人口増減率',
+        '2020→2025年',
+        firstSaid(
+          '人口が増えた駅',
+          '2020→2025年の人口増減率がいちばん高い駅は市場前（+78.7%）です。',
+        ),
+      ],
+      [
+        'pop',
+        '人口',
+        '2025年',
+        firstSaid('人口が多い駅', '2025年の人口がいちばん多い駅は市場前（79 人）です。'),
+      ],
+      [
+        'pop_gr_2025_1995_5km',
+        '人口増減率',
+        '1995→2025年',
+        firstSaid(
+          '人口が増えた駅',
+          '1995→2025年の人口増減率がいちばん高い駅は市場前（+78.7%）です。',
+        ),
+      ],
     ] as const) {
       const { forLlm } = await TOOL_SPECS.rankStations.run({ metric }, CTX)
-      expect(jsonOf(forLlm).reading, metric).toBe(readingOf(periodJa, metricJa))
+      expect(jsonOf(forLlm).reading, metric).toBe(`${firstJa}${readingOf(periodJa, metricJa)}`)
     }
   })
 
-  describe('頼まれた向きの駅が 1 つも無い順位（2026-12-24・言い方は `tests/ai-ranking-none.test.ts`）', () => {
+  describe('頼まれた向きの駅が 1 つも無い順位（2026-12-24・言い方は `tests/ai-ranking-lead.test.ts`）', () => {
     /** 先頭の駅の値だけ決めた順位を頼む。 */
     async function readingAt(value: number, input: Record<string, unknown>): Promise<string> {
       const row = {
@@ -115,20 +141,31 @@ describe('順位（rankStations）', () => {
       return String(jsonOf(forLlm).reading)
     }
 
-    it('答えの最初に書く 1 文（そのこと）と、終わりに添える 1 文（いつの値か・作り方）を、この順に渡す', async () => {
+    it('答えの最初に書く 1 文（そのこと・いちばんの駅の 1 文は重ねない）と、終わりに添える 1 文を、この順に渡す', async () => {
       expect(await readingAt(0, {})).toBe(
-        '「人口が増えた駅」を聞かれたら、答えの最初に次の 1 文を書く：' +
-          '「2020→2025年に人口が 0.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で +0.0%）。」' +
-          readingOf('2020→2025年'),
+        firstSaid(
+          '人口が増えた駅',
+          '2020→2025年に人口が 0.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で +0.0%）。',
+        ) + readingOf('2020→2025年'),
       )
     })
 
-    it('頼まれた向きで言う（下位なら「減った」・上位の先頭が増えていれば言わない）', async () => {
+    it('頼まれた向きで言う（下位なら「減った」）。その向きの駅があれば、いちばんの駅を言う', async () => {
       expect(await readingAt(0.4, { order: 'asc' })).toContain(
         '：「2020→2025年に人口が減った駅は 1 つも',
       )
-      expect(await readingAt(-0.4, { order: 'asc' })).toBe(readingOf('2020→2025年'))
-      expect(await readingAt(0.4, { order: 'desc' })).toBe(readingOf('2020→2025年'))
+      expect(await readingAt(-0.4, { order: 'asc' })).toBe(
+        firstSaid(
+          '人口が減った駅',
+          '2020→2025年の人口増減率がいちばん低い駅は白丸（-0.4%）です。',
+        ) + readingOf('2020→2025年'),
+      )
+      expect(await readingAt(0.4, { order: 'desc' })).toBe(
+        firstSaid(
+          '人口が増えた駅',
+          '2020→2025年の人口増減率がいちばん高い駅は白丸（+0.4%）です。',
+        ) + readingOf('2020→2025年'),
+      )
     })
 
     it('⚠ を除いた順位は、除いたあとの駅の話だと言う（既定は除かない）', async () => {
@@ -136,14 +173,14 @@ describe('順位（rankStations）', () => {
       expect(await readingAt(-0.2, {})).toContain('（増減率のある')
     })
 
-    it('値の範囲を付けた順位では言わない（「0% 以下」で絞った先頭は、いつも 0 以下）', async () => {
+    it('値の範囲を付けた順位では、どちらも言わない（「0% 以下」で絞った先頭は、いつも 0 以下）', async () => {
       expect(await readingAt(-0.2, { maxValue: 0 })).toBe(readingOf('2020→2025年'))
       expect(await readingAt(0.2, { minValue: 0, order: 'asc' })).toBe(readingOf('2020→2025年'))
     })
   })
 
-  it('2020 年までの人口・推計・ほかの指標の順位には付けない（返却は以前と同じ形）', async () => {
-    for (const metric of ['pop_gr_2020_2015_1km', 'pop_gr_pred', 'pax', 'lp_med']) {
+  it('2020 年までの人口・推計・ほかの指標の順位には、どちらの 1 文も付けない（返却は以前と同じ形）', async () => {
+    for (const metric of ['pop_gr_2020_2015_1km', 'pop_2020_1km', 'pop_gr_pred', 'pax', 'lp_med']) {
       const { forLlm } = await TOOL_SPECS.rankStations.run({ metric }, CTX)
       expect(jsonOf(forLlm), metric).not.toHaveProperty('reading')
     }

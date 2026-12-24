@@ -71,12 +71,50 @@ export const NO_STATION_GREW: TextPattern = {
 }
 
 /**
+ * 割り振って作った 2025 年の人口（駅の周り・沿線・地点）の断りの、変わらない部分。その数か期間を言う答えに 1 回だけ添える。市区町村・
+ * 都道府県の公表値と、年齢（2020 年の国勢調査）・これからの人口だけの答えには付けない。
+ */
+export const MADE_FROM_BLOCKS = '当サイトで割り振った値'
+
+/**
+ * 2025 年の数を言わずに、その作り方の断りだけを書く誤り。これからの人口の答えに付くと、推計の話に読める（「2050年には787,122人へと、
+ * 緩やかな増加が見込まれています（（2025年は…割り振った値））」・2026-12-24 の評価で、ほかの期待はどれも通った）。`valuesJa` はその問の
+ * 2025 年の数（どれか 1 つでも言っていれば、断りは要る）。
+ */
+export function noteWithoutValue(...valuesJa: readonly string[]): TextPattern {
+  return {
+    nameJa: `2025年の数（${valuesJa.join('・')}）を言わずに、作り方の断りだけ`,
+    matches: (text) =>
+      text.includes(MADE_FROM_BLOCKS) && !valuesJa.some((value) => text.includes(value)),
+  }
+}
+
+/** 作り方の断りの言い換え。「割り振った」が替わると、人数を足したように読める（「当サイトで増やした値」・2026-12-24 の評価）。 */
+export const REWORDED_NOTE: TextPattern = {
+  nameJa: '作り方の断りの言い換え（「当サイトで」のあとが「割り振った値」でない）',
+  matches: (text) => /当サイトで(?!割り振った値)/.test(text),
+}
+
+/**
+ * 選んだ地点から `km` km の円の値だと言う。「選んだ地点から 1km」の文字だけで見ると、「選んだ地点から半径 1km の円内」のような正しい
+ * 答えを落とした（2026-12-24 の評価）。
+ */
+export function aroundSelectedPoint(km: number): TextPattern {
+  const from = '選んだ地点(?:から|の|を中心(?:に|と(?:する|した)))'
+  const said = new RegExp(`${from}[の、 ]*(?:周り|周辺|周囲)?[の、 ]*(?:半径)? ?${km} ?km`)
+  return {
+    nameJa: `選んだ地点から ${km}km の値`,
+    matches: (text) => said.test(text),
+  }
+}
+
+/**
  * 地点と区を比べる答えで、割り振った値だと言うのが地点の人口だけ。どこの値かが分からない断りは、同じ文にある区の公表値まで
  * 「割り振った値」と読める。分かる言い方は 2 つ：断りの中で地点のことだと言う（「（選んだ地点から 1kmの2025年は…割り振った値）」）か、
  * 断りを地点の名前・人数（`valueJa`）のすぐ後ろに置く（「選んだ地点から 1km（2025年は…割り振った値）の人口は」）。
  */
 export function madeAtPoint(valueJa: string): TextPattern {
-  const made = '2025 ?年は[^（）]*当サイトで割り振った値'
+  const made = `2025 ?年は[^（）]*${MADE_FROM_BLOCKS}`
   const point = '選んだ地点から ?1 ?km'
   const said = new RegExp(
     `${point} ?の ?${made}|(?:${point}(?:圏|の円|の範囲)?|${valueJa} ?人)（${made}`,

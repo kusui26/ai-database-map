@@ -1,13 +1,16 @@
 /**
- * 人口の増減の順位に、頼まれた向きの駅が 1 つも無いとき（2026-12-24・`docs/261222_PLAN_population_2025_update.md` §18.6・PR-3）。
+ * 人口の順位で、答えの最初に書かせる 1 文（2026-12-24・`docs/261222_PLAN_population_2025_update.md` §18.6・§19.3・PR-3）。
  *
- * 奥多摩から 5km の 4 駅は、いちばん大きい白丸で +0.0%。順位表はそれでも「上位」を返すので、無いことをサーバが言い切る。
- * **事実と違う言い切りをしないか**を見る。独立した点検で見つかった言い過ぎ：値の範囲や ⚠ の除外を付けた順位で、増えた駅があるのに
+ * - 頼まれた向きの駅が 1 つも無い（`noneChangedJa`）：奥多摩から 5km の 4 駅は、いちばん大きい白丸で +0.0%。順位表はそれでも「上位」を
+ *   返すので、無いことをサーバが言い切る
+ * - いちばんの駅（`topStationJa`）：終わりの 1 文（いつの値か・作り方）も添えさせる順位で、駅の名前が答えから落ちないように
+ *
+ * どちらも**事実と違う言い切りをしないか**を見る。独立した点検で見つかった言い過ぎ：値の範囲や ⚠ の除外を付けた順位で、増えた駅があるのに
  * 「無い」と言う・期間を言わない（交野市は 2015→2020年に 1 つも無く、2020→2025年には 3 駅が増えた）。
  */
 
 import { describe, expect, it } from 'vitest'
-import { noneChangedJa } from '@/ai/ranking-none'
+import { noneChangedJa, topStationJa } from '@/ai/ranking-lead'
 import { buildRanking } from '@/domain/ranking/presenter'
 import { type RankingResponse } from '@/shared/api'
 import { entries } from '@/shared/catalog'
@@ -177,5 +180,105 @@ describe('noneChangedJa', () => {
       expect(noneChangedJa(rankingOf(key, 'desc', [['奥多摩', -3]]), TOP), key).toBe('')
     }
     expect(noneChangedJa(rankingOf(CHANGE, 'desc', []), TOP)).toBe('')
+  })
+})
+
+describe('topStationJa', () => {
+  const PEOPLE = 'pop_2025_1km'
+  const HONJO: Rows = [
+    ['本庄早稲田', 12.7],
+    ['神保原', -0.8],
+    ['本庄', -2.9],
+  ]
+  /** 先頭の駅に ⚠（母数が小さい）を立てる。 */
+  const flaggedTop = (response: RankingResponse): RankingResponse => ({
+    ...response,
+    rows: response.rows.map((row, index) => (index === 0 ? { ...row, flagged: true } : row)),
+  })
+
+  it('増減率：いつの・何が・どの駅で・いくつか。率の順位なので「高い・低い」（増えた人数の順ではない）', () => {
+    expect(topStationJa(rankingOf(CHANGE, 'desc', HONJO), TOP)).toBe(
+      firstSaid(
+        '人口が増えた駅',
+        '2020→2025年の人口増減率がいちばん高い駅は本庄早稲田（+12.7%）です。',
+      ),
+    )
+    const falling = rankingOf(CHANGE, 'asc', [...HONJO].reverse())
+    expect(topStationJa(falling, BOTTOM)).toBe(
+      firstSaid('人口が減った駅', '2020→2025年の人口増減率がいちばん低い駅は本庄（-2.9%）です。'),
+    )
+  })
+
+  it('人口：単位を付けて「多い・少ない」', () => {
+    const many = rankingOf(PEOPLE, 'desc', [
+      ['武蔵小杉', 78_961],
+      ['阪東橋', 77_000],
+    ])
+    expect(topStationJa(many, TOP)).toBe(
+      firstSaid('人口が多い駅', '2025年の人口がいちばん多い駅は武蔵小杉（78,961 人）です。'),
+    )
+    const few = rankingOf(PEOPLE, 'asc', [
+      ['土合', 12],
+      ['奥多摩', 900],
+    ])
+    expect(topStationJa(few, BOTTOM)).toBe(
+      firstSaid('人口が少ない駅', '2025年の人口がいちばん少ない駅は土合（12 人）です。'),
+    )
+  })
+
+  it('いちばんの駅が参考値（⚠）なら、そう言う（全国の 1 位は、2020 年に数人だった安比高原の +8,020.0%）', () => {
+    const national = rankingOf(CHANGE, 'desc', [
+      ['安比高原', 8020],
+      ['愛・地球博記念公園', 207.6],
+    ])
+    expect(topStationJa(flaggedTop(national), TOP)).toContain(
+      'いちばん高い駅は安比高原（+8,020.0%・⚠ 参考値）です。',
+    )
+    expect(topStationJa(national, TOP)).not.toContain('参考値')
+  })
+
+  it('同じ値の駅がほかにもあれば「など」を付ける（1 駅だけだと言い切らない）。見える桁で比べる', () => {
+    const emptied = rankingOf(CHANGE, 'asc', [
+      ['上厚内', -100],
+      ['尺別', -100],
+      ['夕張', -20],
+    ])
+    expect(topStationJa(emptied, BOTTOM)).toContain('いちばん低い駅は上厚内など（-100.0%）です。')
+    const close = rankingOf(CHANGE, 'desc', [
+      ['新丸子', 5.94],
+      ['横浜', 5.9],
+    ])
+    expect(topStationJa(close, TOP)).toContain('いちばん高い駅は新丸子など（+5.9%）です。')
+  })
+
+  it('⚠ を除いた順位は、除いたあとの駅の話だと言う', () => {
+    const asked = { order: 'desc', excludeLowN: true } as const
+    expect(topStationJa(rankingOf(CHANGE, 'desc', HONJO), asked)).toContain(
+      '：「⚠ を除くと、2020→2025年の人口増減率がいちばん高い駅は本庄早稲田',
+    )
+  })
+
+  it('いちばんの駅が隠れうる順位（上位に上限・下位に下限・全部は並んでいない近い順）では言わない', () => {
+    const top = rankingOf(CHANGE, 'desc', HONJO)
+    expect(topStationJa(withBounds(top, { min: null, max: 20 }, 3), TOP)).toBe('')
+    expect(topStationJa(withBounds(top, { min: 0, max: null }, 3), TOP)).toContain('本庄早稲田')
+    const bottom = rankingOf(CHANGE, 'asc', [...HONJO].reverse())
+    expect(topStationJa(withBounds(bottom, { min: -10, max: null }, 3), BOTTOM)).toBe('')
+    const near: Rows = [
+      ['本庄', -2.9],
+      ['本庄早稲田', 12.7],
+      ['神保原', -0.8],
+    ]
+    const all: RankingResponse = { ...rankingOf(CHANGE, 'desc', near), sort: 'distance' }
+    expect(topStationJa(all, TOP)).toContain('いちばん高い駅は本庄早稲田（+12.7%）')
+    const cut: RankingResponse = { ...rankingOf(CHANGE, 'desc', near, 20), sort: 'distance' }
+    expect(topStationJa(cut, TOP)).toBe('')
+  })
+
+  it('人口の数と増減率でない順位（地価・乗降客数・高齢化率）と、0 件では言わない', () => {
+    for (const key of ['lp_gr_2026_2025_1km', 'rate_covid', 'pop65_share_2020_1km']) {
+      expect(topStationJa(rankingOf(key, 'desc', [['奥多摩', 3]]), TOP), key).toBe('')
+    }
+    expect(topStationJa(rankingOf(CHANGE, 'desc', []), TOP)).toBe('')
   })
 })

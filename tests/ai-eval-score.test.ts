@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { emptyFigureCount, POINT_MATCH_M, scoreCase, type EvalObserved } from '@/ai/eval/score'
 import { EVAL_CASES } from '@/ai/eval/cases'
+import { noteWithoutValue, REWORDED_NOTE } from '@/ai/eval/sayings'
 import { DEFAULT_RANKING_KEY } from '@/domain/metrics'
 import { requireEntry } from '@/shared/catalog'
 import { mapPointFromTuple, mapPointToTuple } from '@/shared/map-point'
@@ -439,7 +440,9 @@ describe('EVAL_CASES', () => {
     ])
   })
 
-  it('2025 年の人数を答える問は、推計と言わないかを見る。地点と区・増えた駅の無い所は、言い方も見る（2026-12-24・261222 PR-3）', () => {
+  it('2025 年の人数を答える問は、推計と言わないかを見る。これからだけの問は断りだけを付けないか、特徴を答える問は断りを言い換えないかを見る（2026-12-24・261222 PR-3）', () => {
+    const reworded = REWORDED_NOTE.nameJa
+    const noteOnly = (valueJa: string): string => noteWithoutValue(valueJa).nameJa
     const idsOf = (field: 'textMatches' | 'textNotMatches'): Record<string, readonly string[]> =>
       Object.fromEntries(
         EVAL_CASES.flatMap(({ id, expect: each }) =>
@@ -447,16 +450,44 @@ describe('EVAL_CASES', () => {
         ),
       )
     expect(idsOf('textNotMatches')).toEqual({
-      'detail-radius': ['2025年の人口（473,340）は推計'],
+      'detail-radius': ['2025年の人口（473,340）は推計', reworded],
       'detail-population-2025': ['2025年の人口（74,888）は推計'],
       'compare-two': ['2025年の人口（4,027・25,543）は推計'],
-      'context-explicit-override': ['2025年の人口（25,543）は推計'],
+      'ambiguous-amagasaki': [reworded],
+      'ambiguous-kamimichi': [reworded],
+      'context-explicit-override': ['2025年の人口（25,543）は推計', reworded],
+      'area-profile': [reworded],
+      'area-profile-living': [reworded],
+      'guide-know': [reworded],
       'area-population-line': ['2025年の人口（770,020）は推計'],
       'area-growth-line': ['2025年の人口（770,020）は推計'],
+      'area-summary-line': [noteOnly('770,020')],
+      'guide-future': [noteOnly('770,020')],
+      'area-age-line': [noteOnly('770,020')],
+      'address-ambiguous': [reworded],
+      'point-future': [noteOnly('53,560')],
+      'guide-station-know': [reworded],
+      'guide-station-future': [noteOnly('25,213')],
     })
     expect(idsOf('textMatches')).toEqual({
+      'point-population': ['選んだ地点から 1km の値'],
+      'point-radius': ['選んだ地点から 2km の値'],
       'point-compare': ['割り振った値なのは、選んだ地点の周りの人口'],
       'guide-station-find-none': ['人口が増えた駅は 1 つも無い'],
+    })
+  })
+
+  it('どの駅かを聞く人口の順位の問は、1 位の駅の名前を本文で言うかを見る（図だけ見せて終わる回があった・2026-12-24）', () => {
+    const names = ['高尾山', '関内', '霞ヶ関', '本庄早稲田']
+    const naming = EVAL_CASES.flatMap(({ id, expect: each }) => {
+      const said = names.filter((name) => each.textContains?.includes(name))
+      return said.length === 0 ? [] : [[id, said]]
+    })
+    expect(Object.fromEntries(naming)).toEqual({
+      'rank-tokyo': ['高尾山'],
+      'rank-municipality': ['関内'],
+      'guide-station-find': ['霞ヶ関'],
+      'guide-station-find-suburb': ['本庄早稲田'],
     })
   })
 

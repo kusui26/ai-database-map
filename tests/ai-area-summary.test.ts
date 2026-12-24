@@ -78,7 +78,7 @@ function pointGuideOf(labelJa: string): string {
   return [
     pointAnswerLeadJa([labelJa]),
     provisionalValueGuideJa({ year: 2025, noteJa }, { valueJa: '53,560 人', perStation: true }),
-    pointMethodJa([labelJa], false),
+    pointMethodJa([labelJa], { mixed: false, besideMade: true }),
     AREA_SUMMARY_ANSWER_GUIDE_JA,
   ].join('')
 }
@@ -612,6 +612,15 @@ describe('地点の周り（アプリのチャットの here・MCP の point・2
     expect(point.answerGuide).toBe(pointGuideOf('選んだ地点から 1km'))
     const city = llmOf((await runHere({ areas: [{ municipality: '横浜市' }] })).forLlm)
     expect(city.answerGuide).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
+  })
+
+  it('これからの人口だけを聞く回（文脈の futureOnly）は、2025 年の断りの添え方を載せない（2026-12-24・261222 PR-3）', async () => {
+    const spec = TOOL_SPECS.getAreaSummary
+    const input = spec.inputSchema.parse({ areas: [{ here: true }] })
+    const guideAt = async (futureOnly: boolean): Promise<unknown> =>
+      llmOf((await spec.run(input, { ...CTX, selectedPoint: HERE, futureOnly })).forLlm).answerGuide
+    expect(await guideAt(true)).not.toContain('当サイトで割り振った値')
+    expect(await guideAt(false)).toBe(pointGuideOf('選んだ地点から 1km'))
   })
 
   it('半径：言われたら withinM（2km）、言われなければ地図の半径（地図が 2km なら 2km）', async () => {

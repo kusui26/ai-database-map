@@ -46,15 +46,23 @@ export function pointAnswerLeadJa(pointLabelsJa: readonly string[]): string {
   return `選んだ地点の円の値は、${names}のように、地点から何 m の円かを言う。`
 }
 
+/** 地点の円の作り方の言い方を変える 2 つ：円でないエリアと並ぶか（`mixed`）、2025 年の人口の断りの添え方も渡すか（`besideMade`）。 */
+export type PointMethodSetting = { readonly mixed: boolean; readonly besideMade: boolean }
+
 /**
  * 地点の円の値の作り方（年齢・将来の人口・事業所など）。2025 年の人口か増減率を書く答えには、その作り方の断り（下の `provisionalLeadJa`）
  * だけを添えさせる——「250m の区画で按分」は 2025 年の作り方としては足りず、2 つ続けると読みにくい（2026-12-24・261222 PR-3）。
+ * 断りの添え方を渡さない回（`futureOnly`）には、その条件も要らない。
  * 円でないエリアと並べるときは、どこの値かを括弧の中でも言う（公表値の区に「按分」と付けさせない）。
  */
-export function pointMethodJa(pointLabelsJa: readonly string[], mixed: boolean): string {
+export function pointMethodJa(
+  pointLabelsJa: readonly string[],
+  { mixed, besideMade }: PointMethodSetting,
+): string {
+  const whenJa = besideMade ? '2025年の人口も増減率も書かない答えでは、' : ''
   const ofJa = mixed ? `${placesJa(pointLabelsJa)}は ` : ''
   return (
-    `2025年の人口も増減率も書かない答えでは、円の値を言う最初の文の「。」の前に「（${ofJa}250m の区画で按分）」と添える` +
+    `${whenJa}円の値を言う最初の文の「。」の前に「（${ofJa}250m の区画で按分）」と添える` +
     '（事業所・従業者は 500m の区画）。'
   )
 }
@@ -123,16 +131,17 @@ function provisionalLeadJa(areas: readonly AreaSummary[]): string {
     .join('')
 }
 
-/** 答え方（割り振って作った 2025 年の人口があればその添え方、地点の円があれば名前と作り方の言い方を、先頭に置く）。 */
-function answerGuideOf({ areas }: AreaSummaryResponse): string {
+/**
+ * 答え方（割り振って作った 2025 年の人口があればその添え方、地点の円があれば名前と作り方の言い方を、先頭に置く）。これからの人口だけを
+ * 聞く回（`futureOnly`）は、2025 年の添え方を載せない（`future-question.ts`）。
+ */
+function answerGuideOf({ areas }: AreaSummaryResponse, futureOnly: boolean): string {
   const points = areas.filter(({ kind }) => kind === 'point').map(({ labelJa }) => labelJa)
-  const hasPoint = points.length > 0
-  return [
-    hasPoint ? pointAnswerLeadJa(points) : '',
-    provisionalLeadJa(areas),
-    hasPoint ? pointMethodJa(points, points.length < areas.length) : '',
-    AREA_SUMMARY_ANSWER_GUIDE_JA,
-  ].join('')
+  const madeLeadJa = futureOnly ? '' : provisionalLeadJa(areas)
+  const setting = { mixed: points.length < areas.length, besideMade: madeLeadJa !== '' }
+  const [pointLeadJa, methodJa] =
+    points.length === 0 ? ['', ''] : [pointAnswerLeadJa(points), pointMethodJa(points, setting)]
+  return `${pointLeadJa}${madeLeadJa}${methodJa}${AREA_SUMMARY_ANSWER_GUIDE_JA}`
 }
 
 /** 内訳で LLM に渡す行の数（伸びの上位と下位それぞれ）。 */
@@ -256,11 +265,14 @@ function comparisonForLlm(response: AreaSummaryResponse) {
   }
 }
 
-/** エリアの要約 → LLM 向けの要約。`nameNotes` は名前の読み替え（「横浜市（神奈川県）として扱いました」）、`colorNote` は色分けの指標の決め方。 */
+/** 要約の添え書き：色分けの指標の決め方（`colorNote`）と、質問がこれからの人口だけを聞いているか（`futureOnly`）。 */
+type AreaSummaryOptions = { readonly colorNote?: string | null; readonly futureOnly?: boolean }
+
+/** エリアの要約 → LLM 向けの要約。`nameNotes` は名前の読み替え（「横浜市（神奈川県）として扱いました」）。 */
 export function areaSummaryForLlm(
   response: AreaSummaryResponse,
   nameNotes: readonly string[],
-  colorNote: string | null = null,
+  { colorNote = null, futureOnly = false }: AreaSummaryOptions = {},
 ) {
   return {
     areas: response.areas.map(areaForLlm),
@@ -270,6 +282,6 @@ export function areaSummaryForLlm(
     notes: response.notesJa,
     notIncluded: response.notIncludedJa,
     sources: response.sources.map((each) => each.source),
-    answerGuide: answerGuideOf(response),
+    answerGuide: answerGuideOf(response, futureOnly),
   }
 }

@@ -124,7 +124,7 @@ import {
   provisionalOfKey,
   provisionalValueGuideJa,
 } from './provisional-guide'
-import { noneChangedJa, type RankAsked } from './ranking-none'
+import { noneChangedJa, topStationJa, type RankAsked } from './ranking-lead'
 import { rankRangeOf } from './ranking-range'
 import { baseMetricLabel, DEFAULT_RANKING_KEY, DEFAULT_SCATTER_X, periodOf } from '@/domain/metrics'
 import { isAboutOneStation, provisionalNoteJa } from '@/domain/metrics/provisional'
@@ -224,11 +224,14 @@ const DISTANCE_NOTE_JA =
  * （2026-10-08 L3・計画書 §6.8.6）、「このあたり」（`inMapView`）ではこの範囲で駅を絞る（2026-10-09 B3）。
  * `selectedPoint`＝地図で選んだ地点と地図の半径（アプリのチャットの、地点を選んでいる回だけ・MCP には無い）。エリアの要約の
  * 「選んだ地点」（`getAreaSummary` の `areas[].here`）は、この地点から円を描く（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）。
+ * `futureOnly`＝質問がこれからの人口だけを聞いているか（アプリのチャットだけ・MCP は質問を受け取らない）。真の回は、駅の詳細とエリアの
+ * 要約に、2025 年の人口の断りの添え方を載せない（2026-12-24・`future-question.ts`）。
  */
 export type ToolRunContext = {
   readonly origin: string
   readonly viewport?: Viewport | null
   readonly selectedPoint?: SelectedPoint | null
+  readonly futureOnly?: boolean
 }
 
 /** `run` の返り値：副産物（順序どおり）と、LLM に見せる要約。 */
@@ -887,10 +890,11 @@ function readingForLlm(
   station: StationRow,
   category: Category | undefined,
   effect: StationDetailEffect,
+  futureOnly: boolean,
 ): { reading?: string } {
   if (category === 'condo') return { reading: condoReadingJa(station.label, effect.detail) }
   const reading = [
-    showsPopulation(effect) ? provisionalPopulationGuideJa(effect) : '',
+    showsPopulation(effect) && !futureOnly ? provisionalPopulationGuideJa(effect) : '',
     showsAgeStructure(effect) ? AGE_STRUCTURE_READING_JA : '',
   ].join('')
   return reading === '' ? {} : { reading }
@@ -905,6 +909,7 @@ function stationDetailForLlm(
   resolved: RadiusM,
   category: Category | undefined,
   effect: StationDetailEffect,
+  futureOnly: boolean,
 ) {
   return {
     grp: station.grp,
@@ -914,7 +919,7 @@ function stationDetailForLlm(
     ...radiusForLlm(category, resolved),
     category: category ?? 'passenger',
     summary: summarizePanels(panelsForStationDetail(effect)),
-    ...readingForLlm(station, category, effect),
+    ...readingForLlm(station, category, effect, futureOnly),
   }
 }
 
@@ -1129,11 +1134,19 @@ function axisMetrics(xKey: string, yKey: string): readonly FigureMetric[] {
   ]
 }
 
+/** 人口の順位の読み方：答えの最初の 1 文（頼まれた向きの駅が無いこと・終わりの 1 文も渡す順位なら、いちばんの駅）と、終わりの 1 文。 */
+function populationReadingJa(response: RankingResponse, asked: RankAsked): string {
+  const { key } = response.metric
+  const madeJa = provisionalReadingJa([{ key, metricJa: metricNameJa(key) }])
+  const topJa = madeJa === '' ? '' : topStationJa(response, asked)
+  return `${noneChangedJa(response, asked) || topJa}${madeJa}`
+}
+
 /**
  * 答えるときの読み方（関係する順位だけ・2026-12-12・PR-5・計画 §7.1）：70㎡換算の順位は値の読み方（物件の価格ではない・件数と
  * 平均築年数を先頭の行の例で添える・安い順は築年数に触れる）、起点で絞った順位は距離の読み方（直線距離・所要時間ではない）、
- * 2025 年の人口の順位は作り方の添え方、増減率で頼まれた向きの駅が無い順位はそのこと（2026-12-24・261222 PR-3）。
- * ほかの順位の返却は以前と同じ。
+ * 増減率で頼まれた向きの駅が無い順位はそのこと、2025 年の人口の順位は、いちばんの駅と、いつの値か・作り方（答えの最初と終わりの
+ * 1 文ずつ・2026-12-24・261222 PR-3・`ranking-lead.ts`・`provisional-guide.ts`）。ほかの順位の返却は以前と同じ。
  */
 function rankingReadingForLlm(
   response: RankingResponse,
@@ -1146,9 +1159,7 @@ function rankingReadingForLlm(
   const condo = { exampleJa: condoExampleJa(response), cheapFirst }
   const { key } = response.metric
   const reading =
-    key === CONDO_KEYS.price
-      ? condoRankingReadingJa(condo)
-      : `${noneChangedJa(response, asked)}${provisionalReadingJa([{ key, metricJa: metricNameJa(key) }])}`
+    key === CONDO_KEYS.price ? condoRankingReadingJa(condo) : populationReadingJa(response, asked)
   return {
     ...(reading === '' ? {} : { reading }),
     ...(response.near === null ? {} : { distanceNote: DISTANCE_NOTE_JA }),
@@ -1765,11 +1776,10 @@ export const TOOL_SPECS = {
         .describe('集約半径(m): 500/1000/2000/5000/10000/20000。省略時 1000'),
     }),
     errorFallbackJa: '駅詳細の取得に失敗しました',
-    run: async ({
-      grp,
-      category,
-      radiusM,
-    }): Promise<ToolRunResult<{ error: string } | ReturnType<typeof stationDetailForLlm>>> => {
+    run: async (
+      { grp, category, radiusM },
+      { futureOnly = false },
+    ): Promise<ToolRunResult<{ error: string } | ReturnType<typeof stationDetailForLlm>>> => {
       // 共通 API（/api/stations/[grp]）と同じ組み立て——画面の駅詳細と同じ系列・年齢別の人口を読む。
       const detail = await loadStationDetail(grp)
       if (detail === null) return pure({ error: `駅が見つかりません: ${grp}` })
@@ -1783,7 +1793,7 @@ export const TOOL_SPECS = {
       }
       return {
         effects: [effect],
-        forLlm: stationDetailForLlm(station, resolved, category, effect),
+        forLlm: stationDetailForLlm(station, resolved, category, effect, futureOnly),
       }
     },
   }),

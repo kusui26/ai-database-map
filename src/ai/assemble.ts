@@ -27,7 +27,7 @@ import {
   type Panel,
   type TrendChartPanel,
 } from '@/shared/protocol'
-import { stackTotalAt, summaryXs, trendXs } from '@/shared/trend-stack'
+import { projectionStartJa, stackTotalAt, summaryXs, trendXs } from '@/shared/trend-stack'
 import {
   busPanels,
   employeePanels,
@@ -577,7 +577,7 @@ function stackedBody(panel: TrendChartPanel): string {
     xs.map((x) => formatNumber(valueAt(x), panel.format)).join(' → ')
   const notes = [
     panel.unit === null || panel.unit === '%' ? null : panel.unit,
-    panel.projectedFrom === undefined ? null : `${panel.projectedFrom}年からは推計`,
+    projectionStartJa(panel),
   ].filter((note): note is string => note !== null)
   const head = `${xs.join('年 → ')}年${notes.length === 0 ? '' : `（${notes.join('・')}）`}`
   const parts = [

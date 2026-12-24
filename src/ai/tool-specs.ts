@@ -63,7 +63,12 @@ import {
   type DatasetColumnsError,
   type DatasetColumnsOk,
 } from './dataset/columns'
-import { passengerColumnNotes, provisionalColumnNotes } from './dataset/column-notes'
+import {
+  noProjectionNotes,
+  passengerColumnNotes,
+  projectionBaseKeys,
+  provisionalColumnNotes,
+} from './dataset/column-notes'
 import {
   datasetNotes,
   datasetPreview,
@@ -97,7 +102,8 @@ import {
   type StationHazardRow,
 } from '@/db/queries'
 import { loadStationDetail } from '@/domain/stations/load'
-import { AGE_STRUCTURE_READING_JA } from '@/domain/stations/age-structure'
+import { AGE_STRUCTURE_READING_JA, ageStructurePanel } from '@/domain/stations/age-structure'
+import { isWithoutProjection } from '@/domain/stations/projection-base'
 import { seriesAt } from '@/domain/stations/series'
 import { CONDO_KEYS, condoRankingReadingJa, condoReadingJa } from '@/domain/stations/condo'
 import { loadStationProfile } from '@/domain/profile/load'
@@ -125,6 +131,7 @@ import {
   provisionalValueGuideJa,
 } from './provisional-guide'
 import { noneChangedJa, topStationJa, type RankAsked } from './ranking-lead'
+import { stationFutureJa } from './station-future'
 import { rankRangeOf } from './ranking-range'
 import {
   aroundJa,
@@ -876,6 +883,7 @@ function buildDatasetForLlm(args: {
       ...resolved.notes,
       ...passengerColumnNotes(resolved.columns, shape),
       ...provisionalColumnNotes(resolved.columns),
+      ...noProjectionNotes(resolved.columns, stations, values),
       ...datasetNotes(stations, values, csvColumns),
       ...(hazard === null ? [] : hazardJoinNotes(hazard)),
       ...args.extraNotes,
@@ -899,11 +907,25 @@ function readingForLlm(
   futureOnly: boolean,
 ): { reading?: string } {
   if (category === 'condo') return { reading: condoReadingJa(station.label, effect.detail) }
-  const reading = [
-    showsPopulation(effect) && !futureOnly ? provisionalPopulationGuideJa(effect) : '',
+  const reading = isPopulationTab(effect.category)
+    ? stationPopulationReadingJa(effect, futureOnly)
+    : ''
+  return reading === '' ? {} : { reading }
+}
+
+/**
+ * 人口のタブの読み方：将来の人口を聞かれたときの最初の 1 文（将来を聞く回だけ）→ 2025 年の人口の断りの添え方 → 年齢の読み方。これからの
+ * 人口だけを聞く回には断りの添え方を渡さない（`future-question.ts`）が、推計の無い駅では渡す——答えが、実績（2025 年の人口）になる。
+ */
+function stationPopulationReadingJa(effect: StationDetailEffect, futureOnly: boolean): string {
+  const { category, detail, radiusM } = effect
+  const asksFuture = futureOnly || category === 'population_forecast'
+  const showsMade = !futureOnly || isWithoutProjection(detail, radiusM)
+  return [
+    asksFuture ? stationFutureJa(detail, radiusM) : '',
+    showsMade ? provisionalPopulationGuideJa(effect) : '',
     showsAgeStructure(effect) ? AGE_STRUCTURE_READING_JA : '',
   ].join('')
-  return reading === '' ? {} : { reading }
 }
 
 /**
@@ -930,13 +952,13 @@ function stationDetailForLlm(
 }
 
 /** 人口タブを出したか（人口の推移・年齢別の人口・増減率の表）。 */
-function showsPopulation(effect: StationDetailEffect): boolean {
-  return effect.category === 'population' || effect.category === 'population_forecast'
+function isPopulationTab(category: StationDetailEffect['category']): boolean {
+  return category === 'population' || category === 'population_forecast'
 }
 
-/** 人口タブに、年齢別の人口の図があるか。 */
-function showsAgeStructure(effect: StationDetailEffect): boolean {
-  return showsPopulation(effect) && effect.detail.ageStructure !== null
+/** 人口タブに、年齢別の人口の図があるか（出した半径の年齢が無い駅もある・2020 年に人がいなかった双葉など）。 */
+function showsAgeStructure({ detail, radiusM }: StationDetailEffect): boolean {
+  return ageStructurePanel(detail, radiusM) !== null
 }
 
 /** 参考値の駅の断り（「この駅の周りは…」）には駅名を付ける——2 駅を比べる答えで、どの駅のことか分からなくなる。ほかの駅は無し。 */
@@ -1598,7 +1620,7 @@ export const TOOL_SPECS = {
       }
       const values = await datasetRows(
         listed.map((station) => station.grp),
-        allKeys,
+        [...new Set([...allKeys, ...projectionBaseKeys(resolvedColumns.columns)])],
       )
       const hazard = includeHazard === true ? await hazardJoinFor(listed) : null
       const merged = hazard === null ? values : withHazardValues(values, hazard)

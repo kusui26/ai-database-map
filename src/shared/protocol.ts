@@ -340,10 +340,15 @@ export const panelSchema = z.discriminatedUnion('type', [
     totals: z.array(seriesPointSchema).optional(),
     /**
      * この年（x）から推計（`stacked` のときに使う・2026-11-25 年齢別の人口）。その年からの棒を淡く描き、実績との境に
-     * 破線と「推計」を置き、AI の文に「2025年からは推計」と添える。指定しないパネルの描画は変わらない。
+     * 破線と「推計」を置き、AI の文に「2025年からはR6推計」と添える。指定しないパネルの描画は変わらない。
      * 折れ線は推計を別の系列（`dashed`）で持つので、この項目を使わない。
      */
     projectedFrom: z.number().optional(),
+    /**
+     * その推計の版の呼び名（「R6推計」・2026-12-24）。推計の始まりを言う文（AI の文・ECharts の副題）が使う。無ければ「推計」とだけ言う。
+     * 名前が無いと、AI は、同じ要約の注意に出る前の版の名前（「H30推計は2020年実績を…」）で R6 の値を呼ぶことがあった。
+     */
+    projectedLabel: z.string().optional(),
     flags: z.array(reliabilityFlagSchema),
     series: z.array(trendSeriesSchema),
     stats: z.array(panelStatSchema).optional(), // 折れ線に添える要約 KPI（前年比・コロナ比等）

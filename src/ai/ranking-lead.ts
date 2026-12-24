@@ -9,8 +9,7 @@
  *    答えは 1〜3 文なので、駅の名前を言う文が押し出され、「増えている駅は？」に「上位駅です。地図とランキングをご覧ください」とだけ
  *    答えた（6 回中 3 回・1 文を添えさせる前は 2 回とも言った）。
  *
- * 渡す形はどちらも「条件・置き場所 →「文」」。手順で書くと、手順ごと答えに写す回があった（文のあとに「…を聞かれたら、最初にそう答える。」・
- * 「1 位が◯◯であることも言う。」）。答えにそのまま写しても合うように、ですます で書く。
+ * 渡す形はどちらも「条件・置き場所 →「文」」（`answer-sentence.ts`。手順で書くと、「1 位が◯◯であることも言う。」ごと答えに写す回があった）。
  *
  * 事実と違わないように（独立した点検で見つけた言い過ぎを直した）：
  * - **期間を先に言う**。前の 5 年では 1 つも無くても、2020→2025年には増えている市が 67 ある（交野市）
@@ -32,6 +31,7 @@ import { formatWithUnit } from '@/shared/format'
 import { type RankingRow } from '@/shared/protocol'
 import { aroundJa, baseMetricLabel, periodOf } from '@/domain/metrics'
 import { scopeLabel } from '@/domain/scope'
+import { firstSentenceJa } from './answer-sentence'
 
 /** 順位の頼み方（向き・⚠ を除いたか）。 */
 export type RankAsked = { readonly order: Order; readonly excludeLowN: boolean }
@@ -64,11 +64,6 @@ const TOPS_JA: Readonly<Record<string, Readonly<Record<Order, TopWording>>>> = {
     desc: { askedJa: '人口が増えた駅', mostJa: 'いちばん高い' },
     asc: { askedJa: '人口が減った駅', mostJa: 'いちばん低い' },
   },
-}
-
-/** 渡す形：条件と置き場所を先に言い、答えに入れる 1 文だけを「」に入れる。 */
-function firstSentenceJa(askedJa: string, sentenceJa: string): string {
-  return `「${askedJa}」を聞かれたら、答えの最初に次の 1 文を書く：「${sentenceJa}」`
 }
 
 /**

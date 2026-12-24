@@ -29,7 +29,7 @@ import {
   type ScatterPanel,
   type TrendChartPanel,
 } from '@/shared/protocol'
-import { isProjected, labeledTotalXs, trendXs } from '@/shared/trend-stack'
+import { isProjected, labeledTotalXs, projectionStartJa, trendXs } from '@/shared/trend-stack'
 import { CHART_BAR_COLOR, seriesColor } from '@/shared/viewer/charts'
 
 // --- JSON だけの値（関数を型で禁じる） ----------------------------------
@@ -59,7 +59,8 @@ export type EChartsDocument = {
 // --- 共通の部品 ---------------------------------------------------------
 
 /** 図の余白（タイトルと凡例の居場所を空ける）。 */
-const GRID: JsonObject = { left: 16, right: 28, top: 72, bottom: 44, containLabel: true }
+const GRID_TOP_PX = 72
+const GRID: JsonObject = { left: 16, right: 28, top: GRID_TOP_PX, bottom: 44, containLabel: true }
 
 /** 合計線の色（背景の棒より暗く・スレート 900）。 */
 const TOTAL_COLOR = '#0f172a'
@@ -72,6 +73,33 @@ function titleOf(text: string, subtext: string): JsonObject {
 /** 副題の組み立て（空の断片は落とす）。 */
 const subtextOf = (parts: readonly (string | null | undefined)[]): string =>
   parts.filter((part): part is string => typeof part === 'string' && part !== '').join(' ／ ')
+
+/** 推移の副題の 1 行の字数の目安（ECharts は自分では折り返さず、図の幅からはみ出た字は切れる。12px の全角で 600px）。 */
+const SUBTEXT_LINE_CHARS = 50
+const SUBTEXT_LINE_PX = 16
+
+/** 長い副題（注意が 2 つ以上重なった駅）を、断片の切れ目で行に分ける。断片の中では折り返さない。 */
+function wrappedSubtext(parts: readonly (string | null | undefined)[]): string {
+  return parts
+    .filter((part): part is string => typeof part === 'string' && part !== '')
+    .reduce<readonly string[]>((lines, part) => {
+      const joined = subtextOf([lines.at(-1), part])
+      return lines.length > 0 && joined.length <= SUBTEXT_LINE_CHARS
+        ? [...lines.slice(0, -1), joined]
+        : [...lines, part]
+    }, [])
+    .join('\n')
+}
+
+/** 推移の見出しと余白：副題が 2 行以上なら、行の間を空けて、その分だけ図を下げる。 */
+function trendHead(text: string, subtext: string): { title: JsonObject; grid: JsonObject } {
+  const extraLines = subtext.split('\n').length - 1
+  if (extraLines === 0) return { title: titleOf(text, subtext), grid: GRID }
+  return {
+    title: { ...titleOf(text, subtext), subtextStyle: { lineHeight: SUBTEXT_LINE_PX } },
+    grid: { ...GRID, top: GRID_TOP_PX + extraLines * SUBTEXT_LINE_PX },
+  }
+}
 
 /** 信頼性フラグの断片（⚠ は「黙って使わない」印）。 */
 const flagParts = (flags: readonly { readonly label: string }[]): readonly string[] =>
@@ -164,11 +192,11 @@ function stackedValues(
   )
 }
 
-/** 推計の始まりの断片（副題に「2025年からは推計（淡い棒）」）。 */
-const projectionPart = (panel: TrendChartPanel): string | null =>
-  panel.stacked === true && panel.projectedFrom !== undefined
-    ? `${panel.projectedFrom}年からは推計（淡い棒）`
-    : null
+/** 推計の始まりの断片（副題に「2025年からはR6推計（淡い棒）」）。 */
+function projectionPart(panel: TrendChartPanel): string | null {
+  const startJa = projectionStartJa(panel)
+  return panel.stacked === true && startJa !== null ? `${startJa}（淡い棒）` : null
+}
 
 /** 今の値の印（`marker`・菱形）の大きさ（px）。Web・ビューアの印（半径 5px）と同じくらい。 */
 const MARKER_SYMBOL_SIZE = 11
@@ -225,18 +253,15 @@ function trendOption(panel: TrendChartPanel): EChartsOption {
     ),
     ...totalsSeries(panel, categories),
   ]
+  const subtext = wrappedSubtext([
+    ...flagParts(panel.flags),
+    projectionPart(panel),
+    stacked && panel.totals !== undefined ? '合計は内訳を丸める前の値です' : null,
+  ])
   return {
-    title: titleOf(
-      panel.title,
-      subtextOf([
-        ...flagParts(panel.flags),
-        projectionPart(panel),
-        stacked && panel.totals !== undefined ? '合計は内訳を丸める前の値です' : null,
-      ]),
-    ),
+    ...trendHead(panel.title, subtext),
     tooltip: { trigger: 'axis' },
     legend: { type: 'scroll', bottom: 0 },
-    grid: GRID,
     xAxis: { type: 'category', data: categories.map(String), boundaryGap: stacked },
     yAxis: {
       type: 'value',

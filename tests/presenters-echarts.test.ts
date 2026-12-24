@@ -184,12 +184,49 @@ describe('推移（推計のある積み上げ＝年齢別の人口・2026-11-25
     expect(pick(option, 'series', 4, 'data', 7)).toBe(81_565)
   })
 
-  it('副題に推計の始まりを書く', () => {
-    expect(pick(option, 'title', 'subtext')).toContain('2025年からは推計（淡い棒）')
+  it('副題に推計の始まりを書く（淡い棒の説明なので、積み上げでない図には書かない）', () => {
+    expect(pick(option, 'title', 'subtext')).toContain('2025年からはR6推計（淡い棒）')
+    const line = optionOf({ ...panel, stacked: undefined })
+    expect(JSON.stringify(pick(line, 'title', 'subtext') ?? '')).not.toContain('淡い棒')
   })
 
   it('JSON だけ（関数が混ざらない）', () => {
     expect(hasFunction(option)).toBe(false)
+  })
+})
+
+describe('推移の副題の折り返し（ECharts は自分では折り返さず、はみ出た字は切れる・2026-12-24）', () => {
+  const optionWith = (labels: readonly string[]): unknown =>
+    optionOf({
+      type: 'trendChart',
+      title: '人口の推移',
+      unit: '人',
+      format: 'int',
+      category: 'population',
+      flags: labels.map((label) => ({ label, level: 'info' })),
+      series: [{ label: '実績', points: [{ x: 2020, y: 1 }] }],
+    })
+  const subtextOf = (labels: readonly string[]) => pick(optionWith(labels), 'title', 'subtext')
+  /** 「⚠ 」を足すと `length` 字になる注意。 */
+  const flagOf = (length: number): string => 'あ'.repeat(length - 2)
+
+  it('50 字までは 1 行（今までと同じ余白）・超えたら断片の切れ目で行を分け、その分だけ図を下げる', () => {
+    // 2 つの断片と「 ／ 」で、ちょうど 50 字・51 字
+    expect(subtextOf([flagOf(20), flagOf(27)])).toBe(`⚠ ${flagOf(20)} ／ ⚠ ${flagOf(27)}`)
+    expect(pick(optionWith([flagOf(20), flagOf(27)]), 'grid', 'top')).toBe(72)
+    expect(pick(optionWith([flagOf(20), flagOf(27)]), 'title', 'subtextStyle')).toBeUndefined()
+    expect(subtextOf([flagOf(20), flagOf(28)])).toBe(`⚠ ${flagOf(20)}\n⚠ ${flagOf(28)}`)
+    expect(pick(optionWith([flagOf(20), flagOf(28)]), 'grid', 'top')).toBe(88)
+    expect(pick(optionWith([flagOf(20), flagOf(28)]), 'title', 'subtextStyle')).toEqual({
+      lineHeight: 16,
+    })
+    expect(pick(optionWith([flagOf(40), flagOf(40), flagOf(40)]), 'grid', 'top')).toBe(104)
+  })
+
+  it('1 つの断片は、長くても途中で切らない。注意が無ければ副題も無い', () => {
+    expect(subtextOf([flagOf(60)])).toBe(`⚠ ${flagOf(60)}`)
+    expect(pick(optionWith([flagOf(60)]), 'grid', 'top')).toBe(72)
+    expect(subtextOf([])).toBeUndefined()
   })
 })
 

@@ -18,3 +18,6 @@ argument-hint: '<エリア（市区町村名・都道府県名）> [こだわり
    （単位・年次・正規化の脚注を添える）。上位駅の地図は
    `[{"type":"highlightStations","grps":[上位の grp]}]` を `render_map` → 保存 → `presentHtml`。
    結論・表・限界・出典は `presentDocument` にも書く（図だけで終わらせない）。
+   図・地図・文書の 3 つとも出してから最後の答えを書く。
+   道具をあとから読み込む環境（`ToolSearch` がある）では、要件が揃ったときに
+   `render_map`・`presentChart`・`presentHtml`・`presentDocument` を 1 回でまとめて読み込む。

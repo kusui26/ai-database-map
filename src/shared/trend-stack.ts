@@ -18,6 +18,14 @@ export function isProjected(panel: TrendChartPanel, x: number): boolean {
   return panel.projectedFrom !== undefined && x >= panel.projectedFrom
 }
 
+/** 推計の始まりを言う文（「2025年からはR6推計」・版の名前が無ければ「2025年からは推計」）。推計の無い図は null。 */
+export function projectionStartJa({
+  projectedFrom,
+  projectedLabel = '推計',
+}: TrendChartPanel): string | null {
+  return projectedFrom === undefined ? null : `${projectedFrom}年からは${projectedLabel}`
+}
+
 /** 最初の推計の年の位置（`xs` の添字）。推計が無ければ -1。 */
 export function projectedIndex(panel: TrendChartPanel, xs: readonly number[]): number {
   return xs.findIndex((x) => isProjected(panel, x))

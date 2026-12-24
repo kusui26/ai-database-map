@@ -324,9 +324,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('111 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(111)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(111)
+  it('112 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(112)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(112)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -372,6 +372,7 @@ describe('EVAL_CASES', () => {
       'guide-station-future',
       'condo-detail',
       'condo-near-max',
+      'condo-near-other-prefecture',
       'condo-cheap-yokohama',
       'condo-compare',
       'condo-travel-time',

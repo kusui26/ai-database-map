@@ -17,7 +17,7 @@ import { placeLabelOf, resolveMunicipality } from '@/ai/area/municipality'
 import { placeKey, prefectureNamed } from '@/ai/area/keys'
 import { stationPlace, resolveOrigin } from '@/ai/area/origin'
 import { type AreaIndex, type LonLat } from '@/ai/area/place-index'
-import { type AreaProblem, listNames } from '@/ai/area/problems'
+import { type AreaProblem, candidatePlace, listNames } from '@/ai/area/problems'
 import { COUNTRY_NAMES, type AdminIndex, type AdminPlace } from '@/ai/area-summary/admin-index'
 import { parseAreaRef } from '@/shared/area-ref'
 import { jmaMunicipality } from '@/shared/jma'
@@ -138,7 +138,7 @@ function ambiguousFailure(
 ): AlertPlaceFailure {
   const names = (problem.candidates ?? []).map((candidate) =>
     'station' in candidate
-      ? `${candidate.name}（${candidate.prefecture}${candidate.municipality ?? ''}）`
+      ? candidatePlace(candidate)
       : `${candidate.municipality}（${candidate.prefecture}）`,
   )
   const listed = listNames(names)

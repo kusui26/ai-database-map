@@ -224,7 +224,7 @@ async function nearStep(
   context: Context,
 ): Promise<Step> {
   const index = await context.deps.stationIndex()
-  const origin = resolveOrigin(near.station, context.scope, context.viewport, index, 'prefecture')
+  const origin = resolveOrigin(near.station, context.scope, context.viewport, index)
   if (!origin.ok) return { ok: false, problems: [origin.problem] }
   const { within, notes } = withinOf(near.withinM, NEAR_RANGE)
   const ref = formatAreaRef({ type: 'near', grp: origin.station.grp, withinM: within })

@@ -142,11 +142,12 @@ import {
 } from '@/domain/metrics'
 import { isAboutOneStation, provisionalNoteJa } from '@/domain/metrics/provisional'
 import { labelsOfOperators } from '@/domain/operators'
-import { areaEcho, areaFilter, type ResolvedArea } from '@/domain/area'
+import { areaEcho, areaFilter, type NearArea, type ResolvedArea } from '@/domain/area'
 import { displayOperators, placeLabel } from '@/domain/scope'
 import { routeNameDeps } from './routes/catalog'
 import { resolveNameFilters, type NameResolution } from './routes/resolve'
 import { areaDeps } from './area/catalog'
+import { nearestListedJa, nearestPlottedJa, nearestRankedJa } from './area/nearest-match'
 import { resolveAreaInput, type AreaInput, type AreaInputResolution } from './area/resolve'
 import {
   AREA_SUMMARY_DESCRIPTION_JA,
@@ -453,6 +454,12 @@ function selectorToFilter(input: SelectorInput, defaultLimit: number): SelectorR
 const EMPTY_SELECTION_NOTE =
   '該当 0 件でした。会社・路線の名前は解決済みなので、条件（都道府県・市区町村・会社・路線・範囲）の組合せに当てはまる駅がありません。条件を緩めて呼び直すか、0 件だったことを伝えてください。'
 
+/** 一覧・データセットの 0 件の説明（起点で絞ったときは、いちばん近い駅までの距離も）。 */
+async function emptySelectionJa(filter: StationFilter, near: NearArea | null): Promise<string> {
+  const nearestJa = near === null ? '' : await nearestListedJa(filter, near)
+  return `${EMPTY_SELECTION_NOTE}${nearestJa}`
+}
+
 /** 会社・路線の名前を決められなかった → LLM 向けの構造化エラー（候補つき・図は作らない）。 */
 type NamesErrorJa = {
   error: string
@@ -565,14 +572,17 @@ async function resolveFigureFilters(
 /**
  * 該当が 0 件のとき LLM に返すもの。**図は作らない**——空の順位表・散布は、利用者には壊れた画面に見え、
  * 条件の取り違え（路線名の綴りなど）を隠してしまう（2026-10-07 B1・計画書 §6.4「空の図を出さない」）。
+ * `nearestJa`＝起点で絞ったとき、いちばん近い駅までの距離（どこまで広げれば届くかを、モデルに計算させない・2026-12-25）。
  */
 function noFigureForLlm(
   subject: string,
   filters: FigureFilters,
   excludeLowN: boolean,
+  nearestJa: string,
   response?: RankingResponse,
 ) {
   const range = response === undefined ? {} : rangeForLlm(response)
+  const reasonJa = (range.outOfRange ?? 0) > 0 ? NO_FIGURE_IN_RANGE_HINT_JA : NO_FIGURE_HINT_JA
   return {
     total: 0,
     noFigure: `${subject}：条件に当てはまる駅が 0 件だったので、図は出していません。`,
@@ -585,14 +595,14 @@ function noFigureForLlm(
       excludeLowN,
       ...range,
     },
-    hint: range.range === undefined ? NO_FIGURE_HINT_JA : NO_FIGURE_IN_RANGE_HINT_JA,
+    hint: `${reasonJa}${nearestJa}`,
     ...nameNotesOf(filters.nameNotes),
   }
 }
 
 const NO_FIGURE_HINT_JA =
-  '条件（場所・会社・路線・事業者種別・⚠除外）の組合せに当てはまる駅がありません。条件を緩めて呼び直すか、0 件だったことを利用者に伝えてください（「データが無い」とは言わない）。'
-/** 値の範囲で 0 件になったとき（範囲の外の駅の数は conditions.outOfRange・2026-12-12・PR-5）。 */
+  '条件（場所・会社・路線・事業者種別・⚠除外）の組合せに当てはまり、指標の値がある駅がありません。条件を緩めて呼び直すか、0 件だったことを利用者に伝えてください（「データが無い」とは言わない）。'
+/** 値の範囲で 0 件になったとき（値が範囲の外の駅がある＝conditions.outOfRange が 1 以上・2026-12-12・PR-5）。 */
 const NO_FIGURE_IN_RANGE_HINT_JA =
   '値の範囲（conditions.range）に当てはまる駅がありません（範囲の外の駅の数は conditions.outOfRange）。範囲を広げて呼び直すか、0 件だったことと範囲の外の駅の数を利用者に伝えてください（「データが無い」とは言わない）。'
 
@@ -600,6 +610,8 @@ type ResolvedSelector =
   | {
       readonly ok: true
       readonly filter: ListStationsFilter
+      /** 起点と半径（0 件の説明に使う）。 */
+      readonly near: NearArea | null
       readonly requested: number
       readonly nameNotes: readonly string[]
     }
@@ -635,7 +647,8 @@ async function resolveSelector(
     lines: lineCodesOf(lines),
     ...areaFilter(area.area),
   }
-  return { ok: true, filter, requested: base.requested, nameNotes: [...area.notes, ...names.notes] }
+  const nameNotes = [...area.notes, ...names.notes]
+  return { ok: true, filter, near: area.area.near, requested: base.requested, nameNotes }
 }
 
 /** 正規化済みフィルタ → 署名トークンに埋めるセレクタ（空の条件は載せない）。 */
@@ -1493,7 +1506,8 @@ export const TOOL_SPECS = {
       if (!resolved.ok) return pure(resolved.error)
       const stations = await listStations(resolved.filter)
       // 名前はもう解決してある。0 件は条件の組合せのせい（綴りの当てずっぽうをさせない）。
-      const emptyNote = stations.length === 0 ? EMPTY_SELECTION_NOTE : undefined
+      const emptyNote =
+        stations.length === 0 ? await emptySelectionJa(resolved.filter, resolved.near) : undefined
       return pure(listStationsForLlm(stations, resolved.requested, resolved.nameNotes, emptyNote))
     },
   }),
@@ -1609,7 +1623,11 @@ export const TOOL_SPECS = {
         extraNotes.push(...resolvedSelector.nameNotes)
         listed = await listStations(resolvedSelector.filter)
         if (listed.length === 0) {
-          return pure({ error: '条件に合う駅が 0 件でした', hint: EMPTY_SELECTION_NOTE })
+          return pure({
+            error: '条件に合う駅が 0 件でした',
+            hint: await emptySelectionJa(resolvedSelector.filter, resolvedSelector.near),
+            ...nameNotesOf(resolvedSelector.nameNotes),
+          })
         }
         truncated = listed.length >= resolvedSelector.requested
         tokenQuery = {
@@ -1969,7 +1987,11 @@ export const TOOL_SPECS = {
         scope,
       )
       if (response.total === 0) {
-        return pure(noFigureForLlm(response.metric.labelJa, filters, exclude, response))
+        const nearestJa =
+          area.near === null
+            ? ''
+            : await nearestRankedJa(resolved.key, figureFilter(filters), page, area.near)
+        return pure(noFigureForLlm(response.metric.labelJa, filters, exclude, nearestJa, response))
       }
       return {
         effects: [{ kind: 'ranking' as const, response, excludeLowN: exclude }],
@@ -2043,25 +2065,29 @@ export const TOOL_SPECS = {
           ]
         : [null, null]
       const { prefectures, operators, operatorLabels, lines, routeTypes, area } = filters
-      const valueRows = await scatterPoints(
-        xResolved.key,
-        yResolved.key,
-        flags[0] ?? null,
-        flags[1] ?? null,
-        figureFilter(filters),
-      )
-      const response = buildGrowth(valueRows, xResolved.key, yResolved.key, {
-        excludeLowN: exclude,
-        prefectures,
-        operators,
-        operatorLabels,
-        routeTypes,
-        lines,
-        area: areaEcho(area),
-      })
+      const loadGrowth = async (filter: StationFilter): Promise<GrowthResponse> => {
+        const [xFlag = null, yFlag = null] = flags
+        const rows = await scatterPoints(xResolved.key, yResolved.key, xFlag, yFlag, filter)
+        return buildGrowth(rows, xResolved.key, yResolved.key, {
+          excludeLowN: exclude,
+          prefectures,
+          operators,
+          operatorLabels,
+          routeTypes,
+          lines,
+          area: areaEcho(area),
+        })
+      }
+      const response = await loadGrowth(figureFilter(filters))
       if (response.points.length === 0) {
         const subject = `${response.x.labelJa} × ${response.y.labelJa}`
-        return pure(noFigureForLlm(subject, filters, exclude))
+        const plottedWithin = async (filter: StationFilter): Promise<string[]> =>
+          (await loadGrowth(filter)).points.map((point) => point.grp)
+        const nearestJa =
+          area.near === null
+            ? ''
+            : await nearestPlottedJa(figureFilter(filters), area.near, plottedWithin)
+        return pure(noFigureForLlm(subject, filters, exclude, nearestJa))
       }
       return {
         effects: [{ kind: 'growth' as const, response, excludeLowN: exclude }],

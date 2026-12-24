@@ -18,6 +18,7 @@ import { type StationListItem } from '@/shared/api'
 import { datasetSecret, verifyDatasetToken } from '@/ai/dataset/token'
 import { AREA_STATIONS, OSAKA_VIEW, TOKYO_VIEW } from './fixtures/area-catalog'
 import { LEGAL_ROUTES, OPERATORS, lineRows } from './fixtures/line-catalog'
+import { ORIGIN_STATIONS } from './fixtures/origin-catalog'
 
 const db = vi.hoisted(() => ({
   rankByColumn: vi.fn(),
@@ -212,6 +213,62 @@ describe('rankStations：起点の駅から N m 以内（「竹橋から 5km 範
     )
   })
 
+  // 2026-12-25：起点の駅名も横浜市の県の中だけで探していて、図を作れなかった（家探しでよく使う聞き方）
+  it('起点が別の県でもよい：横浜市の駅を、東京駅から 40km 以内で（条件は AND・題に両方入る）', async () => {
+    const result = await TOOL_SPECS.rankStations.run(
+      {
+        metric: 'lp_near_price',
+        municipality: '横浜市',
+        near: { station: '東京', withinM: 40_000 },
+      },
+      CTX,
+    )
+    expect(rankFilter()).toMatchObject({
+      prefectures: ['神奈川県'],
+      municipality: '横浜市',
+      near: { radiusM: 40_000 },
+    })
+    expect(result.effects).toHaveLength(1)
+    expect(result.forLlm).toMatchObject({ place: '神奈川県・横浜市・東京から 40km' })
+    expect(result.forLlm).not.toHaveProperty('problems')
+  })
+
+  it('同じ名前の起点を決めたら、ほかの候補と、答えに書く言い方を nameNotes に書く（東京都 × 霞ヶ関）', async () => {
+    db.stationCatalog.mockResolvedValue([...ORIGIN_STATIONS])
+    const result = await TOOL_SPECS.rankStations.run(
+      {
+        metric: 'lp_near_price',
+        prefectures: ['東京都'],
+        near: { station: '霞ヶ関', withinM: 20_000 },
+      },
+      CTX,
+    )
+    expect(result.forLlm).toMatchObject({
+      place: '東京都・霞ヶ関（東京地下鉄）から 20km',
+      nameNotes: [
+        '起点の「霞ヶ関」は 霞ヶ関（東京都千代田区） として扱いました（ほかに 霞ヶ関（埼玉県川越市） があります）。',
+        '答えに、次の文をそのまま添えてください：「起点は霞ヶ関（東京都千代田区）です（同じ名前の駅：霞ヶ関（埼玉県川越市））。」',
+      ],
+    })
+  })
+
+  it('手がかりが割れる起点は、図を作らずに候補を返す（さいたま市 × 霞ヶ関。以前は黙って川越市から測っていた）', async () => {
+    db.stationCatalog.mockResolvedValue([...ORIGIN_STATIONS])
+    const result = await TOOL_SPECS.rankStations.run(
+      {
+        metric: 'lp_near_price',
+        municipality: 'さいたま市',
+        near: { station: '霞ヶ関', withinM: 30_000 },
+      },
+      CTX,
+    )
+    expect(result.effects).toEqual([])
+    expect(result.forLlm).toMatchObject({
+      problems: [{ candidates: [{ station: '霞ヶ関#0' }, { station: '霞ヶ関#1' }] }],
+    })
+    expect(db.rankByColumn).not.toHaveBeenCalled()
+  })
+
   it('集計半径（radiusM）と起点からの範囲（near.withinM）は混ざらない', async () => {
     const result = await TOOL_SPECS.rankStations.run(
       { metric: 'pop_gr', radiusM: 2000, near: { station: '竹橋', withinM: 5000 } },
@@ -255,6 +312,124 @@ describe('rankStations：起点の駅から N m 以内（「竹橋から 5km 範
       total: 0,
       conditions: { place: '竹橋から 200m' },
     })
+  })
+})
+
+describe('起点から届く駅が無いとき（0 件の説明・2026-12-25）', () => {
+  const HIYOSHI: StationListItem = {
+    ...LISTED,
+    grp: '日吉#1',
+    stationName: '日吉',
+    label: '日吉',
+    prefecture: '神奈川県',
+    municipality: '横浜市港北区',
+    distM: 17_960,
+  }
+  const NEAREST_JA =
+    '距離のほかの条件に合う駅でいちばん近いのは 日吉（神奈川県横浜市港北区）で、東京から直線距離で約 18km です（10km 以内にはありません）。'
+  const SELECTOR = { municipality: '横浜市', near: { station: '東京', withinM: 10_000 } }
+  /** 頼まれた 10km なら 0 件、上限まで広げれば 1 駅。 */
+  const isWidened = (filter: StationFilter) => (filter.near?.radiusM ?? 0) > 10_000
+
+  beforeEach(() => {
+    db.rankByColumn.mockImplementation(async (_key: string, filter: StationFilter) =>
+      isWidened(filter)
+        ? { rows: [{ ...RANK_ROWS[0], stationName: '綱島', distM: 20_610 }], total: 1 }
+        : { rows: [], total: 0 },
+    )
+    db.scatterPoints.mockResolvedValue([])
+    db.listStations.mockImplementation(async (filter: StationFilter) =>
+      isWidened(filter) ? [HIYOSHI] : [],
+    )
+  })
+
+  it('順位は hint に、同じ条件の順位でいちばん近い駅までの距離を添える（一覧では引かない）', async () => {
+    const asked = { ...SELECTOR, metric: 'condo70', operators: ['東急'], routeTypes: [2] }
+    const { effects, forLlm } = await TOOL_SPECS.rankStations.run(
+      { ...asked, maxValue: 4000, excludeLowN: true },
+      CTX,
+    )
+    expect(effects).toEqual([])
+    expect(forLlm).toMatchObject({
+      conditions: { place: '神奈川県・横浜市・東京から 10km' },
+      hint: expect.stringMatching(
+        /指標の値がある駅がありません。.*距離のほかの条件に合い、この指標の値がある駅でいちばん近いのは 綱島（東京都）で、東京から直線距離で約 20.7km です（10km 以内にはありません）。$/,
+      ),
+    })
+    const [first, second] = db.rankByColumn.mock.calls
+    expect(second?.[0]).toBe(first?.[0])
+    // 距離のほかは、0 件になったのと同じ条件
+    expect(second?.[1]).toEqual({ ...first?.[1], near: { ...first?.[1].near, radiusM: 100_000 } })
+    expect(second?.[2]).toEqual({ ...first?.[2], limit: 1, sort: 'distance' })
+    expect(db.listStations).not.toHaveBeenCalled()
+  })
+
+  it('散布は hint に、広げた散布で点になる駅のうち、いちばん近い駅までの距離を添える（⚠ で外れる駅は挙げない）', async () => {
+    const asked = { ...SELECTOR, operators: ['東急'], routeTypes: [2], excludeLowN: true }
+    const flagged = { grp: '綱島#0', stationName: '綱島', x: 1, y: 1, xFlag: 1, yFlag: 0 }
+    type Flag = string | null
+    db.scatterPoints.mockImplementation(
+      async (_x: string, _y: string, _xFlag: Flag, _yFlag: Flag, filter: StationFilter) =>
+        isWidened(filter) ? [flagged, SCATTER_ROWS[1]] : [],
+    )
+    const { forLlm } = await TOOL_SPECS.compareGrowth.run(
+      { ...asked, x: 'pop_gr', y: 'lp_gr' },
+      CTX,
+    )
+    expect(forLlm).toMatchObject({
+      hint: expect.stringContaining(
+        '距離のほかの条件に合い、両方の指標の値がある駅でいちばん近いのは 日吉（',
+      ),
+    })
+    const [first, second] = db.scatterPoints.mock.calls
+    // 距離のほかは、0 件になったのと同じ条件
+    expect(second?.slice(0, 4)).toEqual(first?.slice(0, 4))
+    expect(second?.[4]).toEqual({ ...first?.[4], near: { ...first?.[4].near, radiusM: 100_000 } })
+    expect(listFilter()).toMatchObject({ grps: ['日吉#1'], near: { radiusM: 100_000 } })
+  })
+
+  it('一覧は note に、データセットは hint に、同じ説明を添える', async () => {
+    const list = await TOOL_SPECS.listStations.run(SELECTOR, CTX)
+    expect(list.forLlm).toMatchObject({ count: 0, note: expect.stringContaining(NEAREST_JA) })
+    const dataset = await TOOL_SPECS.buildDataset.run(
+      { stations: SELECTOR, metrics: ['pop_2020_1km'] },
+      CTX,
+    )
+    expect(dataset.forLlm).toMatchObject({
+      error: '条件に合う駅が 0 件でした',
+      hint: expect.stringContaining(NEAREST_JA),
+    })
+  })
+
+  it('データセットの 0 件でも、同じ名前の起点をどう読んだかを落とさない', async () => {
+    db.stationCatalog.mockResolvedValue([...ORIGIN_STATIONS])
+    const stations = { municipality: '八王子市', near: { station: '霞ヶ関', withinM: 20_000 } }
+    db.listStations.mockResolvedValue([])
+    const { forLlm } = await TOOL_SPECS.buildDataset.run(
+      { stations, metrics: ['pop_2020_1km'] },
+      CTX,
+    )
+    expect(forLlm).toMatchObject({
+      nameNotes: [expect.stringContaining('霞ヶ関（東京都千代田区）'), expect.anything()],
+    })
+  })
+
+  it('駅でない地点の起点でも同じ', async () => {
+    const point = { lon: 139.767, lat: 35.681, withinM: 10_000 }
+    const { forLlm } = await TOOL_SPECS.listStations.run(
+      { prefectures: ['神奈川県'], near: point },
+      CTX,
+    )
+    expect(forLlm).toMatchObject({
+      note: expect.stringContaining('指定した地点から直線距離で約 18km です（10km 以内には'),
+    })
+  })
+
+  it('起点で絞っていない 0 件は、引き直さない', async () => {
+    db.listStations.mockResolvedValue([])
+    const { forLlm } = await TOOL_SPECS.listStations.run({ municipality: '横浜市' }, CTX)
+    expect(forLlm).toMatchObject({ count: 0, note: expect.stringMatching(/伝えてください。$/) })
+    expect(db.listStations).toHaveBeenCalledTimes(1)
   })
 })
 

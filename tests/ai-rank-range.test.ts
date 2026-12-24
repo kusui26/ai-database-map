@@ -377,7 +377,22 @@ describe('rankStations：範囲と近い順', () => {
     })
   })
 
-  it('範囲の無い 0 件の言い方は以前のまま', async () => {
+  it('範囲を付けていても、範囲の外の駅も 0 なら、値の範囲のせいにしない（駅か値が無い）', async () => {
+    db.rankByColumn.mockResolvedValue({ rows: [], total: 0, outOfBounds: 0 })
+    const { forLlm } = await TOOL_SPECS.rankStations.run(
+      { metric: 'condo70', near: NEAR_30KM, maxValue: 6000 },
+      CTX,
+    )
+    expect(forLlm).toMatchObject({
+      conditions: { outOfRange: 0 },
+      hint: expect.stringMatching(
+        /^条件（.*）の組合せに当てはまり、指標の値がある駅がありません。/,
+      ),
+    })
+    expect(JSON.stringify(forLlm)).not.toContain('範囲を広げて')
+  })
+
+  it('範囲の無い 0 件は、条件の組合せのせいと言う', async () => {
     db.rankByColumn.mockResolvedValue({ rows: [], total: 0 })
     const result = await TOOL_SPECS.rankStations.run(
       { metric: 'condo70', prefectures: ['東京都'] },

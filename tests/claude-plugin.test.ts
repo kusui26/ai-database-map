@@ -468,6 +468,16 @@ describe('将来推計人口の 0 の読み方（計画書 261222 §20・0.8.30�
   })
 })
 
+describe('起点の駅（near）と対象の場所（計画書 261001 §6.9.1・0.8.31）', () => {
+  it('指標の規約に、起点は対象の市区町村・都道府県の外でよいと、例つきで書いてある', () => {
+    const metrics = readFileSync(`${ROOT}/skills/station-analysis/references/metrics.md`, 'utf-8')
+    expect(metrics).toContain('起点の駅は、対象の市区町村・都道府県の外でよい')
+    expect(metrics).toMatch(
+      /`municipality: "横浜市"` と\s*`near: \{station: "東京", withinM: 40000\}`/,
+    )
+  })
+})
+
 describe('スキルの互換性（claude.ai / Cowork でハードエラーにしない）', () => {
   const STANDARD_KEYS = new Set([
     'name',

@@ -274,6 +274,23 @@ describe('起点の駅から N m・地図の範囲', () => {
     expect(tokyo.areas).toEqual(['near:府中#0@3000'])
   })
 
+  // エリアの要約の prefecture は、起点そのものの都道府県（対象の駅の条件ではない）。食い違えば理由を返す
+  it('起点が prefecture の外にしか無ければ、そう言って候補を返す。候補の grp なら、prefecture が付いたままでも決まる', async () => {
+    const near = { station: '竹橋', withinM: 3000 }
+    const { problems } = await problemsOf([{ prefecture: '大阪府', near }])
+    expect(problems).toEqual([
+      {
+        input: '竹橋',
+        problem: '起点の「竹橋」は 大阪府 にありません（竹橋（東京都千代田区））。',
+        candidates: [
+          { station: '竹橋#0', name: '竹橋', prefecture: '東京都', municipality: '千代田区' },
+        ],
+      },
+    ])
+    const retried = await areasOf([{ prefecture: '大阪府', near: { ...near, station: '竹橋#0' } }])
+    expect(retried.areas).toEqual(['near:竹橋#0@3000'])
+  })
+
   it('地図の範囲（このあたり）は送信時の範囲。届いていない・日本全体に近いときは理由', async () => {
     expect((await areasOf([{ inMapView: true }], YOKOHAMA_VIEW)).areas).toEqual([
       'bbox:139.55,35.4,139.72,35.55',

@@ -19,8 +19,10 @@ import {
   CHAT_WARD_INPUT_SCHEMA as AREA_SUMMARY_CHAT_WARD_INPUT_SCHEMA,
   CHAT_WARD_POINT_INPUT_SCHEMA as AREA_SUMMARY_CHAT_WARD_POINT_INPUT_SCHEMA,
 } from '@/ai/area-summary/tool'
+import { resolveDatasetColumns } from '@/ai/dataset/columns'
 import { APP_GUIDE_TOOL } from '@/ai/guide/tool'
 import { createCollector, type ToolEffect } from '@/ai/types'
+import { entries } from '@/shared/catalog'
 
 /**
  * **ToolSpec の分離**（`docs/260828_research_claude_auth.md` §10 PR-1）。
@@ -68,6 +70,41 @@ describe('TOOL_SPECS（登録の網羅）', () => {
       if (key === 'getMetricsCatalog') expect(spec.errorFallbackJa).toBeNull()
       else expect(typeof spec.errorFallbackJa).toBe('string')
     }
+  })
+})
+
+describe('説明の例の年（2026-12-24・261222 PR-3）', () => {
+  /** モデルが見る文（説明と、引数の型の説明）。 */
+  const seen = TOOL_SPEC_NAMES.map((key) => {
+    const spec = TOOL_SPECS[key]
+    return `${spec.description}${JSON.stringify(z.toJSONSchema(spec.inputSchema, { io: 'input' }))}`
+  }).join('')
+  const newest = Math.max(
+    ...entries.flatMap(({ baseMetric, year }) =>
+      baseMetric === 'pop' && year !== null ? [year] : [],
+    ),
+  )
+
+  // 例が `pop_gr_2020_2015_1km` だったとき、「本郷三丁目から 3km 以内で人口が増えている駅は？」に、モデルが例の年（2020・2015）を
+  // 自分で付けて、前の 5 年の順位を出した（年を付けた回は、いつも例の年だった）。
+  it('例に出す人口のキーは、いちばん新しい国勢調査の年（モデルは例の年をそのまま写す）', () => {
+    const keys = [...seen.matchAll(/\bpop(?:_gr)?_(\d{4})_[a-z0-9_]+/g)]
+    expect(keys.length).toBeGreaterThanOrEqual(4)
+    for (const [key, year] of keys) expect(Number(year), key).toBe(newest)
+  })
+
+  // 例の年を [2020, 2025] にしたら、同じ説明の例の指標（乗降客数は 2025 年が無い）で断られた（独立した点検・2026-12-24）
+  it('buildDataset の例の年の並びは、例に出す指標のどれでも列を作れる', () => {
+    const { shape } = TOOL_SPECS.buildDataset.inputSchema
+    const metrics = [...(shape.metrics.description ?? '').matchAll(/"([a-z_]+)"/g)].map(
+      ([, family]) => family ?? '',
+    )
+    const [, list] = (shape.years.description ?? '').match(/例 \[([\d, ]+)\]/) ?? []
+    const years = (list ?? '').split(',').map(Number)
+    expect(metrics.length).toBeGreaterThanOrEqual(5)
+    expect(years.length).toBeGreaterThanOrEqual(2)
+    const resolved = resolveDatasetColumns(metrics, 1000, years)
+    expect(resolved.ok ? [] : resolved.error).toEqual([])
   })
 })
 

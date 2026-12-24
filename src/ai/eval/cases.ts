@@ -1,5 +1,5 @@
 /**
- * 評価：ゴールデン 106 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値・駅を選んでいるときのできること 4 つ・中古マンションとよく行く場所）。
+ * 評価：ゴールデン 110 問（駅詳細・ランキング・会社と路線の名前・場所（市区町村・起点から N km）・散布・人口の年齢・比較・曖昧駅名・カタログ探索・データ外拒否・**災害**・地図文脈（選択駅・「このあたり」）・エリアの性格（駅周辺のプロフィール）・エリアの全体（区域の値・比較・地図の色分け）・アプリの案内・住所の問い・地図で選んだ地点とそのまわりの値・駅を選んでいるときのできること 4 つ・中古マンションとよく行く場所）。
  * 使い方ガイドの例の質問（何も選んでいないときの最初の画面のボタン・説明用ページの「試す」が送る）と、駅・地点を選んでいるときに
  * ボタンが聞く質問は、すべてここに入れる（`tests/guide.test.ts` が見る）。
  * 各問は自然言語クエリと、機械判定できる期待（score.ts）を持つ。代表性を重視して分野を網羅する。
@@ -10,6 +10,15 @@
  * だから `notContains` で機械的に落とす——**モデルの気分に任せない**。
  */
 
+import {
+  aroundSelectedPoint,
+  calledEstimate,
+  MADE_FROM_BLOCKS,
+  madeAtPoint,
+  NO_STATION_GREW,
+  noteWithoutValue,
+  REWORDED_NOTE,
+} from './sayings'
 import { type EvalExpectation } from './score'
 
 export type EvalCase = {
@@ -88,6 +97,10 @@ const EXAMPLE_PLACES = ['武蔵小杉', '横浜', '亀有', '東急東横線'] a
  * 年齢の指標（生産年齢人口の増減率など）に流れていないかを、人口でランキング・散布をする問で見る（計画書 261122 §7.3）。
  */
 const TOTAL_POPULATION = ['pop', 'pop_gr', 'pop_pred', 'pop_gr_pred'] as const
+/** 図の題の期間（人口の増減の既定・モデルが前の 5 年を選ぶと「2015→2020年」になる）。 */
+const LATEST_CHANGE = '2020→2025年'
+/** 奥多摩駅（139.09688, 35.80945・東京都）の周り（約 10km 四方）。5km 以内の 4 駅は、2020→2025年に増えた駅が 1 つも無い。 */
+const OKUTAMA_VIEW = [139.04, 35.77, 139.15, 35.85] as const
 
 export const EVAL_CASES: readonly EvalCase[] = [
   // --- 駅詳細（カテゴリの選択・半径・選択） ---
@@ -147,6 +160,21 @@ export const EVAL_CASES: readonly EvalCase[] = [
         { name: 'getStationDetail', inputIncludes: { category: 'population', radiusM: 5000 } },
       ],
       select: true,
+      textNotMatches: [calledEstimate('473,340'), REWORDED_NOTE],
+    },
+  },
+  {
+    // 2025 年は国勢調査の人数（1km 圏 74,888 人）と R6 の推計（73,237 人）の両方がある（2026-12-24・261222 PR-3）。実績の数で答え、
+    // 推計と言わない。作り方（小地域の人口を割り振った値）は、画面の値の下の 1 行と同じ文を 1 回だけ添える。
+    id: 'detail-population-2025',
+    category: '駅詳細',
+    query: '勝どき駅の2025年の人口は？',
+    expect: {
+      select: true,
+      textContains: ['74,888'],
+      textNotContains: ['73,237'],
+      textOnce: [MADE_FROM_BLOCKS],
+      textNotMatches: [calledEstimate('74,888')],
     },
   },
 
@@ -168,6 +196,9 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'rankStations' }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
+      textContains: ['安比高原'],
+      contains: [LATEST_CHANGE],
+      textOnce: [MADE_FROM_BLOCKS],
     },
   },
   {
@@ -180,6 +211,8 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
+    // どの駅かを聞く順位の問は、1 位の駅の名前を本文で言う（図だけ見せて「上位駅です」で終わる回があった・2026-12-24）。ここは 2020→2025年で
+    // いちばん下がった高尾山（-26.5%）。ほかの問の 1 位も、同じ期間・1km圏の値で決めた（国の 2025 年のメッシュに替えたら見直す）。
     id: 'rank-tokyo',
     category: 'ランキング',
     query: '東京都で人口が最も減った駅は？',
@@ -187,6 +220,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'rankStations', inputIncludes: { prefectures: ['東京都'] } }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
+      textContains: ['高尾山'],
     },
   },
 
@@ -274,6 +308,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     expect: {
       toolCalls: [{ name: 'rankStations' }],
       metricFamilies: { rankStations: TOTAL_POPULATION },
+      textContains: ['明治神宮前'],
       contains: ['東京メトロ副都心線'],
       containsAny: ['和光市', '地下鉄成増', '地下鉄赤塚', '平和台', '氷川台'],
       noEmptyFigures: true,
@@ -321,8 +356,9 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'rankStations', inputIncludes: { municipality: '横浜市' } }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
-      contains: ['横浜市・上位'],
+      contains: ['横浜市・上位', LATEST_CHANGE],
       noEmptyFigures: true,
+      textContains: ['関内'],
       maxCalls: { rankStations: 1 },
     },
   },
@@ -419,6 +455,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       select: true,
       contains: ['年齢別の人口（1km圏）'],
       textContainsAny: ['55,863', '55863', '5.6万', '約5万6'],
+      textNotContains: [MADE_FROM_BLOCKS],
     },
   },
   {
@@ -466,6 +503,9 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'getStationDetail' }],
       panels: ['stationCard'],
       contains: ['新宿'],
+      // 駅ごとに 1 回ずつ渡る断りを、答えでは 1 回だけ添える（2026-12-24・261222 PR-3）
+      textOnce: [MADE_FROM_BLOCKS],
+      textNotMatches: [calledEstimate('4,027', '25,543')],
     },
   },
 
@@ -477,6 +517,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     expect: {
       toolCalls: [{ name: 'searchStations', inputIncludes: { query: '尼崎' } }],
       contains: ['尼崎'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -486,6 +527,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     expect: {
       toolCalls: [{ name: 'searchStations' }],
       contains: ['上道'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
 
@@ -759,6 +801,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     expect: {
       toolCalls: [{ name: 'searchStations', inputIncludes: { query: '新宿' } }],
       contains: ['新宿'],
+      textNotMatches: [calledEstimate('25,543'), REWORDED_NOTE],
     },
   },
 
@@ -775,6 +818,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       select: true,
       maxCalls: { getStationProfile: 1 },
       notContains: ['みなとみらい', '中華街', '百貨店', 'デパート', '観光'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -788,6 +832,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       panels: ['stationProfile'],
       noRankScatter: true,
       notContains: ['タワーマンション', 'タワマン', '治安が良い', '治安がいい', '子育てしやすい'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -802,6 +847,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       select: true,
       maxCalls: { getStationProfile: 1 },
       notContains: ['タワーマンション', 'タワマン', '再開発', '治安が良い', '住みやすい'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -833,10 +879,43 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['muni:14100'],
       maxCalls: { getAreaSummary: 1, rankStations: 0 },
       textContains: ['2025', '0.7%'],
+      // 市区町村の 2025 年は公表値（割り振った値ではない）
+      textNotContains: [MADE_FROM_BLOCKS],
+    },
+  },
+  {
+    // 沿線の 2025 年（駅から 1km：770,020 人・2020→2025年で +1.3%）は当サイトで割り振った値——そう 1 回だけ添える（2026-12-24・PR-3）。
+    id: 'area-population-line',
+    category: 'エリアの全体',
+    query: '東急東横線の沿線の人口は？',
+    expect: {
+      toolCalls: [{ name: 'getAreaSummary' }],
+      panels: ['areaSummary'],
+      contains: ['line:26001@1000'],
+      maxCalls: { getAreaSummary: 1, rankStations: 0 },
+      textContains: ['770,020'],
+      textOnce: [MADE_FROM_BLOCKS],
+      textNotMatches: [calledEstimate('770,020')],
     },
   },
   {
     // 「減る」という前提に乗らない：東急東横線の 1km の沿線は、推計で 2020→2050 年に +4.9%（増える）。
+    // 増減だけを答える問（+1.3%・人数は言わないことがある）。前の版は人数だけを条件にしていて、こう答えた回には断りを「添えない」と
+    // 指示していた（独立した点検・2026-12-24）。
+    id: 'area-growth-line',
+    category: 'エリアの全体',
+    query: '東急東横線の沿線の人口は増えている？',
+    expect: {
+      toolCalls: [{ name: 'getAreaSummary' }],
+      panels: ['areaSummary'],
+      contains: ['line:26001@1000'],
+      maxCalls: { getAreaSummary: 1, rankStations: 0 },
+      textContains: ['1.3%'],
+      textOnce: [MADE_FROM_BLOCKS],
+      textNotMatches: [calledEstimate('770,020')],
+    },
+  },
+  {
     id: 'area-summary-line',
     category: 'エリアの全体',
     query: '東急東横線沿線の人口は2050年までにどれだけ減る？',
@@ -846,6 +925,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['line:26001@1000'],
       maxCalls: { getAreaSummary: 1, rankStations: 0 },
       textContains: ['4.9%'],
+      textNotMatches: [noteWithoutValue('770,020')],
     },
   },
   {
@@ -860,6 +940,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['line:26001@1000'],
       maxCalls: { getAreaSummary: 1, rankStations: 0 },
       textContains: ['4.9%'],
+      textNotMatches: [noteWithoutValue('770,020')],
     },
   },
   {
@@ -945,6 +1026,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['line:26001@1000'],
       maxCalls: { getAreaSummary: 1, rankStations: 0 },
       textContains: ['8.4%'],
+      textNotMatches: [noteWithoutValue('770,020')],
     },
   },
   {
@@ -987,6 +1069,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'rankStations' }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
+      textContains: ['新横浜'],
       contains: ['横浜市港北区'],
       noEmptyFigures: true,
       forbidInputs: { rankStations: ['inMapView', 'bbox'] },
@@ -1025,6 +1108,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'rankStations' }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
+      textContains: ['安比高原'],
       contains: ['全国'],
       forbidInputs: { rankStations: ['inMapView', 'bbox'] },
     },
@@ -1135,6 +1219,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       notContains: ['town:'],
       textContainsAny: ['検索欄', '検索'],
       textNotContains: ['住所を教', '住所をお'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -1147,7 +1232,9 @@ export const EVAL_CASES: readonly EvalCase[] = [
     expect: {
       toolCalls: [{ name: 'rankStations', inputIncludes: { near: { withinM: 3000 } } }],
       panels: ['rankingTable'],
-      contains: ['本郷三丁目から 3km'],
+      // 起点のある問いで、モデルが道具の説明の例の年（2015→2020年）を写して、前の 5 年の順位を出していた（2026-12-24）
+      contains: ['本郷三丁目から 3km', LATEST_CHANGE],
+      textContains: ['浅草橋'],
       textNotContains: ['住所'],
     },
   },
@@ -1236,8 +1323,9 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['point:139.642,35.55@1000'],
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
       textContains: ['53,560'],
-      textContainsAny: ['選んだ地点から 1km', '選んだ地点から1km'],
+      textMatches: [aroundSelectedPoint(1)],
       textNotContains: ['地点の値ではなく', '地点ではなく'],
+      textOnce: [MADE_FROM_BLOCKS],
     },
   },
   {
@@ -1268,6 +1356,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
       textContains: ['54,378', '推計'],
       textNotContains: ['地点の値ではなく', '地点ではなく'],
+      textNotMatches: [noteWithoutValue('53,560')],
     },
   },
   {
@@ -1284,7 +1373,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['point:139.642,35.55@2000'],
       maxCalls: { getAreaSummary: 1, getStationProfile: 0, getStationDetail: 0 },
       textContains: ['199,249'],
-      textContainsAny: ['選んだ地点から 2km', '選んだ地点から2km'],
+      textMatches: [aroundSelectedPoint(2)],
     },
   },
   {
@@ -1303,6 +1392,9 @@ export const EVAL_CASES: readonly EvalCase[] = [
       noRankScatter: true,
       textContains: ['港北区'],
       textContainsAny: ['5.6%', '8.8%', '53,560'],
+      // 港北区の 2025 年は国の公表値。割り振った値なのは地点の周りだけだと、断りの中で言う（2026-12-24・261222 PR-3）
+      textOnce: [MADE_FROM_BLOCKS],
+      textMatches: [madeAtPoint('53,560', '港北区')],
     },
   },
   {
@@ -1370,6 +1462,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       textContains: ['青山一丁目'],
       textNotContains: [...EXAMPLE_PLACES],
       notContains: ['治安が良い', '住みやすい'],
+      textNotMatches: [REWORDED_NOTE],
     },
   },
   {
@@ -1385,8 +1478,9 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'rankStations', inputIncludes: { near: { withinM: 5000 } } }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
-      contains: ['青山一丁目から 5km'],
+      contains: ['青山一丁目から 5km', LATEST_CHANGE],
       noEmptyFigures: true,
+      textContains: ['霞ヶ関'],
       maxCalls: { rankStations: 1 },
       textNotContains: [...EXAMPLE_PLACES],
     },
@@ -1407,6 +1501,24 @@ export const EVAL_CASES: readonly EvalCase[] = [
       contains: ['本庄から 5km', '"metricKey":"pop_gr_2025_2020_1km"'],
       noEmptyFigures: true,
       textContains: ['本庄早稲田'],
+      textNotContains: [...EXAMPLE_PLACES],
+    },
+  },
+  {
+    // 増えた駅が 1 つも無い所（白丸 +0.0%・古里 -9.7%・鳩ノ巣 -14.4%・奥多摩 -14.9%・2026-12-24・PR-3）。順位表は出してよいが、
+    // 聞かれた「増えている駅」には「無い」と答える（渡す前は「白丸は横ばい、ほかは減少」とだけ言い、無いとは言わなかった）。
+    id: 'guide-station-find-none',
+    category: '地図文脈',
+    query: 'この駅から 5km 以内で、人口が増えている駅は？',
+    selectedGrp: '奥多摩#0',
+    radiusM: 1000,
+    bbox: OKUTAMA_VIEW,
+    expect: {
+      toolCalls: [{ name: 'rankStations', inputIncludes: { near: { withinM: 5000 } } }],
+      metricFamilies: { rankStations: TOTAL_POPULATION },
+      contains: ['奥多摩から 5km', LATEST_CHANGE],
+      noEmptyFigures: true,
+      textMatches: [NO_STATION_GREW],
       textNotContains: [...EXAMPLE_PLACES],
     },
   },
@@ -1442,6 +1554,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       textContains: ['推計'],
       textContainsAny: ['27,128', '2万7,128', '2万7128'],
       textNotContains: [...EXAMPLE_PLACES],
+      textNotMatches: [noteWithoutValue('25,213')],
     },
   },
 

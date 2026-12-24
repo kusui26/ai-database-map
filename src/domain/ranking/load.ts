@@ -12,7 +12,7 @@ import { type Order, type RankingResponse, type RankSort } from '@/shared/api'
 import { requireEntry } from '@/shared/catalog'
 import { storedBoundsOf, type ValueBounds } from '@/domain/metrics/bounds'
 import { companionNotes, companionOf } from '@/domain/metrics/companions'
-import { rankingNoticeOf } from './notice'
+import { rankingNoticeOf, referenceNoticeOf } from './notice'
 import { buildRanking, type RankingOptions } from './presenter'
 
 /**
@@ -26,6 +26,17 @@ export type RankingPage = {
   readonly excludeLowN: boolean
   readonly bounds?: ValueBounds
   readonly sort?: RankSort
+}
+
+type StationValues = Awaited<ReturnType<typeof datasetRows>>
+
+/** フラグの立っている駅。 */
+function flaggedIn(
+  values: StationValues,
+  grps: readonly string[],
+  flagKey: string,
+): ReadonlySet<string> {
+  return new Set(grps.filter((grp) => values[grp]?.[flagKey] === 1))
 }
 
 /** 範囲の無い取り方（値の順・範囲なし）。 */
@@ -45,12 +56,10 @@ async function rowExtrasOf(
   if (keys.length === 0 || rows.length === 0) return {}
   const grps = rows.map((row) => row.grp)
   const values = await datasetRows(grps, keys)
-  const noticed = (flagKey: string): Set<string> =>
-    new Set(grps.filter((grp) => values[grp]?.[flagKey] === 1))
   return {
     ...(notice === null
       ? {}
-      : { notice: { noticeJa: notice.noticeJa, grps: noticed(notice.flagKey) } }),
+      : { notice: { noticeJa: notice.noticeJa, grps: flaggedIn(values, grps, notice.flagKey) } }),
     ...(companion === null ? {} : { notes: companionNotes(companion, values) }),
   }
 }
@@ -79,4 +88,23 @@ export async function loadRanking(
     sort,
     outOfBounds,
   })
+}
+
+/**
+ * AI に返す順位：2025 年の人口が参考値の駅の行に、注意の印を付ける（`referenceNoticeOf`・2026-12-24・261222 PR-3）。画面と共通 API の
+ * 順位は変えない。印を持たない指標は引かず、印のある駅が無ければ元のまま返す。
+ */
+export async function withReferenceMarks(response: RankingResponse): Promise<RankingResponse> {
+  const notice = referenceNoticeOf(requireEntry(response.metric.key))
+  const grps = response.rows.map(({ grp }) => grp)
+  if (notice === null || grps.length === 0) return response
+  const marked = flaggedIn(await datasetRows(grps, [notice.flagKey]), grps, notice.flagKey)
+  if (marked.size === 0) return response
+  return {
+    ...response,
+    noticeJa: notice.noticeJa,
+    rows: response.rows.map((row) =>
+      marked.has(row.grp) ? { ...row, noticed: true as const } : row,
+    ),
+  }
 }

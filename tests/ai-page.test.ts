@@ -54,6 +54,14 @@ describe('導入ページ /ai', () => {
     expect(PAGE).toContain('openGraph:')
   })
 
+  it('データの列の数はカタログから出す（指標を足しても、書いた数が古くならない）', () => {
+    for (const source of [PAGE, readFileSync(OG_PATH, 'utf-8')]) {
+      const code = codeWithoutComments(source)
+      expect(code).toContain("formatNumber(catalog.columnCount, 'int')")
+      expect(code).not.toMatch(/\d[\d,]* (列|columns)/)
+    }
+  })
+
   it('OG 画像に日本語を入れない（Satori の既定フォントが豆腐にする）', () => {
     const drawn = codeWithoutComments(readFileSync(OG_PATH, 'utf-8'))
     expect(drawn).not.toMatch(/[぀-ヿ一-鿿]/)

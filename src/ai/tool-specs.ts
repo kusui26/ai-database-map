@@ -13,7 +13,7 @@
  */
 
 import { z } from 'zod'
-import { categorySchema, getEntry, requireEntry } from '@/shared/catalog'
+import { categorySchema, requireEntry } from '@/shared/catalog'
 import {
   distanceLabel,
   NEAR_MAX_RADIUS_M,
@@ -54,6 +54,7 @@ import {
   mapQuerySchema,
   signMapToken,
 } from './map-report/token'
+import { formatWithUnit } from '@/shared/format'
 import { mapActionSchema } from '@/shared/protocol'
 import {
   DATASET_MAX_VALUE_COLUMNS,
@@ -97,9 +98,10 @@ import {
 } from '@/db/queries'
 import { loadStationDetail } from '@/domain/stations/load'
 import { AGE_STRUCTURE_READING_JA } from '@/domain/stations/age-structure'
+import { seriesAt } from '@/domain/stations/series'
 import { CONDO_KEYS, condoRankingReadingJa, condoReadingJa } from '@/domain/stations/condo'
 import { loadStationProfile } from '@/domain/profile/load'
-import { loadRanking } from '@/domain/ranking/load'
+import { loadRanking, withReferenceMarks } from '@/domain/ranking/load'
 import { buildGrowth } from '@/domain/growth/presenter'
 import { hazardPointAt } from '@/lib/hazard/point-source'
 import {
@@ -117,7 +119,21 @@ import { type StationDetailEffect, type ToolEffect } from './types'
 import { panelsForStationDetail, summarizePanels } from './assemble'
 import { metricsCatalogDigest } from './catalog-digest'
 import { resolveMetricKey, type MetricResolution } from './metric-resolver'
+import {
+  provisionalFigureReadingJa,
+  provisionalOfKey,
+  provisionalValueGuideJa,
+} from './provisional-guide'
+import { noneChangedJa, topStationJa, type RankAsked } from './ranking-lead'
 import { rankRangeOf } from './ranking-range'
+import {
+  aroundJa,
+  baseMetricLabel,
+  DEFAULT_RANKING_KEY,
+  DEFAULT_SCATTER_X,
+  periodOf,
+} from '@/domain/metrics'
+import { isAboutOneStation, provisionalNoteJa } from '@/domain/metrics/provisional'
 import { labelsOfOperators } from '@/domain/operators'
 import { areaEcho, areaFilter, type ResolvedArea } from '@/domain/area'
 import { displayOperators, placeLabel } from '@/domain/scope'
@@ -214,11 +230,14 @@ const DISTANCE_NOTE_JA =
  * （2026-10-08 L3・計画書 §6.8.6）、「このあたり」（`inMapView`）ではこの範囲で駅を絞る（2026-10-09 B3）。
  * `selectedPoint`＝地図で選んだ地点と地図の半径（アプリのチャットの、地点を選んでいる回だけ・MCP には無い）。エリアの要約の
  * 「選んだ地点」（`getAreaSummary` の `areas[].here`）は、この地点から円を描く（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）。
+ * `futureOnly`＝質問がこれからの人口だけを聞いているか（アプリのチャットだけ・MCP は質問を受け取らない）。真の回は、駅の詳細とエリアの
+ * 要約に、2025 年の人口の断りの添え方を載せない（2026-12-24・`future-question.ts`）。
  */
 export type ToolRunContext = {
   readonly origin: string
   readonly viewport?: Viewport | null
   readonly selectedPoint?: SelectedPoint | null
+  readonly futureOnly?: boolean
 }
 
 /** `run` の返り値：副産物（順序どおり）と、LLM に見せる要約。 */
@@ -872,14 +891,19 @@ function radiusForLlm(category: Category | undefined, resolved: RadiusM): { radi
   return category === 'condo' ? {} : { radius: resolved }
 }
 
-/** 読み方（年齢別の人口の図を出した回・中古マンションの回だけ）。ほかの回には添えない。 */
+/** 読み方（人口のタブの回・中古マンションの回だけ）。ほかの回には添えない。 */
 function readingForLlm(
   station: StationRow,
   category: Category | undefined,
   effect: StationDetailEffect,
+  futureOnly: boolean,
 ): { reading?: string } {
   if (category === 'condo') return { reading: condoReadingJa(station.label, effect.detail) }
-  return showsAgeStructure(effect) ? { reading: AGE_STRUCTURE_READING_JA } : {}
+  const reading = [
+    showsPopulation(effect) && !futureOnly ? provisionalPopulationGuideJa(effect) : '',
+    showsAgeStructure(effect) ? AGE_STRUCTURE_READING_JA : '',
+  ].join('')
+  return reading === '' ? {} : { reading }
 }
 
 /**
@@ -891,6 +915,7 @@ function stationDetailForLlm(
   resolved: RadiusM,
   category: Category | undefined,
   effect: StationDetailEffect,
+  futureOnly: boolean,
 ) {
   return {
     grp: station.grp,
@@ -900,26 +925,70 @@ function stationDetailForLlm(
     ...radiusForLlm(category, resolved),
     category: category ?? 'passenger',
     summary: summarizePanels(panelsForStationDetail(effect)),
-    ...readingForLlm(station, category, effect),
+    ...readingForLlm(station, category, effect, futureOnly),
   }
 }
 
-/** 人口タブ（年齢別の人口の図を含む）を出したか。読み方（`reading`）を添えるのはそのときだけ。 */
+/** 人口タブを出したか（人口の推移・年齢別の人口・増減率の表）。 */
+function showsPopulation(effect: StationDetailEffect): boolean {
+  return effect.category === 'population' || effect.category === 'population_forecast'
+}
+
+/** 人口タブに、年齢別の人口の図があるか。 */
 function showsAgeStructure(effect: StationDetailEffect): boolean {
-  const population = effect.category === 'population' || effect.category === 'population_forecast'
-  return population && effect.detail.ageStructure !== null
+  return showsPopulation(effect) && effect.detail.ageStructure !== null
+}
+
+/** 参考値の駅の断り（「この駅の周りは…」）には駅名を付ける——2 駅を比べる答えで、どの駅のことか分からなくなる。ほかの駅は無し。 */
+function stationOfJa(labelJa: string, noteJa: string): { ofJa?: string } {
+  return isAboutOneStation(noteJa) ? { ofJa: `${labelJa}の周りの` } : {}
+}
+
+/** 出した半径の人口に、割り振って作った年（2025 年）の値があれば、その添え方（無ければ空）。参考値の駅は、参考値であることまで。 */
+function provisionalPopulationGuideJa(effect: StationDetailEffect): string {
+  const { label } = effect.detail.station
+  const series = seriesAt(effect.detail, 'pop', effect.radiusM)
+  const guides = (series?.points ?? []).flatMap(({ key, value, flagged }) => {
+    const provisional = value === null ? null : provisionalOfKey(key)
+    const noteJa = provisionalNoteJa(requireEntry(key), flagged)
+    if (provisional === null || noteJa === null) return []
+    const valueJa = formatWithUnit(value, 'int', series?.unit ?? null)
+    const target = { valueJa, ...stationOfJa(label, noteJa) }
+    return [provisionalValueGuideJa({ ...provisional, noteJa }, target)]
+  })
+  return guides.join('')
 }
 
 /** プロフィールの 1 項目 → LLM 向け（値と位置は整形済みの文字列のまま・順位を作らせない）。 */
-function profileItemForLlm(item: StationProfile['sections'][number]['items'][number]) {
+function profileItemForLlm(profile: StationProfile, item: ProfileItem) {
   return {
     name: item.labelJa,
     when: item.periodJa,
     value: item.valueJa,
     ...(item.flagged ? { flagged: true as const } : {}),
     ...(item.positions.length > 0 ? { positions: item.positions.map((each) => each.labelJa) } : {}),
-    ...(item.noteJa === null ? {} : { note: item.noteJa }),
+    ...profileNoteForLlm(profile, item),
   }
+}
+
+type ProfileItem = StationProfile['sections'][number]['items'][number]
+
+/**
+ * 項目の注記。割り振って作った 2025 年の人口には、答えへの添え方を続ける——答え方（`answerGuide`）の先頭に置くと、「どんなエリア？」の
+ * 答えが、聞かれていない人口の数を毎回言うようになった（2026-12-24）。値の横なら、数を書いた回だけ添える。作り方の注記は人口の数の行だけに
+ * ある（増減の行には無い・`domain/profile/build.ts`）ので、注記のある行だけを見ればよい。性格の目安の根拠はいつも 1km圏の人口なので、
+ * ほかの半径のプロフィールでは、その数も同じだと言う。
+ */
+function profileNoteForLlm(profile: StationProfile, item: ProfileItem): { note?: string } {
+  const { station, character, radiusM } = profile
+  const { key, noteJa } = item
+  if (noteJa === null) return {}
+  const provisional = provisionalOfKey(key)
+  if (provisional === null) return { note: noteJa }
+  const basisJa = radiusM === character.radiusM ? '' : '・性格の目安の根拠の人口'
+  // 添える文字は注記の文のまま（参考値の駅なら「…参考値」まで入る）
+  const target = { valueJa: `${item.valueJa}${basisJa}`, ...stationOfJa(station.label, noteJa) }
+  return { note: `${noteJa}${provisionalValueGuideJa({ ...provisional, noteJa }, target)}` }
 }
 
 /** 災害の要約 → LLM 向け（事前計算・「もし起きたら」・「安全」と言わない）。 */
@@ -967,7 +1036,7 @@ function stationProfileForLlm(profile: StationProfile, radiusNote: string | null
     positionsLegend: profile.positionsLegendJa,
     sections: profile.sections.map((section) => ({
       title: section.titleJa,
-      items: section.items.map(profileItemForLlm),
+      items: section.items.map((item) => profileItemForLlm(profile, item)),
     })),
     hazard: profileHazardForLlm(profile.hazard),
     notCovered: profile.notCoveredJa,
@@ -1039,34 +1108,67 @@ function condoExampleJa(response: RankingResponse): string | null {
   return `${top.name} ${top.formatted} ${response.metric.unit ?? ''}（${top.noteJa}）`
 }
 
+/** 図に使う指標（key と、答えでの呼び名）。 */
+type FigureMetric = { readonly key: string; readonly metricJa: string }
+
 /**
- * 作り方の断り（割り振って作った 2025 年の人口・増減率を使う順位と散布だけ・2026-12-23・計画 261222 §8）。文はカタログのまま。
+ * 作り方の断りの添え方（割り振って作った 2025 年の人口・増減率を使う順位と散布だけ・2026-12-23・計画 261222 §8）。文はカタログのまま。
  * ほかの順位と散布の返却は以前と同じ。
  */
-function provisionalReading(keys: readonly string[]): { reading?: string } {
-  const notes = new Set(keys.flatMap((key) => getEntry(key)?.provisionalJa ?? []))
-  return notes.size === 0 ? {} : { reading: [...notes].join('') }
+function provisionalReadingJa(metrics: readonly FigureMetric[]): string {
+  const [first] = metrics.flatMap(({ key, metricJa }) => {
+    const provisional = provisionalOfKey(key)
+    if (provisional === null) return []
+    const periodJa = periodOf(requireEntry(key))
+    return [provisionalFigureReadingJa(provisional, { metricJa, periodJa })]
+  })
+  return first ?? ''
+}
+
+/** 指標の呼び名（「1km圏の人口増減率」・期間は付けない）。半径を言わないと、市区町村の値と読める（独立した点検）。 */
+function metricNameJa(key: string): string {
+  const entry = requireEntry(key)
+  return `${aroundJa(entry)}${baseMetricLabel(entry.baseMetric)}`
+}
+
+/** 散布の 2 軸の呼び名。2 つの期間の同じ指標（同じ半径）を比べる回は同じ名前になるので、「横軸の」「縦軸の」を付ける。 */
+function axisMetrics(xKey: string, yKey: string): readonly FigureMetric[] {
+  const [x, y] = [metricNameJa(xKey), metricNameJa(yKey)]
+  const [ofX, ofY] = x === y ? ['横軸の', '縦軸の'] : ['', '']
+  return [
+    { key: xKey, metricJa: `${ofX}${x}` },
+    { key: yKey, metricJa: `${ofY}${y}` },
+  ]
+}
+
+/** 人口の順位の読み方：答えの最初の 1 文（頼まれた向きの駅が無いこと・終わりの 1 文も渡す順位なら、いちばんの駅）と、終わりの 1 文。 */
+function populationReadingJa(response: RankingResponse, asked: RankAsked): string {
+  const { key } = response.metric
+  const madeJa = provisionalReadingJa([{ key, metricJa: metricNameJa(key) }])
+  const topJa = madeJa === '' ? '' : topStationJa(response, asked)
+  return `${noneChangedJa(response, asked) || topJa}${madeJa}`
 }
 
 /**
  * 答えるときの読み方（関係する順位だけ・2026-12-12・PR-5・計画 §7.1）：70㎡換算の順位は値の読み方（物件の価格ではない・件数と
- * 平均築年数を先頭の行の例で添える・安い順は築年数に触れる）、起点で絞った順位は距離の読み方（直線距離・所要時間ではない）。
- * ほかの順位の返却は以前と同じ。
+ * 平均築年数を先頭の行の例で添える・安い順は築年数に触れる）、起点で絞った順位は距離の読み方（直線距離・所要時間ではない）、
+ * 増減率で頼まれた向きの駅が無い順位はそのこと、2025 年の人口の順位は、いちばんの駅と、いつの値か・作り方（答えの最初と終わりの
+ * 1 文ずつ・2026-12-24・261222 PR-3・`ranking-lead.ts`・`provisional-guide.ts`）。ほかの順位の返却は以前と同じ。
  */
 function rankingReadingForLlm(
   response: RankingResponse,
-  dir: 'asc' | 'desc',
+  asked: RankAsked,
 ): {
   reading?: string
   distanceNote?: string
 } {
-  const cheapFirst = dir === 'asc' && response.sort !== 'distance'
+  const cheapFirst = asked.order === 'asc' && response.sort !== 'distance'
   const condo = { exampleJa: condoExampleJa(response), cheapFirst }
   const { key } = response.metric
+  const reading =
+    key === CONDO_KEYS.price ? condoRankingReadingJa(condo) : populationReadingJa(response, asked)
   return {
-    ...(key === CONDO_KEYS.price
-      ? { reading: condoRankingReadingJa(condo) }
-      : provisionalReading([key])),
+    ...(reading === '' ? {} : { reading }),
     ...(response.near === null ? {} : { distanceNote: DISTANCE_NOTE_JA }),
   }
 }
@@ -1075,7 +1177,7 @@ function rankingReadingForLlm(
 function rankingForLlm(
   resolvedKey: string,
   note: string | undefined,
-  dir: 'asc' | 'desc',
+  asked: RankAsked,
   response: RankingResponse,
   nameNotes: readonly string[],
 ) {
@@ -1090,7 +1192,7 @@ function rankingForLlm(
     operators: displayOperators(response.operators, response.operatorLabels),
     routes: routeNamesForLlm(response),
     routeTypes: response.routeTypes.map(routeTypeLabel),
-    ...orderForLlm(dir, response),
+    ...orderForLlm(asked.order, response),
     ...rangeForLlm(response),
     total: response.total,
     rows: shownRows(response).map((row) => ({
@@ -1103,7 +1205,7 @@ function rankingForLlm(
       ...(row.noticed === true ? { noticed: true } : {}),
     })),
     ...noticeForLlm(response),
-    ...rankingReadingForLlm(response, dir),
+    ...rankingReadingForLlm(response, asked),
   }
 }
 
@@ -1115,6 +1217,7 @@ function growthForLlm(
   response: GrowthResponse,
   nameNotes: readonly string[],
 ) {
+  const reading = provisionalReadingJa(axisMetrics(xKey, yKey))
   return {
     x: response.x.labelJa,
     y: response.y.labelJa,
@@ -1129,7 +1232,7 @@ function growthForLlm(
     pointCount: response.points.length,
     clusterCount: response.clusterCount,
     excludedLowN: response.excludedLowN,
-    ...provisionalReading([xKey, yKey]),
+    ...(reading === '' ? {} : { reading }),
   }
 }
 
@@ -1383,7 +1486,7 @@ export const TOOL_SPECS = {
       '多数の駅 × 複数指標のデータセット（CSV）を 1 回で作り、短命のダウンロード URL を返す。' +
       '複数駅の比較・スコアリング・相関などの分析は getStationDetail の繰り返しではなくこれを使い、CSV をローカル（pandas 等）で分析する。' +
       'stations（listStations と同じセレクタ）か grps のどちらか一方で対象を指定。' +
-      `metrics はカタログキー（例 pop_2020_1km）でも指標ファミリ（例 pop, pop_gr, lp_med, rate_covid）でもよく、ファミリは radiusM / years で確定（既定 1km・直近。値列は最大 ${DATASET_MAX_VALUE_COLUMNS}）。` +
+      `metrics はカタログキー（例 pop_2025_1km）でも指標ファミリ（例 pop, pop_gr, lp_med, rate_covid）でもよく、ファミリは radiusM / years で確定（既定 1km・直近。値列は最大 ${DATASET_MAX_VALUE_COLUMNS}）。` +
       '値列の信頼性フラグ列（1=注意）は自動で同伴する。includeHazard: true で駅別ハザードサマリ（事前計算・順序尺度）を hazard_ 接頭辞の列として結合できる（線形加点しない・meta の limitations を読む）。' +
       '応答は列スキーマ・先頭 5 行・注意だけで、値は url の CSV に、列の意味・単位・出典は meta_url にある。URL の有効期限は約 24 時間。',
     inputSchema: z.object({
@@ -1680,11 +1783,10 @@ export const TOOL_SPECS = {
         .describe('集約半径(m): 500/1000/2000/5000/10000/20000。省略時 1000'),
     }),
     errorFallbackJa: '駅詳細の取得に失敗しました',
-    run: async ({
-      grp,
-      category,
-      radiusM,
-    }): Promise<ToolRunResult<{ error: string } | ReturnType<typeof stationDetailForLlm>>> => {
+    run: async (
+      { grp, category, radiusM },
+      { futureOnly = false },
+    ): Promise<ToolRunResult<{ error: string } | ReturnType<typeof stationDetailForLlm>>> => {
       // 共通 API（/api/stations/[grp]）と同じ組み立て——画面の駅詳細と同じ系列・年齢別の人口を読む。
       const detail = await loadStationDetail(grp)
       if (detail === null) return pure({ error: `駅が見つかりません: ${grp}` })
@@ -1698,7 +1800,7 @@ export const TOOL_SPECS = {
       }
       return {
         effects: [effect],
-        forLlm: stationDetailForLlm(station, resolved, category, effect),
+        forLlm: stationDetailForLlm(station, resolved, category, effect, futureOnly),
       }
     },
   }),
@@ -1766,13 +1868,16 @@ export const TOOL_SPECS = {
   rankStations: defineSpec({
     name: 'rankStations',
     description:
-      '指標で駅を並べ替え上位/下位を返す。metric はカタログキー（pop_gr_2020_2015_1km）でも指標ファミリ（pop_gr）でもよく、ファミリなら radiusM / year で確定する（未指定は 1km・直近5年）。prefectures 未指定は全国、operators 未指定は全社、routes/routeTypes 未指定は全路線。' +
+      `指標で駅を並べ替え上位/下位を返す。metric はカタログキー（${DEFAULT_RANKING_KEY}）でも指標ファミリ（pop_gr）でもよく、` +
+      'ファミリなら radiusM / year で確定する（未指定は 1km・直近5年）。prefectures 未指定は全国、operators 未指定は全社、routes/routeTypes 未指定は全路線。' +
       '「横浜市で」は municipality、「竹橋から 5km 範囲で」は near（radiusM ではない）、範囲は bbox で絞れる（条件は AND）。' +
       '会社・路線・市区町村・起点の駅の名前はサーバが解決する（決まらなければ図を作らずに候補を返す）。該当が 0 件のときも図は作らない。',
     inputSchema: z.object({
       metric: z
         .string()
-        .describe('カタログキー（例 pop_gr_2020_2015_1km）または指標ファミリ（例 pop_gr, lp_gr）'),
+        .describe(
+          `カタログキー（例 ${DEFAULT_RANKING_KEY}）または指標ファミリ（例 pop_gr, lp_gr）`,
+        ),
       radiusM: z
         .number()
         .optional()
@@ -1849,8 +1954,8 @@ export const TOOL_SPECS = {
         forLlm: rankingForLlm(
           resolved.key,
           resolutionNote(resolved.note),
-          dir,
-          response,
+          { order: dir, excludeLowN: exclude },
+          await withReferenceMarks(response),
           filters.nameNotes,
         ),
       }
@@ -1867,7 +1972,7 @@ export const TOOL_SPECS = {
     inputSchema: z.object({
       x: z
         .string()
-        .describe('x 軸のカタログキーまたは指標ファミリ。例: pop_gr, pop_gr_2020_2015_2km'),
+        .describe(`x 軸のカタログキーまたは指標ファミリ。例: pop_gr, ${DEFAULT_SCATTER_X}`),
       y: z.string().describe('y 軸のカタログキーまたは指標ファミリ。例: rate_covid, lp_gr'),
       radiusM: z
         .number()

@@ -2,11 +2,13 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { baseMetricDetail } from '@/ai/catalog-digest'
+import { resolveDatasetColumns } from '@/ai/dataset/columns'
 import { MCP_TOOL_CONFIGS } from '@/ai/mcp-tools'
 import { TOOL_SPEC_NAMES } from '@/ai/tool-specs'
 import { FUTURE_LEAD_YEAR } from '@/domain/area-summary/totals'
 import { PROFILE_SECTIONS } from '@/domain/profile/items'
-import { entries } from '@/shared/catalog'
+import { DEFAULT_RANKING_KEY } from '@/domain/metrics'
+import { entries, requireEntry } from '@/shared/catalog'
 
 /**
  * **Claude Code プラグイン**（`docs/260828_research_claude_auth.md` §4.5 PR-3）。
@@ -307,6 +309,83 @@ describe('人口の年齢（計画書 261122 PR-4）', () => {
     expect(aging).toBeDefined()
     const description = frontmatterOf(`${ROOT}/skills/station/SKILL.md`)['description'] ?? ''
     expect(description).toContain(aging?.labelJa ?? '高齢化率')
+  })
+})
+
+describe('2025 年の人口（計画書 261222 PR-3・0.8.29）', () => {
+  const read = (path: string): string => readFileSync(`${ROOT}/skills/${path}`, 'utf-8')
+  const metrics = read('station-analysis/references/metrics.md')
+  const csv = read('analyze-csv/SKILL.md')
+
+  it('例に出す人口の増減率のキーは、いちばん新しい年の組（モデルは例の年をそのまま写す）', () => {
+    for (const { path, text } of skillMarkdowns().filter(
+      (each) => !each.path.endsWith('CHANGELOG.md'),
+    )) {
+      for (const key of fullKeysIn(text).filter((each) => /^pop_gr_\d{4}_/.test(each))) {
+        expect(key, path).toMatch(/^pop_gr_2025_2020_/)
+      }
+    }
+    expect(fullKeysIn(read('station-analysis/SKILL.md'))).toContain(DEFAULT_RANKING_KEY)
+    expect(fullKeysIn(metrics)).toContain(DEFAULT_RANKING_KEY)
+  })
+
+  it('駅の周りの 2025 年は当サイトで割り振った値だと言い、推計・公表値と区別する', () => {
+    for (const text of [read('station-analysis/SKILL.md'), metrics]) {
+      expect(text).toContain('国勢調査の小地域の人口を当サイトで割り振った値')
+      expect(text).toContain('推計')
+      expect(text).toContain('市区町村・都道府県の全体は公表値')
+    }
+    expect(csv).toContain(requireEntry('pop_2025_1km').provisionalJa)
+  })
+
+  // 「作り方を 1 回言う」と書くだけでは、黄金テストの 8 回中 3 回しか書かなかった。そのまま使う 1 文は書かれる（0.8.28 の限界の文と同じ）
+  it('人口を使う方法論は、限界に「そのまま使う 1 文」を持つ（型の⑧にも同じ文）', () => {
+    const sentence =
+      '「2025年の人口は、国勢調査の小地域の人口を AI Database Map が割り振った値（国の公表値ではない）」'
+    for (const skill of [
+      'station-analysis',
+      'station-recommendation',
+      'market-analysis',
+      'transport-planning',
+    ]) {
+      const text = read(`${skill}/SKILL.md`)
+      const [before = ''] = text.split(sentence)
+      expect(text, skill).toContain(sentence)
+      expect(before, skill).toMatch(/\*\*この推奨文(?:も|を)そのまま\*\*使う：\s*$/)
+    }
+  })
+
+  it('参考値の印は、2025 年の pop を頼んだときだけ CSV に付く（pop_gr だけでは付かない——文書もそう言う）', () => {
+    const columnsOf = (metric: string): readonly string[] => {
+      const resolved = resolveDatasetColumns([metric], 1000, undefined)
+      return resolved.ok ? resolved.columns.map(({ key }) => key) : []
+    }
+    expect(columnsOf('pop')).toContain('pop_pooled_2025_1km')
+    expect(columnsOf('pop_gr')).not.toContain('pop_pooled_2025_1km')
+    expect(metrics).toContain('増減率 `pop_gr` だけの')
+  })
+
+  it('フラグは 2 種類（除外の flag・注意だけの noticeFlag）を列メタで見分け、注意だけの行は除外しない', () => {
+    expect(csv).toContain('`noticeFlag`＝注意だけ。値は使えるので**除外せず**')
+    expect(csv).toContain('`flag` も 1 の行は、そちらに従う')
+    // meta.json の値の列は、除外と注意が同じフラグでも両方の名前を持つ（見分けは、フラグの列の noticeOnly）
+    expect(csv).toContain('注意だけのフラグの列に `noticeOnly: true` が付く')
+    expect(metrics).toContain('meta.json では、そのフラグの列に `noticeOnly: true`')
+    // 名前の形では見分けられない（`flag_covid` は注意だけ・`flag_covid_lown` は除外）
+    expect(csv).not.toContain('フラグ列（`flag_*`')
+  })
+
+  it('カタログの注意だけのフラグは、どれも指標の規約に書いてある（足したら、ここで落ちる）', () => {
+    const noticeOnly = entries.flatMap(({ noticeFlagKey, reliabilityFlagKey }) =>
+      noticeFlagKey === null || noticeFlagKey === reliabilityFlagKey ? [] : [noticeFlagKey],
+    )
+    // 半径を除いた名前（`pop_pooled_2025`・`pop_ageunk_2020`・`flag_covid`・`inc_city_only`）
+    const names = [...new Set(noticeOnly.map((key) => key.replace(/_(500m|\d+km)$/, '')))]
+    expect(names.length).toBeGreaterThanOrEqual(4)
+    for (const name of names) {
+      const family = name.replace(/_\d{4}$/, '')
+      expect(metrics.includes(`\`${name}`) || metrics.includes(`\`${family}_{年}`), name).toBe(true)
+    }
   })
 })
 

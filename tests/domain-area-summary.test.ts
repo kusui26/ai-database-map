@@ -359,6 +359,14 @@ describe('沿線と駅から N m の区域の値（作り方を名乗る）', ()
       `東急東横線の沿線（駅から 1km）：${PROVISIONAL_JA}`,
       `竹橋から 5km：${PROVISIONAL_JA}この駅の周りは町の番号や区切りが変わったため、参考値です。`,
     ])
+    // どちらも参考値の駅でも、「この駅の周りは」がどの駅のことかを言う（2026-12-24）。印の無いエリアどうしなら名前は付けない
+    const other = { ...summary, labelJa: '草加から 5km' }
+    expect(compareAreas([summary, other])?.notesJa[0]).toBe(
+      `竹橋から 5km・草加から 5km：${PROVISIONAL_JA}この駅の周りは町の番号や区切りが変わったため、参考値です。`,
+    )
+    expect(compareAreas([toyoko, { ...toyoko, labelJa: '田園都市線' }])?.notesJa[0]).toBe(
+      PROVISIONAL_JA,
+    )
   })
 
   it('2020 年に人のいなかった駅の円（双葉の形）：人口は 2025 年を出し、推計と年齢は「0 人」と言わずに外す', () => {

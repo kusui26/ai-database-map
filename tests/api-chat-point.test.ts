@@ -8,6 +8,7 @@
  * - 地点の周りの値（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）：地点を選んでいる回だけ、エリアの要約に「選んだ地点」
  *   （`here`）を見せ、地点の節にその使い方の 1 行を足す。駅を名前で聞く問い・住所の問いの回は見せない（型も節も前のまま）。
  *   here の円は、その回の地点と同送された地図の半径から描く
+ * - これからの人口だけを聞く回は、そのことも道具に渡す（`futureOnly`・2026-12-24・261222 PR-3・判定は `tests/future-question.test.ts`）
  *
  * モデルは `MockLanguageModelV3`、データベースは `@/db/queries` の関数だけ、道具の中身は名前と答え方を返すだけに差し替える
  * （見たいのはルートの配線で、道具の中身ではない）。
@@ -389,6 +390,38 @@ describe('地点の周りの値（エリアの要約の「選んだ地点」・2
     ])
     await ask('横浜市港北区下田町3丁目の周り1kmの人口は？', { selectedPoint: POINT, radiusM: 1000 })
     expect(contexts.last).toMatchObject({ selectedPoint: null })
+  })
+})
+
+describe('これからの人口だけを聞く問い（futureOnly・2026-12-24・261222 PR-3）', () => {
+  it.each([
+    ['この場所の周りの人口は、2050年までにどうなる？', true],
+    ['この場所の周りの人口は？', false],
+    ['この場所の周りの、いまの人口と 2050年の人口は？', false],
+  ])('「%s」→ 道具に渡すのは %s', async (question, futureOnly) => {
+    current.model = modelAnswering([
+      toolCallStep('getAreaSummary', { areas: [{ here: true }] }),
+      textStep('答えました。'),
+    ])
+    await ask(question, { selectedPoint: POINT, radiusM: 1000 })
+    expect(contexts.last).toMatchObject({ futureOnly, selectedPoint: { radiusM: 1000 } })
+  })
+
+  it.each([
+    ['この場所の周りの人口は？', '2050年にはどうなる？', true],
+    ['この場所の周りの人口は、2050年にはどうなる？', 'いまの人口は？', false],
+  ])('続けて聞いた回は、最後の問いで決める：「%s」→「%s」', async (first, last, futureOnly) => {
+    current.model = modelAnswering([
+      toolCallStep('getAreaSummary', { areas: [{ here: true }] }),
+      textStep('答えました。'),
+    ])
+    const said = (role: 'user' | 'assistant', text: string) => ({
+      role,
+      parts: [{ type: 'text', text }],
+    })
+    const messages = [said('user', first), said('assistant', '答えました。'), said('user', last)]
+    await ask(last, { messages, selectedPoint: POINT, radiusM: 1000 })
+    expect(contexts.last).toMatchObject({ futureOnly })
   })
 })
 

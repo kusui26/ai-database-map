@@ -20,6 +20,7 @@ import {
   type AreaTotalId,
 } from '@/shared/area-summary'
 import { formatNumber, MISSING } from '@/shared/format'
+import { isAboutOneStation } from '@/domain/metrics/provisional'
 import { shareJa } from './share'
 import { FUTURE_LEAD_YEAR } from './totals'
 import { percentJa, rateJa, rateOf, valueJa } from './wording'
@@ -246,7 +247,8 @@ function otherRows(summaries: readonly AreaSummary[], containers: Containers): R
 /**
  * 値のすぐ下の断り（人口の 2025 年の作り方・推計の土台が 2020 年であること）を、どのエリアのことかを添えて 1 つずつ。比べる画面は区域の
  * 値の段（と、そのすぐ下の断り）を出さないので、ここで言う（名前は表の見出しと同じ題）。同じ断りのエリアは名前を並べ、全部のエリアが
- * 同じ断りなら名前は付けない。断りの違うエリア（参考値の印のある駅など）は分ける——ほかのエリアのことに読ませない。
+ * 同じ断りなら名前は付けない。断りの違うエリア（参考値の印のある駅など）は分ける——ほかのエリアのことに読ませない。参考値の駅の断りは
+ * 「この駅の周りは」と 1 つの駅のことを言うので、全部のエリアが参考値でも名前を付ける。
  */
 function valueNotesOf(summaries: readonly AreaSummary[], id: AreaTotalId): string[] {
   const labelsByNote = summaries.reduce((map, summary) => {
@@ -254,7 +256,9 @@ function valueNotesOf(summaries: readonly AreaSummary[], id: AreaTotalId): strin
     return noteJa === null ? map : map.set(noteJa, [...(map.get(noteJa) ?? []), summary.labelJa])
   }, new Map<string, readonly string[]>())
   return [...labelsByNote].map(([noteJa, labels]) =>
-    labels.length === summaries.length ? noteJa : `${labels.join('・')}：${noteJa}`,
+    labels.length === summaries.length && !isAboutOneStation(noteJa)
+      ? noteJa
+      : `${labels.join('・')}：${noteJa}`,
   )
 }
 

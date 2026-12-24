@@ -181,12 +181,30 @@ function populationTrendPanel(
   }
 }
 
+/** 国勢調査の間隔（年）。 */
+const CENSUS_INTERVAL_YEARS = 5
+
+/**
+ * 人口増減率の表に出す年の組（`docs/261222_PLAN_population_2025_update.md` D-6・2026-12-24）：続く国勢調査の 5 年ごとの組と、
+ * 各年からいちばん新しい年への組。途中の年で終わる長い組（1995→2020年など）は出さない——2025 年が入って 15 行になり、「今まで」の組が
+ * 2 通り並んだ。順位・散布・データセットでは今までどおり選べる。並びは系列のまま（続く 5 年 → 長い組は新しい年から）。
+ */
+function shownGrowth(series: MetricSeries | undefined): MetricSeries | undefined {
+  if (series === undefined) return undefined
+  const newest = Math.max(...series.points.map((point) => point.year ?? 0))
+  const points = series.points.filter(
+    ({ year, yearBase }) =>
+      year === newest || (year ?? 0) - (yearBase ?? 0) === CENSUS_INTERVAL_YEARS,
+  )
+  return { ...series, points }
+}
+
 /**
  * 人口増減率のミニ表 Panel（選択半径の年の組・lowbase は各行 ⚠）。押すと開くに畳む（D-5）。
  * 行の無い駅（その半径に人が住んでいない駅＝500m で 29 駅など）では出さない（事業所・従業者の増減率と同じ）。
  */
 function populationGrowthTable(detail: StationDetail, radiusM: number, size: PanelSize): Panel[] {
-  const rows = growthRows(seriesAt(detail, 'pop_gr', radiusM))
+  const rows = growthRows(shownGrowth(seriesAt(detail, 'pop_gr', radiusM)))
   if (rows.length === 0) return []
   return [{ type: 'statTable', title: '人口増減率', rows, note: null, folded: true, size }]
 }

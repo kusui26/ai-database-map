@@ -262,12 +262,12 @@ const AREA_SUMMARY_HINT_JA =
 export type AreaSummaryForLlm = ReturnType<typeof areaSummaryForLlm>
 type AreaSummaryRun = ToolRunResult<AreaSummaryForLlm | ProblemsError | MetricError | HintError>
 
-/** 決まったエリアを要約する（共通 API と同じ `loadAreaSummary`）。`notes` は名前と半径の決め方。 */
+/** 決まったエリアを要約する（共通 API と同じ `loadAreaSummary`）。`notes` は名前と半径の決め方、`futureOnly` は `ToolRunContext` のもの。 */
 async function summarize(
   areas: readonly string[],
   radiusM: RadiusM,
   color: Extract<ColorChoice, { readonly ok: true }>,
-  notes: readonly string[],
+  { notes, futureOnly }: { readonly notes: readonly string[]; readonly futureOnly: boolean },
 ): Promise<AreaSummaryRun> {
   const result = await loadAreaSummary({ areas, radiusM, colorBy: color.colorBy })
   if (!result.ok) {
@@ -275,7 +275,7 @@ async function summarize(
   }
   return {
     effects: [{ kind: 'areaSummary', response: result.response }],
-    forLlm: areaSummaryForLlm(result.response, notes, color.note),
+    forLlm: areaSummaryForLlm(result.response, notes, { colorNote: color.note, futureOnly }),
   }
 }
 
@@ -304,5 +304,5 @@ export async function runAreaSummary(
   const color = colorChoiceOf(input.colorBy, radius)
   if (!color.ok) return { effects: [], forLlm: color.error }
   const notes = [...areas.notes, ...(radiusNote === null ? [] : [radiusNote])]
-  return summarize(areas.areas, radius, color, notes)
+  return summarize(areas.areas, radius, color, { notes, futureOnly: ctx.futureOnly ?? false })
 }

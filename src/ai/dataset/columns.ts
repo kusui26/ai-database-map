@@ -289,7 +289,7 @@ export function resolveDatasetColumns(
     return {
       ok: false,
       error: '指標が指定されていません',
-      hint: 'metrics にカタログキー（例 pop_2020_1km）または指標ファミリ（例 pop, lp_med）を指定してください。',
+      hint: 'metrics にカタログキー（例 pop_2025_1km）または指標ファミリ（例 pop, lp_med）を指定してください。',
       didYouMean: [],
     }
   }

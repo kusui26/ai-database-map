@@ -358,7 +358,7 @@ export const panelSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('statTable'),
     title: z.string(),
-    rows: z.array(panelStatSchema), // ラベル付き値の一覧（増減率 9 ペア等）
+    rows: z.array(panelStatSchema), // ラベル付き値の一覧（増減率の年の組など）
     note: z.string().nullable().optional(),
     /**
      * 「題（行の数）」の 1 行に畳み、押すと開く（2026-11-25・人口タブの人口増減率＝D-5）。同じ値が図にもあって、

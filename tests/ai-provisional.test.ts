@@ -3,8 +3,8 @@
  *
  * 国の 2025 年のメッシュが出るまで、2025 年の人口は国勢調査の小地域の人口を割り振った値。画面の値の下の 1 行と同じ文
  * （カタログの `provisionalJa`）を、順位と散布は `reading`、データセットは `notes` と meta.json に載せる。使わない指標の返却は
- * 以前と同じ形（知らない欄を足すと、関係の無い答えが変わる）。順位と散布の `reading` は、答えへの添え方（期間と添える文字・
- * 2026-12-24・PR-3・言葉は `tests/ai-provisional-guide.test.ts`）。
+ * 以前と同じ形（知らない欄を足すと、関係の無い答えが変わる）。順位と散布の `reading` は、答えの終わりに添える 1 文（指標・期間・
+ * 作り方・2026-12-24・PR-3・言葉は `tests/ai-provisional-guide.test.ts`）。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,9 +31,9 @@ const { GET } = await import('@/app/api/dataset/route')
 
 const CTX = { origin: 'http://localhost:3000' }
 const MADE_HOW = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。'
-/** 期間（「2020→2025年」）ごとの、順位と散布の添え方（散布は、どちらの指標の期間かも）。 */
-const readingOf = (periodJa: string, metricJa = ''): string =>
-  provisionalFigureReadingJa({ year: 2025, noteJa: MADE_HOW }, periodJa, metricJa)
+/** 期間（「2020→2025年」）と指標の呼び名ごとの、順位と散布の添え方。 */
+const readingOf = (periodJa: string, metricJa = '人口増減率'): string =>
+  provisionalFigureReadingJa({ year: 2025, noteJa: MADE_HOW }, { metricJa, periodJa })
 const KACHIDOKI: StationListItem = {
   grp: '勝どき#0',
   stationName: '勝どき',
@@ -84,14 +84,14 @@ afterEach(() => {
 })
 
 describe('順位（rankStations）', () => {
-  it('既定の年（2020→2025 年・人口も 2025 年）の順位には、いつの値かと作り方の添え方を reading に', async () => {
-    for (const [metric, periodJa] of [
-      ['pop_gr', '2020→2025年'],
-      ['pop', '2025年'],
-      ['pop_gr_2025_1995_5km', '1995→2025年'],
+  it('既定の年（2020→2025 年・人口も 2025 年）の順位には、どの指標がいつの値か・作り方を言う 1 文を reading に', async () => {
+    for (const [metric, metricJa, periodJa] of [
+      ['pop_gr', '人口増減率', '2020→2025年'],
+      ['pop', '人口', '2025年'],
+      ['pop_gr_2025_1995_5km', '人口増減率', '1995→2025年'],
     ] as const) {
       const { forLlm } = await TOOL_SPECS.rankStations.run({ metric }, CTX)
-      expect(jsonOf(forLlm).reading, metric).toBe(readingOf(periodJa))
+      expect(jsonOf(forLlm).reading, metric).toBe(readingOf(periodJa, metricJa))
     }
   })
 
@@ -115,17 +115,17 @@ describe('順位（rankStations）', () => {
       return String(jsonOf(forLlm).reading)
     }
 
-    it('そのことを先に言い、作り方の添え方を続ける', async () => {
-      const reading = await readingAt(0, {})
-      expect(reading).toMatch(
-        /^2020→2025年に人口が 0\.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で \+0\.0%）/,
+    it('答えの最初に書く 1 文（そのこと）と、終わりに添える 1 文（いつの値か・作り方）を、この順に渡す', async () => {
+      expect(await readingAt(0, {})).toBe(
+        '「人口が増えた駅」を聞かれたら、答えの最初に次の 1 文を書く：' +
+          '「2020→2025年に人口が 0.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で +0.0%）。」' +
+          readingOf('2020→2025年'),
       )
-      expect(reading.endsWith(readingOf('2020→2025年'))).toBe(true)
     })
 
     it('頼まれた向きで言う（下位なら「減った」・上位の先頭が増えていれば言わない）', async () => {
-      expect(await readingAt(0.4, { order: 'asc' })).toMatch(
-        /^2020→2025年に人口が減った駅は 1 つも/,
+      expect(await readingAt(0.4, { order: 'asc' })).toContain(
+        '：「2020→2025年に人口が減った駅は 1 つも',
       )
       expect(await readingAt(-0.4, { order: 'asc' })).toBe(readingOf('2020→2025年'))
       expect(await readingAt(0.4, { order: 'desc' })).toBe(readingOf('2020→2025年'))
@@ -155,9 +155,9 @@ describe('散布（compareGrowth）', () => {
     const figureReading = async (x: string, y: string): Promise<unknown> =>
       jsonOf((await TOOL_SPECS.compareGrowth.run({ x, y }, CTX)).forLlm).reading
     // もう片方の軸は期間が違う（コロナ前後の回復率は 2019→2022 年）ので、どちらの期間かを言う
-    expect(await figureReading('pop_gr', 'rate_covid')).toBe(readingOf('2020→2025年', '人口増減率'))
+    expect(await figureReading('pop_gr', 'rate_covid')).toBe(readingOf('2020→2025年'))
     expect(await figureReading('rate_covid', 'pop')).toBe(readingOf('2025年', '人口'))
-    expect(await figureReading('pop_gr', 'pop')).toBe(readingOf('2020→2025年', '人口増減率'))
+    expect(await figureReading('pop_gr', 'pop')).toBe(readingOf('2020→2025年'))
     expect(await figureReading('pop_gr_2020_2015_1km', 'rate_covid')).toBeUndefined()
     // 同じ指標の 2 つの期間を比べる回は、軸で言い分ける（2015→2020年の軸まで 2020→2025年と読ませない）
     expect(await figureReading('pop_gr', 'pop_gr_2020_2015_1km')).toBe(

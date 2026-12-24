@@ -4,7 +4,8 @@
  *
  * 順位表は、増えた駅が無くても「上位」を返す（奥多摩から 5km の 4 駅は、いちばん大きい白丸で +0.0%）。渡さないと、「増えている駅は？」に
  * 「白丸は横ばい、ほかは減少」と答え、聞かれた「増えている駅」が無いとは言わなかった（5 回中 5 回）。いちばん変わった駅の値だけで
- * 決まるので、サーバが言い切る（LLM に符号を数えさせない）。答えにそのまま写しても合うように、ですます で書く。
+ * 決まるので、サーバが言い切る（LLM に符号を数えさせない）。答えにそのまま写しても合うように、ですます で書く。答えに入れる文は「」の中、
+ * 指示はその前に置く（文のあとに「…を聞かれたら、最初にそう答える。」と続けると、指示ごと答えに写す回があった）。
  *
  * 事実と違わないように（独立した点検で見つけた言い過ぎを直した）：
  * - **期間を先に言う**。前の 5 年では 1 つも無くても、2020→2025年には増えている市が 67 ある（交野市）
@@ -69,8 +70,8 @@ export function noneChangedJa(
   const least = row.value === 0 ? ' 0.1% 以上' : ''
   const count = response.total + (response.outOfBoundsCount ?? 0)
   const scope = `${excludeLowN ? '⚠ を除く、' : ''}増減率のある ${count} 駅`
-  return (
-    `${periodOf(entry)}${when}${subject}が${least}${change}駅は 1 つもありません（${scope}のうち、いちばん${extreme}${row.name}で ${row.formatted}）。` +
-    `「${subject}が${change}駅」を聞かれたら、最初にそう答える。`
-  )
+  const noneJa =
+    `${periodOf(entry)}${when}${subject}が${least}${change}駅は 1 つもありません` +
+    `（${scope}のうち、いちばん${extreme}${row.name}で ${row.formatted}）。`
+  return `「${subject}が${change}駅」を聞かれたら、答えの最初に次の 1 文を書く：「${noneJa}」`
 }

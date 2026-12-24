@@ -10,7 +10,7 @@
  * だから `notContains` で機械的に落とす——**モデルの気分に任せない**。
  */
 
-import { calledEstimate, MADE_AT_POINT, NO_STATION_GREW } from './sayings'
+import { calledEstimate, madeAtPoint, NO_STATION_GREW } from './sayings'
 import { type EvalExpectation } from './score'
 
 export type EvalCase = {
@@ -1372,7 +1372,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       textContainsAny: ['5.6%', '8.8%', '53,560'],
       // 港北区の 2025 年は国の公表値。割り振った値なのは地点の周りだけだと、断りの中で言う（2026-12-24・261222 PR-3）
       textOnce: [MADE_FROM_BLOCKS],
-      textMatches: [MADE_AT_POINT],
+      textMatches: [madeAtPoint('53,560')],
     },
   },
   {

@@ -41,6 +41,10 @@ function withBounds(
   return { ...response, bounds: { min, max, labelJa: '範囲' }, outOfBoundsCount: outside }
 }
 
+/** 渡す形：条件と置き場所を先に言い、答えに入れる 1 文だけを「」に入れる（文のあとに指示を続けると、指示ごと答えに写す）。 */
+const firstSaid = (askedJa: string, sentenceJa: string): string =>
+  `「${askedJa}」を聞かれたら、答えの最初に次の 1 文を書く：「${sentenceJa}」`
+
 const TOP = { order: 'desc', excludeLowN: false } as const
 const BOTTOM = { order: 'asc', excludeLowN: false } as const
 const CHANGE = 'pop_gr_2025_2020_1km'
@@ -54,15 +58,19 @@ const OKUTAMA: Rows = [
 describe('noneChangedJa', () => {
   it('上位がどれも増えていなければ、期間・範囲・いちばん大きい駅を添えて言い切る', () => {
     expect(noneChangedJa(rankingOf(CHANGE, 'desc', OKUTAMA.slice(1)), TOP)).toBe(
-      '2020→2025年に人口が増えた駅は 1 つもありません（増減率のある 3 駅のうち、いちばん大きい古里で -9.7%）。' +
-        '「人口が増えた駅」を聞かれたら、最初にそう答える。',
+      firstSaid(
+        '人口が増えた駅',
+        '2020→2025年に人口が増えた駅は 1 つもありません（増減率のある 3 駅のうち、いちばん大きい古里で -9.7%）。',
+      ),
     )
   })
 
   it('いちばん大きい駅が +0.0% なら、「0.1% 以上増えた駅」が無いと言う（四捨五入のあとなので、数人増えていることがある）', () => {
     expect(noneChangedJa(rankingOf(CHANGE, 'desc', OKUTAMA), TOP)).toBe(
-      '2020→2025年に人口が 0.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で +0.0%）。' +
-        '「人口が増えた駅」を聞かれたら、最初にそう答える。',
+      firstSaid(
+        '人口が増えた駅',
+        '2020→2025年に人口が 0.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で +0.0%）。',
+      ),
     )
   })
 
@@ -87,7 +95,7 @@ describe('noneChangedJa', () => {
 
   it('前の 5 年の順位では、その期間のことだと言う（今の 5 年には増えていることがある・交野市）', () => {
     const past = rankingOf('pop_gr_2020_2015_1km', 'desc', [['河内森', -1.2]])
-    expect(noneChangedJa(past, TOP)).toMatch(/^2015→2020年に人口が増えた駅は 1 つもありません/)
+    expect(noneChangedJa(past, TOP)).toContain('：「2015→2020年に人口が増えた駅は 1 つもありません')
   })
 
   it('⚠ を除いた順位は、除いたあとの駅の話だと言う（除いた駅が増えていることがある：武田尾 16→20 人）', () => {
@@ -132,12 +140,13 @@ describe('noneChangedJa', () => {
       rankingOf('pop_gr_pred_2024_2050_1km', 'desc', [['奥多摩', -52.1]]),
       TOP,
     )
-    expect(future).toMatch(/^2020→2050年・R6推計で、人口が増える駅は 1 つもありません/)
-    expect(future).toContain('「人口が増える駅」を聞かれたら')
+    expect(future).toMatch(
+      /^「人口が増える駅」を聞かれたら、.+：「2020→2050年・R6推計で、人口が増える駅は 1 つもありません/,
+    )
     expect(future).not.toContain('増えた')
     const aged = rankingOf('pop65_gr_pred_2024_2050_1km', 'asc', [['豊洲', 7.8]])
     expect(noneChangedJa(aged, BOTTOM)).toMatch(
-      /^2020→2050年・R6推計で、65歳以上の人口が減る駅は 1 つもありません/,
+      /：「2020→2050年・R6推計で、65歳以上の人口が減る駅は 1 つもありません/,
     )
   })
 
@@ -145,7 +154,7 @@ describe('noneChangedJa', () => {
     const working = rankingOf('pop15_64_gr_pred_2024_2050_1km', 'desc', [['奥多摩', -60]])
     expect(noneChangedJa(working, TOP)).toMatch(/推計で、生産年齢人口が増える駅は/)
     const past = rankingOf('pop15_64_gr_2020_2015_1km', 'desc', [['奥多摩', -20]])
-    expect(noneChangedJa(past, TOP)).toMatch(/^2015→2020年に生産年齢人口が増えた駅は/)
+    expect(noneChangedJa(past, TOP)).toMatch(/：「2015→2020年に生産年齢人口が増えた駅は/)
   })
 
   it('人口の増減率のファミリは、どれも呼び名を持つ（カタログに足したら、ここで落ちる）', () => {

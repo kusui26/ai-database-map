@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { calledEstimate, MADE_AT_POINT, NO_STATION_GREW } from '@/ai/eval/sayings'
+import { calledEstimate, madeAtPoint, NO_STATION_GREW } from '@/ai/eval/sayings'
 import { type TextPattern } from '@/ai/eval/score'
 
 /** 当たるはずの文・当たらないはずの文を、1 つずつ見る。 */
@@ -102,18 +102,21 @@ describe('NO_STATION_GREW（増えた駅は 1 つも無い）', () => {
   })
 })
 
-describe('MADE_AT_POINT（割り振った値なのは地点の周りだけ）', () => {
-  it('断りの中で地点の値だと言う文だけに当たる', () => {
+describe('madeAtPoint（割り振った値なのは地点の周りだけ）', () => {
+  it('断りの中で地点の値だと言う文か、断りが地点の名前・人数のすぐ後ろにある文だけに当たる', () => {
     const made = '2025年は国勢調査の小地域の人口を当サイトで割り振った値'
     check(
-      MADE_AT_POINT,
+      madeAtPoint('53,560'),
       [
         `選んだ地点から 1km は 53,560 人、港北区は 363,598 人です（選んだ地点から 1kmの${made}）。`,
         `選んだ地点から1km圏は 53,560 人です（選んだ地点から1kmの${made}）。`,
+        `選んだ地点から 1km（${made}）の2025年の人口は53,560人で、2020年から+5.6%です。`, // 記録
+        `選んだ地点から 1km圏は 53,560 人（${made}）、港北区は 363,598 人です。`,
       ],
       [
         `選んだ地点から 1km は 53,560 人、港北区は 363,598 人です（${made}）。`,
         `選んだ地点から 1km は 53,560 人です。港北区は 363,598 人です（港北区の${made}）。`,
+        `選んだ地点から 1km は 53,560 人、港北区は 363,598 人（${made}）です。`,
         '選んだ地点から 1km は 53,560 人、港北区は 363,598 人です。',
       ],
     )

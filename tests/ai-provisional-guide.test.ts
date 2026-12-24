@@ -106,12 +106,14 @@ describe('添える文字（provisional-guide.ts）', () => {
     expect(isAboutOneStation(NOTE)).toBe(false)
   })
 
-  it('順位は、いつの値かを言う文の終わりに 1 度だけ。散布は、どちらの指標の期間かも言う', () => {
-    expect(provisionalFigureReadingJa(MADE_2025, '2020→2025年')).toBe(
-      `答えでは、いつの値か（2020→2025年）を言い、その文の「。」の前に「${CAVEAT}」と添える（1 度だけ）。`,
+  it('順位と散布は、答えの終わりに入れる 1 文そのもの：どの指標が、いつの値か・作り方（手順で渡すと、手順を答えに写す）', () => {
+    const change = { metricJa: '人口増減率', periodJa: '2020→2025年' }
+    expect(provisionalFigureReadingJa(MADE_2025, change)).toBe(
+      `答えの終わりに、次の 1 文をそのまま添える：「人口増減率は2020→2025年の値です${CAVEAT}。」`,
     )
-    expect(provisionalFigureReadingJa(MADE_2025, '2020→2025年', '人口増減率')).toContain(
-      '答えでは、人口増減率がいつの値か（2020→2025年）を言い',
+    const people = { metricJa: '縦軸の人口', periodJa: '2025年' }
+    expect(provisionalFigureReadingJa(MADE_2025, people)).toContain(
+      `：「縦軸の人口は2025年の値です${CAVEAT}。」`,
     )
   })
 })

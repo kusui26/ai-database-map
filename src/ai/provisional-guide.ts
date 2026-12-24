@@ -29,6 +29,9 @@ export type ProvisionalTarget = {
   readonly perStation?: boolean
 }
 
+/** 順位と散布の相手：指標の呼び名（「人口増減率」「横軸の人口増減率」）と、いつの値か（「2020→2025年」）。 */
+export type ProvisionalFigure = { readonly metricJa: string; readonly periodJa: string }
+
 /** 指標の key → 割り振って作った値の断り（そうでない指標・年の無い指標・知らない key は null）。 */
 export function provisionalOfKey(key: string): ProvisionalValue | null {
   const entry = getEntry(key)
@@ -54,14 +57,14 @@ export function provisionalValueGuideJa(
 }
 
 /**
- * 順位と散布の読み方。答えが駅の数を書くとは限らないので、いつの値か（`periodJa`「2020→2025年」）を言う文に添えさせる。`metricJa` は、
- * 期間の違う指標と組にする散布で、どちらの期間か（「人口増減率」——言わないと、コロナ前後の増減率まで 2020→2025 年と読める）。
+ * 順位と散布の読み方：**答えの終わりに入れる 1 文そのもの**を渡す。答えが駅の数を書くとは限らないので、どの指標がいつの値かから言う
+ * （期間の違う指標と組にする散布で、コロナ前後の増減率まで 2020→2025 年と読ませない）。手順（「いつの値かを言い、その文に…と添える」）で
+ * 渡していたあいだは、手順のほうを答えに書く回があった（「いつの値かを言い、…と添えました（1 度だけ）」・2026-12-24 17 時の確かめ）。
  */
 export function provisionalFigureReadingJa(
   { noteJa }: ProvisionalValue,
-  periodJa: string,
-  metricJa = '',
+  { metricJa, periodJa }: ProvisionalFigure,
 ): string {
-  const what = metricJa === '' ? 'いつの値か' : `${metricJa}がいつの値か`
-  return `答えでは、${what}（${periodJa}）を言い、その文の「。」の前に「${provisionalCaveatJa(noteJa)}」と添える（1 度だけ）。`
+  const sentenceJa = `${metricJa}は${periodJa}の値です${provisionalCaveatJa(noteJa)}。`
+  return `答えの終わりに、次の 1 文をそのまま添える：「${sentenceJa}」`
 }

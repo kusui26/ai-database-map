@@ -71,11 +71,18 @@ export const NO_STATION_GREW: TextPattern = {
 }
 
 /**
- * 地点と区を比べる答えで、割り振った値だと言うのが地点の人口だけ（「（選んだ地点から 1kmの2025年は…当サイトで割り振った値）」）。
- * どこの値かを言わない断りは、同じ文にある区の公表値まで「割り振った値」と読める。
+ * 地点と区を比べる答えで、割り振った値だと言うのが地点の人口だけ。どこの値かが分からない断りは、同じ文にある区の公表値まで
+ * 「割り振った値」と読める。分かる言い方は 2 つ：断りの中で地点のことだと言う（「（選んだ地点から 1kmの2025年は…割り振った値）」）か、
+ * 断りを地点の名前・人数（`valueJa`）のすぐ後ろに置く（「選んだ地点から 1km（2025年は…割り振った値）の人口は」）。
  */
-export const MADE_AT_POINT: TextPattern = {
-  nameJa: '割り振った値なのは、選んだ地点の周りの人口',
-  matches: (text) =>
-    /選んだ地点から ?1 ?km ?の ?2025 ?年は[^（）]*当サイトで割り振った値/.test(text),
+export function madeAtPoint(valueJa: string): TextPattern {
+  const made = '2025 ?年は[^（）]*当サイトで割り振った値'
+  const point = '選んだ地点から ?1 ?km'
+  const said = new RegExp(
+    `${point} ?の ?${made}|(?:${point}(?:圏|の円|の範囲)?|${valueJa} ?人)（${made}`,
+  )
+  return {
+    nameJa: '割り振った値なのは、選んだ地点の周りの人口',
+    matches: (text) => said.test(text),
+  }
 }

@@ -1097,24 +1097,36 @@ function condoExampleJa(response: RankingResponse): string | null {
   return `${top.name} ${top.formatted} ${response.metric.unit ?? ''}（${top.noteJa}）`
 }
 
+/** 図に使う指標（key と、答えでの呼び名）。 */
+type FigureMetric = { readonly key: string; readonly metricJa: string }
+
 /**
  * 作り方の断りの添え方（割り振って作った 2025 年の人口・増減率を使う順位と散布だけ・2026-12-23・計画 261222 §8）。文はカタログのまま。
- * ほかの順位と散布の返却は以前と同じ。`namesJa` は、散布の軸の呼び名（どちらの期間かを言う・順位では要らない）。
+ * ほかの順位と散布の返却は以前と同じ。
  */
-function provisionalReadingJa(keys: readonly string[], namesJa: readonly string[] = []): string {
-  const [first] = keys.flatMap((key, index) => {
+function provisionalReadingJa(metrics: readonly FigureMetric[]): string {
+  const [first] = metrics.flatMap(({ key, metricJa }) => {
     const provisional = provisionalOfKey(key)
     if (provisional === null) return []
-    return [provisionalFigureReadingJa(provisional, periodOf(requireEntry(key)), namesJa[index])]
+    const periodJa = periodOf(requireEntry(key))
+    return [provisionalFigureReadingJa(provisional, { metricJa, periodJa })]
   })
   return first ?? ''
 }
 
-/** 散布の軸の呼び名（指標の名前）。2 つの期間の同じ指標を比べる回は同じ名前になるので、「横軸の」「縦軸の」を付ける。 */
-function axisNamesJa(xKey: string, yKey: string): readonly [string, string] {
-  const nameOf = (key: string): string => baseMetricLabel(requireEntry(key).baseMetric)
-  const [x, y] = [nameOf(xKey), nameOf(yKey)]
-  return x === y ? [`横軸の${x}`, `縦軸の${y}`] : [x, y]
+/** 指標の呼び名（「人口増減率」・期間と半径は付けない）。 */
+function metricNameJa(key: string): string {
+  return baseMetricLabel(requireEntry(key).baseMetric)
+}
+
+/** 散布の 2 軸の呼び名。2 つの期間の同じ指標を比べる回は同じ名前になるので、「横軸の」「縦軸の」を付ける。 */
+function axisMetrics(xKey: string, yKey: string): readonly FigureMetric[] {
+  const [x, y] = [metricNameJa(xKey), metricNameJa(yKey)]
+  const [ofX, ofY] = x === y ? ['横軸の', '縦軸の'] : ['', '']
+  return [
+    { key: xKey, metricJa: `${ofX}${x}` },
+    { key: yKey, metricJa: `${ofY}${y}` },
+  ]
 }
 
 /**
@@ -1136,7 +1148,7 @@ function rankingReadingForLlm(
   const reading =
     key === CONDO_KEYS.price
       ? condoRankingReadingJa(condo)
-      : `${noneChangedJa(response, asked)}${provisionalReadingJa([key])}`
+      : `${noneChangedJa(response, asked)}${provisionalReadingJa([{ key, metricJa: metricNameJa(key) }])}`
   return {
     ...(reading === '' ? {} : { reading }),
     ...(response.near === null ? {} : { distanceNote: DISTANCE_NOTE_JA }),
@@ -1187,7 +1199,7 @@ function growthForLlm(
   response: GrowthResponse,
   nameNotes: readonly string[],
 ) {
-  const reading = provisionalReadingJa([xKey, yKey], axisNamesJa(xKey, yKey))
+  const reading = provisionalReadingJa(axisMetrics(xKey, yKey))
   return {
     x: response.x.labelJa,
     y: response.y.labelJa,

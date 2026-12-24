@@ -11,6 +11,14 @@ export type StationCandidate = {
   readonly municipality: string | null
 }
 
+/**
+ * 候補の駅の見せ方（「府中（東京都府中市）」）。名前に会社が入っていれば、同じ括弧に入れる（「尼崎（阪神電気鉄道・兵庫県尼崎市）」）。
+ */
+export function candidatePlace({ name, prefecture, municipality }: StationCandidate): string {
+  const place = `${prefecture}${municipality ?? ''}`
+  return name.endsWith('）') ? `${name.slice(0, -1)}・${place}）` : `${name}（${place}）`
+}
+
 /** 市区町村の候補（`municipality` と `prefectures` にそのまま渡せる値）。 */
 export type MunicipalityCandidate = {
   readonly municipality: string

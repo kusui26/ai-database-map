@@ -3,6 +3,7 @@
  *
  * - 市区町村・起点は名前で受け、索引（全駅）で決める（`municipality.ts`・`origin.ts`）。決めた市区町村の都道府県を
  *   prefectures に添える（題が「神奈川県・横浜市」になり、画面の市区町村の選択が都道府県 1 つを前提にできる）
+ * - 市区町村・都道府県は対象の駅の条件で、起点は県の外でもよい（「横浜市の駅を、東京駅から 40km 以内で」・2026-12-25・`reach.ts`）
  * - 半径は withinM（m）。範囲の外は丸めて説明に書く
  * - どれも無ければ索引を読まない（いつもの呼び出しを遅くしない）
  * - 決められなければ、図を作らずに候補を返す（路線の名前と同じ `problems` の形）
@@ -15,10 +16,11 @@ import { nearOf, type NearArea, type ResolvedArea } from '@/domain/area'
 import { NEAR_MAX_RADIUS_M, NEAR_MIN_RADIUS_M, distanceLabel } from '@/shared/constants'
 import { isValidLonLat, viewportFromTuple, type Viewport } from '@/shared/viewport'
 import { resolveMunicipality } from './municipality'
-import { resolveOrigin } from './origin'
+import { resolveOriginFor } from './origin'
 import { isTooWideForArea } from '@/domain/map/view-scale'
 import { type AreaIndex } from './place-index'
 import { type AreaProblem } from './problems'
+import { originTargetOf, type OriginTarget, type TargetPlace } from './reach'
 
 /** 起点（駅名か grp）と半径。座標で受けるのは一覧・データセットだけ（図は駅で受ける＝⤢ で同じ条件を開ける）。 */
 export type NearInput = {
@@ -134,18 +136,18 @@ const BAD_POINT: AreaProblem = {
     'near の lon・lat は経度・緯度です（lon は -180〜180、lat は -90〜90。日本なら lon ≈ 123〜154・lat ≈ 20〜46）。',
 }
 
-/** 起点（駅の座標と表示名・駅でない地点は「指定した地点」）。 */
+/** 起点（駅の座標と表示名。駅でない地点は「指定した地点」）。 */
 type Origin = Parameters<typeof nearOf>[0]
 
 /** 起点を決める（駅名か grp なら索引で、座標ならそのまま）。 */
 function originStep(
   near: NearInput,
-  scope: readonly string[],
+  target: OriginTarget | null,
   viewport: Viewport | null,
   index: AreaIndex | null,
 ): Step<Origin> {
   if (near.station !== undefined && index !== null) {
-    const origin = resolveOrigin(near.station, scope, viewport, index)
+    const origin = resolveOriginFor(near.station, target, viewport, index)
     return origin.ok ? { ok: true, value: origin.station, notes: origin.notes } : origin
   }
   if (near.lon === undefined || near.lat === undefined) return { ok: false, problem: NEEDS_ORIGIN }
@@ -154,18 +156,21 @@ function originStep(
   return { ok: true, value: point, notes: [] }
 }
 
+/** 起点と半径。`place` は対象の駅の条件で、同じ名前の起点を決める手がかりに使う（起点は、その場所の外でもよい）。 */
 function nearStep(
   near: NearInput | undefined,
-  scope: readonly string[],
+  place: TargetPlace,
   viewport: Viewport | null,
   index: AreaIndex | null,
 ): Step<NearArea | null> {
   if (near === undefined) return NONE
   if (near.withinM === undefined) return { ok: false, problem: NEEDS_RADIUS }
-  const origin = originStep(near, scope, viewport, index)
-  if (!origin.ok) return origin
   const { radiusM, notes } = clampRadius(near.withinM)
-  return { ok: true, value: nearOf(origin.value, radiusM), notes: [...origin.notes, ...notes] }
+  const target = index === null ? null : originTargetOf(place, radiusM, index)
+  const origin = originStep(near, target, viewport, index)
+  if (!origin.ok) return origin
+  const value = nearOf(origin.value, radiusM)
+  return { ok: true, value, notes: [...origin.notes, ...notes] }
 }
 
 /** 市区町村を決め、その都道府県を prefectures に添える（指定が無いときだけ）。 */
@@ -185,12 +190,17 @@ function municipalityStep(
   }
 }
 
-/** 都道府県の指定が無ければ、決めた市区町村の都道府県を添える（指定があれば、市区町村はその中から決めてある）。 */
-function withPrefecture(
-  prefectures: readonly string[],
-  prefecture: string | undefined,
-): readonly string[] {
-  return prefecture === undefined || prefectures.length > 0 ? prefectures : [prefecture]
+/**
+ * 対象の駅を絞る場所：決めた市区町村と都道府県。都道府県の指定が無ければ、決めた市区町村の都道府県を添える（指定があれば、
+ * 市区町村はその中から決めてある）。
+ */
+function targetPlaceOf(
+  municipality: ReturnType<typeof municipalityStep>,
+  asked: readonly string[],
+): TargetPlace {
+  const chosen = municipality.ok ? municipality.value : null
+  const prefectures = chosen === null || asked.length > 0 ? asked : [chosen.prefecture]
+  return { prefectures, municipality: chosen?.value ?? null }
 }
 
 function needsIndex(input: AreaInput): boolean {
@@ -215,15 +225,14 @@ export async function resolveAreaInput(
 ): Promise<AreaInputResolution> {
   const index = needsIndex(input) ? await deps.index() : null
   const municipality = municipalityStep(input.municipality, context, index)
-  const chosen = municipality.ok ? municipality.value?.prefecture : undefined
-  const prefectures = withPrefecture(context.prefectures, chosen)
-  const near = nearStep(input.near, prefectures, context.viewport, index)
+  const place = targetPlaceOf(municipality, context.prefectures)
+  const near = nearStep(input.near, place, context.viewport, index)
   const bbox = rangeStep(input, context.viewport)
   if (!municipality.ok || !near.ok || !bbox.ok) return failure([municipality, near, bbox])
   return {
     ok: true,
-    area: { municipality: municipality.value?.value ?? null, bbox: bbox.value, near: near.value },
-    prefectures: [...prefectures],
+    area: { municipality: place.municipality, bbox: bbox.value, near: near.value },
+    prefectures: [...place.prefectures],
     notes: [...municipality.notes, ...near.notes, ...bbox.notes],
   }
 }

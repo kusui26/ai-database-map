@@ -50,6 +50,7 @@ describe('asksAboutCondo', () => {
     expect(hits).toEqual([
       'condo-detail',
       'condo-near-max',
+      'condo-near-other-prefecture',
       'condo-cheap-yokohama',
       'condo-compare',
       'condo-what',

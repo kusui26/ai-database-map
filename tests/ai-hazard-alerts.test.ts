@@ -11,6 +11,7 @@ import { resetJmaCache } from '@/lib/hazard/jma'
 import { mapResponseSchema } from '@/shared/protocol'
 import { type Viewport } from '@/shared/viewport'
 import { NAME_ROWS, NAME_STATIONS } from './fixtures/area-names'
+import { ORIGIN_STATIONS } from './fixtures/origin-catalog'
 
 /**
  * 警報（`getHazardAlerts`）を**名前で**引く（2026-10-15・`docs/261001_fix_user_feedback_ui.md` §6.23）。
@@ -143,6 +144,15 @@ describe('resolveAlertPlace（名前 → 警報を引く場所）', () => {
     if (place.kind !== 'none') return
     expect(place.problem.problem).toContain('candidates の station（grp）')
     expect(place.problem.candidates?.length).toBe(2)
+  })
+
+  // 起点の候補の見せ方（2026-12-25）に合わせる。場所だけでは「尼崎（兵庫県尼崎市）・尼崎（兵庫県尼崎市）」になる
+  it('場所まで同じ駅は、会社で書き分ける（尼崎の阪神と JR）', () => {
+    const stations = buildAreaIndex(ORIGIN_STATIONS)
+    const place = resolveAlertPlace('尼崎駅', null, { ...INDEXES, stations })
+    expect(place.kind === 'none' ? place.screenNoteJa : '').toContain(
+      '尼崎（西日本旅客鉄道・兵庫県尼崎市）・尼崎（阪神電気鉄道・兵庫県尼崎市） にあります',
+    )
   })
 
   it('都道府県・全国・東京23区の全体・現在地はまとめて引けない（画面に出す一言つき）', () => {

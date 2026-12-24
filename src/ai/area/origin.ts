@@ -1,8 +1,13 @@
 /**
  * 「竹橋から 5km」の起点の駅を決める（純関数・2026-10-08 B2）。
  *
- * 駅名の完全一致（末尾の「駅」は除いて引く）か grp。同じ名前の駅（府中は 4 か所・日本橋は東京と大阪）は、
- * 都道府県 → 地図の範囲の順に絞り、決まらなければ候補を返して聞き返す（推測で選ばない）。
+ * 駅名の完全一致（末尾の「駅」は除いて引く）か grp。grp は 1 つの駅を指すので、ほかの条件で絞らない。同じ名前の駅（府中は 4 か所・
+ * 日本橋は東京と大阪）は手がかりで絞り、決まらなければ候補を返して聞き返す（推測で選ばない）。手がかりは 2 通り：
+ *
+ * - **対象の駅を絞る条件に添えた起点**（一覧・順位・散布・データセットの near・`resolveOriginFor`）：都道府県・市区町村は対象の駅の
+ *   条件で、起点は県の外でもよい（2026-12-25）。距離・県・乗降客数ではっきり決まればそれ（`reach.ts`）、割れたら地図の範囲で決める
+ * - **起点そのものの都道府県**（エリアの要約の `prefecture`・`resolveOrigin`）：その県の駅から、地図の範囲で決める
+ *
  * 当たらなければ、名前に含む駅を近い名前として返す。
  */
 
@@ -13,11 +18,12 @@ import { placeKey, stationKeys } from './keys'
 import { type AreaIndex } from './place-index'
 import {
   type AreaProblem,
+  candidatePlace,
   listNames,
   MAX_AREA_CANDIDATES,
-  type PrefectureField,
   type StationCandidate,
 } from './problems'
+import { clearOrigin, type OriginTarget, otherOrigins, plausibleOrigins } from './reach'
 
 export type OriginResult =
   | { readonly ok: true; readonly station: CatalogStation; readonly notes: readonly string[] }
@@ -31,19 +37,37 @@ export function stationPlace(station: CatalogStation): string {
   return `${station.name}（${station.prefecture}${station.municipality ?? ''}）`
 }
 
-function toCandidate(station: CatalogStation): StationCandidate {
-  return {
-    station: station.grp,
-    name: station.name,
-    prefecture: station.prefecture,
-    municipality: station.municipality,
-  }
+/** 並べた駅の中に、同じ市区町村の同じ名前の駅がほかにもあるか（尼崎の阪神と JR など、全国で 11 組）。 */
+function hasTwin(station: CatalogStation, stations: readonly CatalogStation[]): boolean {
+  const place = stationPlace(station)
+  return stations.some((other) => other.grp !== station.grp && stationPlace(other) === place)
 }
 
-/** 名前（か grp）で当たる駅（乗降の多い順）。 */
+/** 会社の入った表示名（「尼崎（阪神電気鉄道）」）。会社が市なら「長田（神戸市営）」——「神戸市」のままでは場所と紛れる。 */
+function labelWithOperator({ label }: CatalogStation): string {
+  return label.replace(/市）$/, '市営）')
+}
+
+/**
+ * 並べて見せる候補。場所まで同じ駅は、名前を会社の入った表示名にする——場所だけでは「尼崎（兵庫県尼崎市）・尼崎（兵庫県尼崎市）」に
+ * なり、利用者に聞けない。
+ */
+function toCandidates(stations: readonly CatalogStation[]): StationCandidate[] {
+  return stations.map((station) => ({
+    station: station.grp,
+    name: hasTwin(station, stations) ? labelWithOperator(station) : station.name,
+    prefecture: station.prefecture,
+    municipality: station.municipality,
+  }))
+}
+
+/** 並べて見せる駅の言い方（「府中（東京都府中市）」・場所まで同じ駅は「尼崎（阪神電気鉄道・兵庫県尼崎市）」）。 */
+function placesOf(stations: readonly CatalogStation[]): string[] {
+  return toCandidates(stations).map(candidatePlace)
+}
+
+/** 名前で当たる駅（乗降の多い順）。 */
 function stationsNamed(input: string, index: AreaIndex): CatalogStation[] {
-  const byGrp = index.stationsByGrp.get(input.trim())
-  if (byGrp !== undefined) return [byGrp]
   const hit = stationKeys(input)
     .map((key) => index.stationsByKey.get(key) ?? [])
     .find((list) => list.length > 0)
@@ -72,39 +96,44 @@ function unknownStation(input: string, index: AreaIndex): AreaProblem {
   }
 }
 
-function ambiguous(
+/**
+ * どの駅か決まらないとき。`whyJa`＝決まらない理由（候補を並べる括弧の手前まで）。`retryJa`＝grp のほかの呼び直し方（起点の都道府県を
+ * 受ける道具だけ）。
+ */
+function askWhich(
   input: string,
+  whyJa: string,
   stations: readonly CatalogStation[],
-  field: PrefectureField,
+  retryJa = '',
 ): AreaProblem {
   return {
     input,
-    problem: `起点の「${input}」という駅は ${stations.length} か所にあります（${listNames(stations.map(stationPlace))}）。どの駅か利用者に聞くか、${field} を添えるか、candidates の station（grp）で呼び直してください。`,
-    candidates: stations.slice(0, MAX_AREA_CANDIDATES).map(toCandidate),
+    problem: `${whyJa}（${listNames(placesOf(stations))}）。どの駅か利用者に聞くか、${retryJa}candidates の station（grp）で呼び直してください。`,
+    candidates: toCandidates(stations.slice(0, MAX_AREA_CANDIDATES)),
   }
 }
 
+/** 1 つに決めた駅（決め方と、ほかの候補）。 */
+type ChosenPlace = Extract<PlaceDecision<CatalogStation>, { kind: 'one' }>
+
 /** 決め方 → 説明（1 つしか無ければ書かない）。 */
-function originNotes(
-  input: string,
-  decision: Extract<PlaceDecision<CatalogStation>, { kind: 'one' }>,
-): string[] {
+function originNotes(input: string, decision: ChosenPlace): string[] {
   if (decision.others.length === 0) return []
-  const others = listNames(decision.others.map(stationPlace))
-  const chosen = stationPlace(decision.item)
+  const [chosen, ...rest] = placesOf([decision.item, ...decision.others])
+  const others = listNames(rest)
   return decision.how === 'viewport'
     ? [`起点の「${input}」は、地図の表示範囲にある ${chosen} にしました（ほかの候補：${others}）。`]
     : [`起点の「${input}」は ${chosen} として扱いました（ほかに ${others} があります）。`]
 }
 
-/** 駅が指定の都道府県の外にしか無いとき（「竹橋」× 大阪府）。 */
+/** 起点が、指定された起点の都道府県の外にしか無いとき（「竹橋」× 大阪府）。 */
 function outOfScope(
   input: string,
   prefectures: readonly string[],
   found: readonly CatalogStation[],
 ): AreaProblem {
-  const problem = `起点の「${input}」は ${prefectures.join('・')} にありません（${listNames(found.map(stationPlace))}）。`
-  return { input, problem, candidates: found.slice(0, MAX_AREA_CANDIDATES).map(toCandidate) }
+  const problem = `起点の「${input}」は ${prefectures.join('・')} にありません（${listNames(placesOf(found))}）。`
+  return { input, problem, candidates: toCandidates(found.slice(0, MAX_AREA_CANDIDATES)) }
 }
 
 /** 駅 → 決め方の候補（駅名で当たった駅はどれも強い・点は駅の位置）。 */
@@ -112,25 +141,93 @@ function placeCandidate(station: CatalogStation): PlaceCandidate<CatalogStation>
   return { item: station, strong: true, points: [{ lon: station.lon, lat: station.lat }] }
 }
 
-/**
- * 起点の駅を決める。`field` は都道府県で絞る引数の名前（呼び直し方の言い方・エリアの要約はエリアごとの `prefecture`）。
- */
+/** 残った候補から 1 つに決める（地図の範囲で決まらなければ聞き返す）。 */
+function decideAmong(
+  input: string,
+  pool: readonly CatalogStation[],
+  viewport: Viewport | null,
+  retryJa: string,
+): OriginResult {
+  const decision = decidePlace(pool.map(placeCandidate), viewport)
+  if (decision.kind === 'one') {
+    return { ok: true, station: decision.item, notes: originNotes(input, decision) }
+  }
+  const items = decision.kind === 'ambiguous' ? decision.items : pool
+  const whyJa = `起点の「${input}」という駅は ${items.length} か所にあります`
+  return { ok: false, problem: askWhich(input, whyJa, items, retryJa) }
+}
+
+/** grp で指した駅（県や距離では絞らない——候補の grp で、必ず呼び直せる）。 */
+function stationOfGrp(input: string, index: AreaIndex): OriginResult | null {
+  const station = index.stationsByGrp.get(input.trim())
+  return station === undefined ? null : { ok: true, station, notes: [] }
+}
+
+/** 起点の駅を、起点そのものの都道府県（無ければ全国）の中から決める（エリアの要約・警報）。 */
 export function resolveOrigin(
   input: string,
   prefectures: readonly string[],
   viewport: Viewport | null,
   index: AreaIndex,
-  field: PrefectureField = 'prefectures',
 ): OriginResult {
+  const byGrp = stationOfGrp(input, index)
+  if (byGrp !== null) return byGrp
   const found = stationsNamed(input, index)
   if (found.length === 0) return { ok: false, problem: unknownStation(input, index) }
   const scoped =
     prefectures.length === 0 ? found : found.filter((s) => prefectures.includes(s.prefecture))
   if (scoped.length === 0) return { ok: false, problem: outOfScope(input, prefectures, found) }
-  const decision = decidePlace(scoped.map(placeCandidate), viewport)
-  if (decision.kind === 'one') {
-    return { ok: true, station: decision.item, notes: originNotes(input, decision) }
+  return decideAmong(input, scoped, viewport, 'prefecture を添えるか、')
+}
+
+/** 対象の場所を手がかりに決めたときの説明：決め方と、答えに書く文（どの駅から測ったかが、利用者に見えるように）。 */
+function chosenNotes(input: string, decision: ChosenPlace): string[] {
+  const notes = originNotes(input, decision)
+  if (notes.length === 0) return []
+  const [chosenJa, ...othersJa] = placesOf([decision.item, ...decision.others])
+  const sentenceJa = `起点は${chosenJa}です（同じ名前の駅：${listNames(othersJa)}）。`
+  return [...notes, `答えに、次の文をそのまま添えてください：「${sentenceJa}」`]
+}
+
+/**
+ * 同じ名前の駅（`found`・乗降の多い順）から、対象の場所を手がかりに決める。はっきり決まらなければ、地図の範囲で決めるか、
+ * ありうる駅を全部挙げて聞き返す。
+ */
+function decideFor(
+  input: string,
+  found: readonly CatalogStation[],
+  target: OriginTarget,
+  viewport: Viewport | null,
+): OriginResult {
+  const plausible = plausibleOrigins(found, target)
+  const clear = clearOrigin(plausible, target)
+  const decision: PlaceDecision<CatalogStation> =
+    clear === null
+      ? decidePlace(plausible.map(placeCandidate), viewport)
+      : { kind: 'one', item: clear, how: 'strong', others: [] }
+  if (decision.kind !== 'one') {
+    const whyJa = `起点の「${input}」は 1 つに決まりません`
+    return { ok: false, problem: askWhich(input, whyJa, plausible) }
   }
-  const items = decision.kind === 'ambiguous' ? decision.items : scoped
-  return { ok: false, problem: ambiguous(input, items, field) }
+  const others = otherOrigins(decision.item, found, target)
+  const notes = chosenNotes(input, { ...decision, others })
+  return { ok: true, station: decision.item, notes }
+}
+
+/**
+ * 起点の駅を、対象の場所（`target`・無ければ全国）を手がかりに決める（一覧・順位・散布・データセットの near）。
+ * 名前が 1 つの駅だけを指せば、遠くてもその駅（0 件になる理由は `nearest-match.ts` が言う）。
+ */
+export function resolveOriginFor(
+  input: string,
+  target: OriginTarget | null,
+  viewport: Viewport | null,
+  index: AreaIndex,
+): OriginResult {
+  const byGrp = stationOfGrp(input, index)
+  if (byGrp !== null) return byGrp
+  const found = stationsNamed(input, index)
+  if (found.length === 0) return { ok: false, problem: unknownStation(input, index) }
+  if (target !== null) return decideFor(input, found, target, viewport)
+  return decideAmong(input, found, viewport, '')
 }

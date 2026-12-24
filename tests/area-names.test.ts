@@ -510,7 +510,7 @@ describe('起点の駅（「竹橋から 5km」）', () => {
       {
         input: '日本橋',
         problem:
-          '起点の「日本橋」という駅は 2 か所にあります（日本橋（東京都中央区）・日本橋（大阪府大阪市中央区））。どの駅か利用者に聞くか、prefectures を添えるか、candidates の station（grp）で呼び直してください。',
+          '起点の「日本橋」という駅は 2 か所にあります（日本橋（東京都中央区）・日本橋（大阪府大阪市中央区））。どの駅か利用者に聞くか、candidates の station（grp）で呼び直してください。',
         candidates: [
           { station: '日本橋#1', name: '日本橋', prefecture: '東京都', municipality: '中央区' },
           {
@@ -541,23 +541,57 @@ describe('起点の駅（「竹橋から 5km」）', () => {
     expect(kana).not.toHaveProperty('didYouMean')
   })
 
-  it('指定の都道府県に無い駅は、そう言って候補を返す', async () => {
-    const [problem] = failed(
-      await resolve({ near: { station: '竹橋', withinM: 3000 } }, { prefectures: ['大阪府'] }),
-    ).problems
-    expect(problem).toMatchObject({
-      problem: '起点の「竹橋」は 大阪府 にありません（竹橋（東京都千代田区））。',
-      candidates: [{ station: '竹橋#0' }],
-    })
-  })
-
-  it('決めた市区町村の都道府県の中で起点を探す（「港区で、日本橋から 3km」は東京の日本橋）', async () => {
+  it('決めた市区町村の駅に届く起点にする（「港区で、日本橋から 3km」は東京の日本橋）', async () => {
     const result = resolved(
       await resolve({ municipality: '港区', near: { station: '日本橋', withinM: 3000 } }),
     )
     expect(result.area.municipality).toBe('港区')
     expect(result.area.near?.grp).toBe('日本橋#1')
     expect(result.prefectures).toEqual(['東京都'])
+  })
+})
+
+/**
+ * 都道府県・市区町村は対象の駅の条件で、起点は県の外でもよい（2026-12-25・`src/ai/area/reach.ts`）。以前は起点の駅名もその県の中だけで
+ * 探し、「横浜市の駅を、東京駅から 40km 以内で」は駅名でも grp でも必ず失敗していた。同じ名前の起点の選び方は `area-origin.test.ts`。
+ */
+describe('起点が対象の都道府県の外にある', () => {
+  const near = (station: string, withinM: number) => ({ near: { station, withinM } })
+  const KANAGAWA = { prefectures: ['神奈川県'] }
+
+  it('横浜市 × 東京 40km：駅名でも grp でも決まり、対象は横浜市のまま（起点の都道府県は添えない）', async () => {
+    for (const station of ['東京', '東京駅', '東京#0']) {
+      const result = resolved(await resolve({ municipality: '横浜市', ...near(station, 40_000) }))
+      expect(result.area, station).toMatchObject({
+        municipality: '横浜市',
+        near: { grp: '東京#0', label: '東京', radiusM: 40_000 },
+      })
+      expect(result.prefectures, station).toEqual(['神奈川県'])
+      expect(result.notes, station).toEqual([])
+    }
+  })
+
+  it('都道府県だけの条件でも同じ（神奈川県 × 東京）', async () => {
+    const result = resolved(await resolve(near('東京', 30_000), KANAGAWA))
+    expect(result.area.near?.grp).toBe('東京#0')
+    expect(result.prefectures).toEqual(['神奈川県'])
+  })
+
+  it('名前が 1 つの駅だけを指せば、遠くてもその駅（大阪府 × 竹橋 3km。0 件になる理由は道具が言う）', async () => {
+    const result = resolved(await resolve(near('竹橋', 3000), { prefectures: ['大阪府'] }))
+    expect(result.area.near?.grp).toBe('竹橋#0')
+    expect(result.notes).toEqual([])
+  })
+
+  it('届くかは丸めたあとの距離で見る（神奈川県 × 日本橋 500km → 100km。大阪の日本橋は 300km より先）', async () => {
+    const result = resolved(await resolve(near('日本橋', 500_000), KANAGAWA))
+    expect(result.area.near).toMatchObject({ grp: '日本橋#1', radiusM: 100_000 })
+    expect(result.notes).toEqual(['半径は 100m〜100km なので、100km にしました。'])
+  })
+
+  it('対象の場所の条件が無ければ、同じ名前の駅は今までどおり聞き返す', async () => {
+    const [problem] = failed(await resolve(near('日本橋', 5000))).problems
+    expect(problem?.candidates).toHaveLength(2)
   })
 })
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.30 — 2026-12-24
+
+- **図を出せる環境（Canvas）で、図・地図・文書の 3 つをそろえて出す**：道具をあとから読み込む環境（Claude Code の `ToolSearch`）では、分析を
+  始めるときに `render_map`・`presentChart`・`presentHtml`・`presentDocument` の 4 つを 1 回でまとめて読み込む。最後の答えを書く前に、3 つを
+  出したか確かめる（SessionStart の案内・スキル `station-recommendation`・`market-analysis`・`transport-planning`・`station-analysis` と
+  `references/canvas.md`・コマンド `/recommend`・`/market`・`/demand`）。1 つの値や順位だけの質問では、要る図だけでよい。道具の一覧に
+  `presentChart` などの名前が無い環境では、探さずに進む。黄金テストで、地図か文書を出さずに終わる回があった（8 回中 4 回）。どれも、始めに一部の
+  道具だけを読み込み、残りを最後まで使わなかった
+- SessionStart の案内に、分析の前に開く手順のスキル（`station-recommendation`・`market-analysis`・`transport-planning`）の名前を挙げた。手順のスキルを
+  開かずに分析を始めた回が、災害を点数に足していた
+- **もとの年に人のいなかった駅の将来推計**（サーバ側）：`get_station_detail` は、2020 年に人の住んでいなかった駅（双葉・大野・押角など）の将来推計と
+  年齢別の人口を「0 人」と言わず、無いことと理由を言う（0 人になる推計は、そのまま言う）。`build_dataset` の CSV には 0 のまま入るので、
+  `notes` と `meta.json` が、推計の無い駅の名前を挙げる（スキル `analyze-csv` にも読み方）
+- **将来の人口の答え方**（サーバ側）：`get_station_detail` の `category: "population_forecast"` は、答えの最初に書く 1 文（推計の版＝R6推計・2050 年の
+  人数・2020 年の国勢調査の人数。どこから見ても同じ向きのときだけ、増えるか減るか）を `reading` で渡す。人数の少ない駅は参考値、2025 年の人口が
+  推計と食い違う駅は「2025年の人口は反映していません」まで言う。要約の「2025年からは推計」は「2025年からはR6推計」に（前の版の H30推計と取り違えないように）
+
 ## 0.8.29 — 2026-12-24
 
 - **駅の周り・沿線・地点の人口が 2025 年に**（サーバ側・2026-12-24）：年を省いた `pop` は 2025 年、`pop_gr` は 2020→2025 年

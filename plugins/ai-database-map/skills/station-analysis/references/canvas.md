@@ -12,6 +12,12 @@ MulmoTerminal / MulmoClaude のように **`presentChart` / `presentForm` / `pre
 `mcp__mulmoclaude__presentChart`、Codex なら区切りがハイフンで `mcp-mt-presentChart` …）ので、
 **末尾の名前で見分ける**。
 
+名前だけ見えていて、まだ読み込んでいない道具（Claude Code では `ToolSearch` で読み込む）も「ある」と数える。
+型に沿う分析（おすすめ・比較・分類）では図・地図・文書の 3 つを出すので、**分析を始めるときに、
+`render_map`・`presentChart`・`presentHtml`・`presentDocument` の 4 つを 1 回でまとめて読み込む**——使うときに
+読み込むつもりで一部だけ読み込むと、残りは出さずに答えを終えてしまう。1 つの値や順位だけの質問では、答えに
+要る図の道具だけでよい。
+
 ## 何をどれで見せるか
 
 | 見せたいもの         | 使うもの                          | 作り方                                                                                                     |
@@ -65,12 +71,13 @@ MulmoTerminal / MulmoClaude のように **`presentChart` / `presentForm` / `pre
 
 1. `presentForm` で要件を聞く（型①・**データツールより先**。フォームは分析ではないので
    先に出してよい。無ければ文章で聞く）
-2. 対象集合（型②）→ `build_dataset` は 1 回（型③）
+2. 道具 4 つをまとめて読み込む（読み込みの要る環境）→ 対象集合（型②）→ `build_dataset` は 1 回（型③）
 3. ローカルで前処理・合成・敏感度（型④〜⑥）
 4. `presentChart`（`present: "echarts"` の document をそのまま）
 5. `render_map` → 保存 → `presentHtml`
 6. `presentDocument` に**結論・表・スコアの作り方（正規化の方法・重み）・効いた要因/弱点・
    限界・出典**（型⑤⑦⑧）。**図の副題に書いたからといって、文章から省かない**
+7. **最後の答えを書く前に、4・5・6 の 3 つを出したか確かめる**（足りなければ、いま出す）
 
 ## 禁じ手
 

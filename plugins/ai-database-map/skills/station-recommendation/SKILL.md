@@ -14,9 +14,13 @@ compatibility: ローカルでコードを実行できる環境（Claude Code / 
 CSV/meta 保存） ④欠損・フラグ・`uncovered` を黙って使わない ⑤**正規化**を脚注に明記・
 災害は**線形**加点しない ⑥**±20%** 敏感度 ⑦表＋効いた要因/弱点 ⑧限界（**代表点**基準ほか）＋
 **出典**。以下は**この用途の差し込み**だけ。
-**図を出せる環境**（`presentChart` / `presentForm` / `presentHtml` がある母艦）では、
-型の「Canvas」節に従って図も出す——チャートは `present: "echarts"` の option を**そのまま**、
-地図は `render_map` → 保存 → `presentHtml`、結論・限界・出典は `presentDocument` に。
+**図を出せる環境**（`presentChart` / `presentHtml` / `presentDocument` / `presentForm` がある母艦）では、
+型の「Canvas」節に従って、**図・地図・文書の 3 つとも**出してから最後の答えを書く——チャートは
+`present: "echarts"` の option を**そのまま**、地図は `render_map` → 保存 → `presentHtml`、結論・限界・出典は
+`presentDocument` に。そのうち、道具をあとから読み込む環境（`ToolSearch` がある）では、**分析を始めるときに**
+`render_map`・`presentChart`・`presentHtml`・`presentDocument` の 4 つを 1 回でまとめて読み込む
+（読み込まなかった道具は、そのまま出し忘れる）。道具の一覧に `presentChart` などの名前が無ければ、図を出せない
+環境なので、探さずに進む。
 
 ## 聞くこと（型①の質問リスト）
 

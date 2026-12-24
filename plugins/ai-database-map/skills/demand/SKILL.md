@@ -21,3 +21,6 @@ argument-hint: '<路線名または会社名> [観点（回復・将来・年齢
    **そのまま** `presentChart` に（4 象限など自作の図は脚注を自分で添える）。
    沿線の地図は `[{"type":"highlightStations","grps":[…]}]` を `render_map` → 保存 → `presentHtml`。
    結論・表・限界・出典は `presentDocument` にも書く（図だけで終わらせない）。
+   図・地図・文書の 3 つとも出してから最後の答えを書く。
+   道具をあとから読み込む環境（`ToolSearch` がある）では、要件が揃ったときに
+   `render_map`・`presentChart`・`presentHtml`・`presentDocument` を 1 回でまとめて読み込む。

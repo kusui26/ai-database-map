@@ -389,6 +389,85 @@ describe('2025 年の人口（計画書 261222 PR-3・0.8.29）', () => {
   })
 })
 
+/**
+ * Canvas（図を出せる環境）で、図・地図・文書のどれかを出さずに終わる回があった（黄金テスト 8 回中 4 回・2026-12-24）。落ちた回はどれも、
+ * 分析の始めに一部の道具だけを読み込んでいて、読み込まなかった道具を最後まで使わなかった（4 つとも読み込んだ 4 回は、全部出した）。
+ */
+describe('Canvas の道具は、分析の始めに 4 つともまとめて読み込む（0.8.30）', () => {
+  const CANVAS_TOOLS = '`render_map`・`presentChart`・`presentHtml`・`presentDocument`'
+  const read = (path: string): string => readFileSync(`${ROOT}/skills/${path}`, 'utf-8')
+  /** 「まとめて読み込む」と言う段（空行で区切られた 1 段か、箇条書きの 1 項目）。 */
+  const loadingParts = (text: string): readonly string[] =>
+    text.split(/\n\s*\n|\n(?=- )/).filter((part) => part.includes('まとめて読み込'))
+
+  it.each([
+    'station-recommendation/SKILL.md',
+    'transport-planning/SKILL.md',
+    'market-analysis/SKILL.md',
+    'station-analysis/SKILL.md',
+    'station-analysis/references/canvas.md',
+    'recommend/SKILL.md',
+    'market/SKILL.md',
+    'demand/SKILL.md',
+  ])('%s：4 つの名前を並べて、始めに読み込ませる', (path) => {
+    const [part = ''] = loadingParts(read(path))
+    expect(part).toContain(CANVAS_TOOLS)
+    expect(part).toMatch(/分析を始めるときに|要件が揃ったときに/)
+  })
+
+  it('図・地図・文書の 3 つを出してから、最後の答えを書かせる（手順書とコマンドは言い切り、型は確かめさせる）', () => {
+    for (const name of [
+      'station-recommendation',
+      'transport-planning',
+      'market-analysis',
+      'recommend',
+      'market',
+      'demand',
+    ]) {
+      expect(read(`${name}/SKILL.md`), name).toMatch(
+        /図・地図・文書の 3 つとも(?:\*\*)?出してから最後の答えを書く/,
+      )
+    }
+    expect(read('station-analysis/SKILL.md')).toContain('図・地図・文書の 3 つを出したか確かめる')
+    expect(read('station-analysis/references/canvas.md')).toContain('の 3 つを出したか確かめる')
+  })
+
+  it('スキルが読み込まれない回に唯一残る SessionStart の案内と、README にも、文書の道具までの 4 つがある', () => {
+    // 落ちた回の 1 つは、この案内に名前のあった 3 つ（文書の無い頃の文）だけを、スキルを読む前に読み込んでいた
+    const script = readFileSync(`${ROOT}/scripts/session-context.sh`, 'utf-8')
+    expect(script).toContain(`始めに ${CANVAS_TOOLS.replaceAll('`', '')} をまとめて読み込み`)
+    expect(script).toContain('文書（結論・限界・出典）の 3 つを出す')
+    // 図の道具が無い環境（ふつうの Claude Code）で、無い道具を読み込もうとした（黄金テスト 3 回中 3 回・前の文では 0/14）
+    expect(script).toContain(
+      '道具の一覧に presentChart などの名前がある環境だけ（無ければ探さない）：要件は presentForm 1 枚',
+    )
+    expect(readFileSync(`${ROOT}/README.md`, 'utf-8')).toContain(
+      '`presentChart` / `presentForm` / `presentHtml` / `presentDocument` を持つホスト',
+    )
+  })
+
+  it('3 つを出すのは、型に沿う分析だけ（1 つの値や順位の質問にまで求めない）。図の道具の無い環境には求めない', () => {
+    const analysis = read('station-analysis/SKILL.md')
+    expect(analysis).toContain(
+      '上の型に沿う分析（おすすめ・比較・分類）では、図・地図・文書の 3 つを出す',
+    )
+    expect(analysis).toMatch(/1 つの値や順位だけの質問では、\s*答えに要る図だけでよい/)
+    for (const name of ['station-recommendation', 'transport-planning', 'market-analysis']) {
+      expect(read(`${name}/SKILL.md`), name).toMatch(
+        /道具の一覧に `presentChart` などの名前が無ければ、図を出せない\s*環境なので、探さずに進む/,
+      )
+    }
+  })
+})
+
+describe('将来推計人口の 0 の読み方（計画書 261222 §20・0.8.30）', () => {
+  it('CSV の前処理で、推計の無い駅の 0 を「0 人になる」と読ませない（駅の名前は notes にある）', () => {
+    const csv = readFileSync(`${ROOT}/skills/analyze-csv/SKILL.md`, 'utf-8')
+    expect(csv).toMatch(/例外は将来推計人口（`pop_pred_\*`）/)
+    expect(csv).toMatch(/`notes` に名前が載るので、その駅は「0 人になる」と読まずに外す/)
+  })
+})
+
 describe('スキルの互換性（claude.ai / Cowork でハードエラーにしない）', () => {
   const STANDARD_KEYS = new Set([
     'name',
@@ -719,7 +798,11 @@ describe('母艦（Canvas）対応・PR-14', () => {
     expect(script).toContain('末尾の名前')
     expect(script).toContain('presentChart')
     expect(script).toContain('render_map')
-    expect(script).toContain('要件を 1 回聞く')
+    expect(script).toContain('データを取る前に要件を 1 回聞き')
+    expect(script).toContain(
+      '分析の前に手順のスキル（station-recommendation・market-analysis・transport-planning）を開く',
+    )
+    expect(script).toContain('（station-analysis の Canvas 節）')
     expect(script).toContain('presentForm 1 枚')
     // 実走の退行：スキルが 1 つもロードされない回がある。そこで落ちたものだけを足した
     // ——出典（親が要約して落とした）・正規化（図の副題にだけ書いた）・対象集合のまとめ呼び。
@@ -732,7 +815,8 @@ describe('母艦（Canvas）対応・PR-14', () => {
       execFileSync('sh', [`${ROOT}/scripts/session-context.sh`], { encoding: 'utf-8' }),
     )
     expect(context.hookSpecificOutput.hookEventName).toBe('SessionStart')
-    expect(context.hookSpecificOutput.additionalContext.length).toBeLessThan(700)
+    // 手順のスキルの名前を足したので 700 → 800 字（2026-12-24・開かなかった 1 回が、災害を点数に足した）
+    expect(context.hookSpecificOutput.additionalContext.length).toBeLessThan(800)
   })
 })
 

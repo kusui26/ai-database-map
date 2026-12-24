@@ -100,6 +100,12 @@ AI Database Map の MCP ツール（`station-data` サーバ）で駅周辺の�
 使えるツールに **`presentChart` / `presentForm` / `presentHtml` / `presentDocument`**
 （接頭辞は環境で変わる——**末尾の名前で見分ける**）があれば、表と文章に加えて図を出す。
 
+- **上の型に沿う分析（おすすめ・比較・分類）では、図・地図・文書の 3 つを出す**。1 つの値や順位だけの質問では、
+  答えに要る図だけでよい
+- **3 つを出す分析では、はじめに道具をまとめて読み込む**：道具をあとから読み込む環境（`ToolSearch` がある）では、
+  分析を始めるときに `render_map`・`presentChart`・`presentHtml`・`presentDocument` を 1 回で読み込む。
+  一部だけ読み込むと、残りは出し忘れる。**最後の答えを書く前に、図・地図・文書の 3 つを出したか確かめる**
+  （足りなければ、いま読み込んで出す）
 - **サーバから取れる図はサーバに作らせる**：`get_station_detail` / `rank_stations` /
   `compare_growth` / `get_area_summary` に **`present: "echarts"`** を足すと、`structuredContent.presenters.echarts` に
   `presentChart` の `document` がそのまま入る。**転記せずそのまま渡す**（単位・年次・⚠ が落ちない）。
@@ -110,7 +116,7 @@ AI Database Map の MCP ツール（`station-data` サーバ）で駅周辺の�
 - **結論・表・スコアの作り方（正規化・重み）・限界・出典は `presentDocument` に必ず書く**
   ——図は本文から切り離して共有される。**図の副題に書いたから文章では省く、をしない**
   （`title` は必須。`filenamePrefix` に英小文字ハイフンの名前を付ける＝後から探せる形で残す）
-- 無い環境では `present` を**付けない**（応答が重くなるだけ）。図が無くても答えは変わらない
+- 無い環境では、図の道具を**探さず**、`present` も**付けない**（応答が重くなるだけ）。図が無くても答えは変わらない
 - 作った CSV・スクリプト・地図は残す（母艦は `artifacts/`、Claude Code 単体は `./data/`）
 
 詳しくは [references/canvas.md](references/canvas.md)。

@@ -18,3 +18,6 @@ argument-hint: '<業種> <候補駅やエリア（複数可）>'
    返った option を**そのまま** `presentChart` に。比較の図を自分で作るなら脚注を自分で添える。
    地図は候補駅を `[{"type":"highlightStations","grps":[…]}]` で `render_map` → 保存 → `presentHtml`。
    結論・表・限界・出典は `presentDocument` にも書く（図だけで終わらせない）。
+   図・地図・文書の 3 つとも出してから最後の答えを書く。
+   道具をあとから読み込む環境（`ToolSearch` がある）では、要件が揃ったときに
+   `render_map`・`presentChart`・`presentHtml`・`presentDocument` を 1 回でまとめて読み込む。

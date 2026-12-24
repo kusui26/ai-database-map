@@ -22,8 +22,8 @@ claude mcp add --transport http ai-database-map https://ai-database-map.vercel.a
 
 ### MulmoTerminal で使う（図も出したいとき）
 
-`presentChart` / `presentForm` / `presentHtml` を持つホストでは、表と文章に加えて
-**チャートと地図**を出します。図が無い環境でも答えは変わりません（劣化しません）。
+`presentChart` / `presentForm` / `presentHtml` / `presentDocument` を持つホストでは、表と文章に加えて
+**チャート・地図・文書**を出します。図が無い環境でも答えは変わりません（劣化しません）。
 
 1. **ワークスペースにしたいディレクトリで起動**します。`npx mulmoterminal@latest` は
    **コマンドを打ったディレクトリ**をワークスペースにします。

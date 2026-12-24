@@ -14,9 +14,13 @@ compatibility: ローカルでコードを実行できる環境（Claude Code / 
 ①要件はデータツールより先に 1 回・回答後は既定を宣言して完走 ②集合はまとめ呼び（0 件 note）
 ③`build_dataset` は 1 回・カタログは category 単位 ④欠損・フラグ明示 ⑤正規化を脚注に明記
 ⑥±20% ⑦分類表＋根拠 ⑧限界＋出典。以下は**この用途の差し込み**だけ。
-**図を出せる環境**（`presentChart` / `presentForm` / `presentHtml` がある母艦）では、
-型の「Canvas」節に従って図も出す——チャートは `present: "echarts"` の option を**そのまま**、
-地図は `render_map` → 保存 → `presentHtml`、結論・限界・出典は `presentDocument` に。
+**図を出せる環境**（`presentChart` / `presentHtml` / `presentDocument` / `presentForm` がある母艦）では、
+型の「Canvas」節に従って、**図・地図・文書の 3 つとも**出してから最後の答えを書く——チャートは
+`present: "echarts"` の option を**そのまま**、地図は `render_map` → 保存 → `presentHtml`、結論・限界・出典は
+`presentDocument` に。そのうち、道具をあとから読み込む環境（`ToolSearch` がある）では、**分析を始めるときに**
+`render_map`・`presentChart`・`presentHtml`・`presentDocument` の 4 つを 1 回でまとめて読み込む
+（読み込まなかった道具は、そのまま出し忘れる）。道具の一覧に `presentChart` などの名前が無ければ、図を出せない
+環境なので、探さずに進む。
 
 ## 聞くこと（型①の質問リスト）
 

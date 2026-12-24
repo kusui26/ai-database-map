@@ -243,10 +243,12 @@ export function radiiOf(variant: MetricVariant): readonly number[] {
 }
 
 /**
- * 既定のランキング指標（人口増減率 2015→2020・1km圏）。plan_fable P6a。
+ * 既定のランキング指標（人口増減率 2020→2025・1km圏）。plan_fable P6a・年は 261222 の D-3（2026-12-24）。
  * 図は、この指標を**地図の半径で**開く（`at-radius.ts` の `openingMetricKey`・2026-11-14）。散布の既定も同じ。
+ * 地図の色分けの既定と、AI が年を省いたときの期間（どちらもカタログのいちばん新しい 5 年）と同じにする
+ * （`tests/domain-metrics-defaults.test.ts` が見る。次の国勢調査が入ったら、そこで落ちる）。
  */
-export const DEFAULT_RANKING_KEY = 'pop_gr_2020_2015_1km'
+export const DEFAULT_RANKING_KEY = 'pop_gr_2025_2020_1km'
 /** 既定の散布 x/y（人口増減率 × 乗降客コロナ前後比）。plan_fable P6b。x の半径は地図の半径に替える。 */
-export const DEFAULT_SCATTER_X = 'pop_gr_2020_2015_2km'
+export const DEFAULT_SCATTER_X = 'pop_gr_2025_2020_2km'
 export const DEFAULT_SCATTER_Y = 'rate_covid'

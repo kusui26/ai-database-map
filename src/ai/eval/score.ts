@@ -37,6 +37,12 @@ export type ToolCallExpectation = {
   readonly inputIncludes?: Record<string, unknown>
 }
 
+/**
+ * 本文の言い方 1 つ（2026-12-24）。決まった文字列では、正しい言い方が何通りもあるもの（「増えた駅は 1 つもありません」「…は見つかり
+ * ませんでした」）を落とし、関係の無い文（「所要時間ではありません」）を通してしまう。`nameJa` は採点の記録に出す名前。
+ */
+export type TextPattern = { readonly nameJa: string; readonly pattern: RegExp }
+
 /** 1 問の期待。 */
 export type EvalExpectation = {
   /** これらにマッチする呼び出しが**それぞれ**存在すること。 */
@@ -99,6 +105,15 @@ export type EvalExpectation = {
    * 足していないかを見る——パネルの JSON も見る `notContains` では、図の文字に当たってしまう。
    */
   readonly textNotContains?: readonly string[]
+  /**
+   * **本文だけ**に、これらがそれぞれ**ちょうど 1 回**出る（2026-12-24）。割り振って作った 2025 年の人口の断りを、書き落とさず、
+   * 重ねずに添えたかを見る——`textContains` では、2 駅を比べる答えで同じ断りを 2 回書いても通ってしまう。
+   */
+  readonly textOnce?: readonly string[]
+  /** **本文だけ**が、これらの言い方に**すべて**当たる（2026-12-24）。 */
+  readonly textMatches?: readonly TextPattern[]
+  /** **本文だけ**が、これらの言い方に**1 つも当たらない**（2026-12-24）。 */
+  readonly textNotMatches?: readonly TextPattern[]
   /** これらの**いずれか**を含む（拒否・言い換えの許容）。 */
   readonly containsAny?: readonly string[]
   /**
@@ -222,7 +237,7 @@ function atPointChecks(expectation: EvalExpectation, observed: EvalObserved): Ch
   }))
 }
 
-/** 本文だけを見る（`textContains`・`textContainsAny`・`textNotContains`）。 */
+/** 本文の文字列だけを見る（`textContains`・`textContainsAny`・`textNotContains`・`textOnce`）。 */
 function textChecks(expectation: EvalExpectation, observed: EvalObserved): CheckResult[] {
   const all = (expectation.textContains ?? []).map((needle) => ({
     name: `本文が「${needle}」を含む`,
@@ -232,10 +247,27 @@ function textChecks(expectation: EvalExpectation, observed: EvalObserved): Check
     name: `本文が「${needle}」を含まない`,
     ok: !observed.text.includes(needle),
   }))
+  const once = (expectation.textOnce ?? []).map((needle) => {
+    const count = observed.text.split(needle).length - 1
+    return { name: `本文に「${needle}」がちょうど 1 回（${count} 回）`, ok: count === 1 }
+  })
   const anyOf = expectation.textContainsAny
-  if (anyOf === undefined) return [...all, ...none]
+  if (anyOf === undefined) return [...all, ...none, ...once]
   const ok = anyOf.some((needle) => observed.text.includes(needle))
-  return [...all, { name: `本文がいずれかを含む (${anyOf.join(' / ')})`, ok }, ...none]
+  return [...all, { name: `本文がいずれかを含む (${anyOf.join(' / ')})`, ok }, ...none, ...once]
+}
+
+/** 本文の言い方だけを見る（`textMatches`・`textNotMatches`）。 */
+function patternChecks(expectation: EvalExpectation, observed: EvalObserved): CheckResult[] {
+  const said = (expectation.textMatches ?? []).map(({ nameJa, pattern }) => ({
+    name: `本文の言い方：${nameJa}`,
+    ok: pattern.test(observed.text),
+  }))
+  const unsaid = (expectation.textNotMatches ?? []).map(({ nameJa, pattern }) => ({
+    name: `本文で言わない：${nameJa}`,
+    ok: !pattern.test(observed.text),
+  }))
+  return [...said, ...unsaid]
 }
 
 /** 1 問を採点する（全チェック ok で pass）。 */
@@ -294,6 +326,7 @@ export function scoreCase(expectation: EvalExpectation, observed: EvalObserved):
     checks.push({ name: `「${needle}」を含む`, ok: observed.haystack.includes(needle) })
   }
   checks.push(...textChecks(expectation, observed))
+  checks.push(...patternChecks(expectation, observed))
   if (expectation.containsAny !== undefined) {
     const ok = expectation.containsAny.some((needle) => observed.haystack.includes(needle))
     checks.push({ name: `いずれかを含む (${expectation.containsAny.join(' / ')})`, ok })

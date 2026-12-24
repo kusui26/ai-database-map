@@ -1,6 +1,6 @@
 'use client'
 
-/** statTable Panel のレンダラ（ラベル付き値の一覧＝増減率 9 ペア等）。`folded` は「題（N）」の 1 行に畳む。 */
+/** statTable Panel のレンダラ（ラベル付き値の一覧＝増減率の年の組など）。`folded` は「題（N）」の 1 行に畳む。 */
 
 import { type StatTablePanel } from '@/shared/protocol'
 import { showsFolded } from '@/shared/stat-table'

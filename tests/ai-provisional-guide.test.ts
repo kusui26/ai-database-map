@@ -1,0 +1,317 @@
+/**
+ * 割り振って作った 2025 年の人口を、AI がどう答えに添えるか（2026-12-24・`docs/261222_PLAN_population_2025_update.md` §8・PR-3）。
+ *
+ * 作り方の文を返り値に入れるだけでは、答えに一度も使われなかった。添える文字そのもの・その数・置き場所を渡す。見ること：
+ * - 文は画面の値の下の 1 行のまま（括弧に入れるため、文末の「です。」だけ除く。参考値の駅は「参考値」まで）
+ * - 駅の詳細：出した半径の 2025 年の数で。人口のタブだけ（乗降・地価などの返却は前と同じ）
+ * - 駅周辺のプロフィール：人口の行の注記に続ける（`tests/ai-station-profile.test.ts`）。答え方（answerGuide）は変えない
+ * - エリア：沿線・駅から N m・地点だけ。公表値の市区町村には無い。**作り方の違うエリアと並べるときは、どこの値かを括弧の中でも言う**
+ *   （言わないと、同じ文にある公表値まで「割り振った値」と読める・独立した点検）
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  AREA_SUMMARY_ANSWER_GUIDE_JA,
+  areaSummaryForLlm,
+  pointAnswerLeadJa,
+  pointMethodJa,
+} from '@/ai/area-summary/for-llm'
+import {
+  provisionalCaveatJa,
+  provisionalFigureReadingJa,
+  provisionalOfKey,
+  provisionalValueGuideJa,
+} from '@/ai/provisional-guide'
+import { buildAreaSummaryResponse, type AreaSummaryParts } from '@/domain/area-summary/build'
+import { pointCircleOf } from '@/domain/area-summary/point-values'
+import { AGE_STRUCTURE_READING_JA } from '@/domain/stations/age-structure'
+import { type AreaRow } from '@/db/queries'
+import { requireEntry } from '@/shared/catalog'
+import { ageRowsOf, KOSUGI_1KM, KOSUGI_STATION, KOSUGI_VALUES_1KM } from './fixtures/age-structure'
+import { KAWASAKI_ROWS, TAKEBASHI, TOYOKO_ROWS, YOKOHAMA_ROWS } from './fixtures/area-summary'
+import { POINT_MESH_CASES } from './fixtures/point-mesh'
+
+const db = vi.hoisted(() => ({
+  stationByGrp: vi.fn(),
+  stationBundle: vi.fn(),
+  stationAgeProfile: vi.fn(),
+}))
+
+vi.mock('@/db/queries', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/db/queries')>()
+  return { ...actual, ...db }
+})
+
+const { TOOL_SPECS } = await import('@/ai/tool-specs')
+
+const CTX = { origin: 'http://localhost:3000' }
+const NOTE = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。'
+const FLAG_NOTE = 'この駅の周りは町の番号や区切りが変わったため、参考値です。'
+const CAVEAT = '（2025年は国勢調査の小地域の人口を当サイトで割り振った値）'
+const MADE_2025 = { year: 2025, noteJa: NOTE }
+const FLAGGED_2025 = { year: 2025, noteJa: `${NOTE}${FLAG_NOTE}` }
+
+afterEach(() => {
+  vi.clearAllMocks()
+})
+
+describe('添える文字（provisional-guide.ts）', () => {
+  it('画面の文を、文末の「です。」だけ除いて括弧に入れる（参考値の駅は「参考値」まで）', () => {
+    const { provisionalJa, provisionalFlagJa } = requireEntry('pop_2025_1km')
+    expect([provisionalJa, provisionalFlagJa]).toEqual([NOTE, FLAG_NOTE])
+    expect(provisionalCaveatJa(NOTE)).toBe(CAVEAT)
+    expect(provisionalCaveatJa(`${NOTE}${FLAG_NOTE}`)).toBe(
+      `（${NOTE}この駅の周りは町の番号や区切りが変わったため、参考値）`,
+    )
+    expect(provisionalCaveatJa('文末が違う文。')).toBe('（文末が違う文）')
+  })
+
+  it('対象は 2025 年の人口と増減率だけ（2020 年まで・推計・参考値の印・知らない key は null）', () => {
+    for (const key of ['pop_2025_500m', 'pop_gr_2025_2020_1km', 'pop_gr_2025_1995_20km']) {
+      expect(provisionalOfKey(key), key).toEqual(MADE_2025)
+    }
+    for (const key of [
+      'pop_2020_1km',
+      'pop_gr_2020_2015_1km',
+      'pop_pred_2024_2025_1km',
+      'pop_gr_pred_2024_2050_1km',
+      'pop_pooled_2025_1km',
+      'pax_2024',
+      'nope',
+    ]) {
+      expect(provisionalOfKey(key), key).toBeNull()
+    }
+  })
+
+  it('数を返す道具は、その数・添える文字・置き場所を言い、数を書かない答えと 2 度目には添えさせない', () => {
+    const guide = provisionalValueGuideJa(MADE_2025, '25,543 人')
+    expect(guide).toMatch(/^2025年の人口（25,543 人）を、概数でも答えに書いたら/)
+    expect(guide).toContain(`「。」の前に「${CAVEAT}」`)
+    expect(guide).toContain('同じ括弧は 1 度だけ')
+    expect(guide).toContain('この数を書かない答えには添えない')
+  })
+
+  it('作り方の違う値と並べるときは、どこの値かを、条件と括弧の中の両方で言う', () => {
+    const guide = provisionalValueGuideJa(MADE_2025, '770,020 人', '東急東横線の沿線の')
+    expect(guide).toMatch(/^東急東横線の沿線の2025年の人口（770,020 人）/)
+    expect(guide).toContain(`「（東急東横線の沿線の${CAVEAT.slice(1)}」`)
+  })
+
+  it('順位は、いつの値かを言う文に。散布は、どちらの指標の期間かも言う（もう片方の期間は違う）', () => {
+    const ranking = provisionalFigureReadingJa(MADE_2025, '2020→2025年')
+    expect(ranking).toContain('答えでは、いつの値か（2020→2025年）を言い')
+    expect(ranking).toContain(`「${CAVEAT}」`)
+    expect(provisionalFigureReadingJa(MADE_2025, '2020→2025年', '人口増減率')).toContain(
+      '人口増減率がいつの値か（2020→2025年）を言い',
+    )
+  })
+})
+
+describe('駅の詳細（getStationDetail の reading）', () => {
+  const values2025 = {
+    ...KOSUGI_VALUES_1KM,
+    pop_2025_1km: 78961,
+    pop_gr_2025_2020_1km: 4.7,
+    pop_2020_500m: 24_000,
+    pop_2025_500m: 25_111,
+  }
+
+  beforeEach(() => {
+    db.stationByGrp.mockResolvedValue(KOSUGI_STATION)
+    db.stationBundle.mockResolvedValue(new Map(Object.entries(values2025)))
+    db.stationAgeProfile.mockResolvedValue(ageRowsOf(1000, KOSUGI_1KM))
+  })
+
+  async function readingOf(input: { category?: string; radiusM?: number }): Promise<unknown> {
+    const spec = TOOL_SPECS.getStationDetail
+    const { forLlm } = await spec.run(spec.inputSchema.parse({ grp: '武蔵小杉#0', ...input }), CTX)
+    return JSON.parse(JSON.stringify(forLlm)).reading
+  }
+
+  it('人口のタブ（将来推計も同じタブ）は、出した半径の 2025 年の数で。年齢の読み方は前のまま続く', async () => {
+    const guide = provisionalValueGuideJa(MADE_2025, '78,961 人')
+    for (const category of ['population', 'population_forecast']) {
+      expect(await readingOf({ category }), category).toBe(`${guide}${AGE_STRUCTURE_READING_JA}`)
+    }
+    expect(await readingOf({ category: 'population', radiusM: 500 })).toBe(
+      `${provisionalValueGuideJa(MADE_2025, '25,111 人')}${AGE_STRUCTURE_READING_JA}`,
+    )
+  })
+
+  it('参考値の駅は、参考値であることまで添えさせる（その半径の印だけ）', async () => {
+    db.stationBundle.mockResolvedValue(
+      new Map(Object.entries({ ...values2025, pop_pooled_2025_1km: 1 })),
+    )
+    expect(await readingOf({ category: 'population' })).toBe(
+      `${provisionalValueGuideJa(FLAGGED_2025, '78,961 人')}${AGE_STRUCTURE_READING_JA}`,
+    )
+    expect(await readingOf({ category: 'population', radiusM: 500 })).toBe(
+      `${provisionalValueGuideJa(MADE_2025, '25,111 人')}${AGE_STRUCTURE_READING_JA}`,
+    )
+  })
+
+  it('2025 年の値の無い半径は、年齢の読み方だけ（以前と同じ）', async () => {
+    db.stationBundle.mockResolvedValue(new Map(Object.entries(KOSUGI_VALUES_1KM)))
+    expect(await readingOf({ category: 'population' })).toBe(AGE_STRUCTURE_READING_JA)
+  })
+
+  it('ほかのタブの返却には、読み方を足さない', async () => {
+    for (const category of [undefined, 'passenger', 'land_price', 'bus', 'establishment']) {
+      expect(await readingOf(category === undefined ? {} : { category }), category).toBeUndefined()
+    }
+  })
+})
+
+describe('エリアの要約（getAreaSummary の answerGuide）', () => {
+  const NONE = { stationCount: 1, statRows: [], line: null, circle: null, point: null } as const
+  const lineOf = (row: AreaRow): AreaSummaryParts => ({
+    ...NONE,
+    area: { type: 'line', ref: row.key, row },
+  })
+  const cityOf = (row: AreaRow): AreaSummaryParts => ({
+    ...NONE,
+    area: { type: 'admin', ref: row.key, row, children: [] },
+  })
+  /** 駅から 1km（人口は 2020・2025 年だけ・`flagged` は参考値の印）。 */
+  const nearOf = (label: string, pop2025: number, flagged: boolean): AreaSummaryParts => ({
+    ...NONE,
+    area: {
+      type: 'near',
+      ref: `near:${label}#0@1000`,
+      origin: { ...TAKEBASHI, grp: `${label}#0`, stationName: label, label },
+      withinM: 1000,
+    },
+    circle: new Map([
+      ['pop_2020', 40_000],
+      ['pop_2025', pop2025],
+    ]),
+    circleNotices: new Set(flagged ? ['pop_2025'] : []),
+  })
+  /** 固定データの地点の円（経度と半径で選ぶ）。 */
+  const pointOf = (lon: number, withinM: number): AreaSummaryParts => {
+    const found = POINT_MESH_CASES.find((each) => each.lon === lon && each.radiusM === withinM)
+    if (found === undefined) throw new Error(`地点の固定データが無い: ${lon} ${withinM}m`)
+    const { cells250, cells500, lat } = found
+    const values = new Map(Object.entries(found.values))
+    const circle = pointCircleOf({ cells250, cells500, values })
+    if (!circle.ok) throw new Error('地点の円を作れない')
+    return {
+      ...NONE,
+      area: {
+        type: 'point',
+        ref: `point:${lon},${lat}@${withinM}`,
+        point: { lon, lat },
+        withinM,
+        town: null,
+      },
+      point: circle.circle,
+    }
+  }
+  const guideOf = (...parts: readonly AreaSummaryParts[]): string =>
+    areaSummaryForLlm(buildAreaSummaryResponse(parts, [], 1000, null), []).answerGuide
+
+  const [toyoko] = TOYOKO_ROWS
+  const [yokohama] = YOKOHAMA_ROWS
+  const [kawasaki] = KAWASAKI_ROWS
+  if (toyoko === undefined || yokohama === undefined || kawasaki === undefined) {
+    throw new Error('固定データが空')
+  }
+  const POINT_1KM = '選んだ地点から 1km'
+  /** 日吉の地点（53,560 人）と、晴海（2020 年より後に人が住んだ所・500m と 700m）。 */
+  const HIYOSHI = 139.642
+  const HARUMI = 139.77656
+
+  it('沿線は、その数の添え方を先頭に置く', () => {
+    expect(guideOf(lineOf(toyoko))).toBe(
+      `${provisionalValueGuideJa(MADE_2025, '770,020 人')}${AREA_SUMMARY_ANSWER_GUIDE_JA}`,
+    )
+  })
+
+  it('市区町村（公表値）だけなら、いくつ並べても前と同じ答え方', () => {
+    expect(guideOf(cityOf(yokohama))).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
+    expect(guideOf(cityOf(yokohama), cityOf(kawasaki))).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
+  })
+
+  it('市と沿線を比べるときは、沿線の値だと言う（市の公表値に付けさせない）', () => {
+    const guide = guideOf(cityOf(yokohama), lineOf(toyoko))
+    expect(guide).toBe(
+      `${provisionalValueGuideJa(MADE_2025, '770,020 人', '東急東横線の沿線の')}${AREA_SUMMARY_ANSWER_GUIDE_JA}`,
+    )
+    expect(guide).not.toContain('3,750,952')
+  })
+
+  it('沿線 2 本はどちらも同じ作り方：2 つの数を並べ、名前は付けない', () => {
+    const second = {
+      ...toyoko,
+      key: 'line:26003@1000',
+      labelJa: '東急田園都市線の沿線（駅から 1km）',
+    }
+    const values = new Map([...toyoko.values, ['pop_2025', 832_809.6]] as const)
+    expect(guideOf(lineOf(toyoko), lineOf({ ...second, values }))).toBe(
+      `${provisionalValueGuideJa(MADE_2025, '770,020 人・832,810 人')}${AREA_SUMMARY_ANSWER_GUIDE_JA}`,
+    )
+  })
+
+  it('市と沿線 2 本：沿線 2 本の名前と数を、どちらも言う', () => {
+    const second = {
+      ...toyoko,
+      key: 'line:26003@1000',
+      labelJa: '東急田園都市線の沿線（駅から 1km）',
+    }
+    expect(guideOf(cityOf(yokohama), lineOf(toyoko), lineOf(second))).toContain(
+      '東急東横線の沿線・東急田園都市線の沿線の2025年の人口（770,020 人・770,020 人）',
+    )
+  })
+
+  it('参考値の駅とそうでない駅の円は、断りを分ける（参考値でない駅まで参考値と言わせない・並びに依らない）', () => {
+    const soka = nearOf('草加', 42_849, true)
+    const senju = nearOf('北千住', 51_000, false)
+    const flagged = provisionalValueGuideJa(FLAGGED_2025, '42,849 人', '草加から 1kmの')
+    const plain = provisionalValueGuideJa(MADE_2025, '51,000 人', '北千住から 1kmの')
+    expect(guideOf(soka, senju)).toBe(`${flagged}${plain}${AREA_SUMMARY_ANSWER_GUIDE_JA}`)
+    expect(guideOf(senju, soka)).toBe(`${plain}${flagged}${AREA_SUMMARY_ANSWER_GUIDE_JA}`)
+    expect(guideOf(soka)).toBe(
+      `${provisionalValueGuideJa(FLAGGED_2025, '42,849 人')}${AREA_SUMMARY_ANSWER_GUIDE_JA}`,
+    )
+  })
+
+  it('地点の円：名前の言い方 → 2025 年の人口の断り → 2025 年の人口を書かない答えの作り方', () => {
+    expect(guideOf(pointOf(HIYOSHI, 1000))).toBe(
+      [
+        pointAnswerLeadJa([POINT_1KM]),
+        provisionalValueGuideJa(MADE_2025, '53,560 人'),
+        pointMethodJa([POINT_1KM], false),
+        AREA_SUMMARY_ANSWER_GUIDE_JA,
+      ].join(''),
+    )
+    expect(pointAnswerLeadJa([POINT_1KM])).toContain('「選んだ地点から 1km」')
+    expect(pointMethodJa([POINT_1KM], false)).toContain('「（250m の区画で按分）」')
+  })
+
+  it('地点と区を比べるときは、断りも按分も、地点の値だと括弧の中で言う（区は公表値）', () => {
+    const guide = guideOf(pointOf(HIYOSHI, 1000), cityOf(yokohama))
+    expect(guide).toContain(provisionalValueGuideJa(MADE_2025, '53,560 人', `${POINT_1KM}の`))
+    expect(guide).toContain('「（選んだ地点から 1kmは 250m の区画で按分）」')
+    expect(guide).not.toContain('「（250m の区画で按分）」')
+  })
+
+  it('同じ地点の 500m と 700m：どちらの数も、同じ断り（2 つ目を「按分」扱いにしない）', () => {
+    const guide = guideOf(pointOf(HARUMI, 500), pointOf(HARUMI, 700))
+    expect(guide).toContain(provisionalValueGuideJa(MADE_2025, '6,279 人・9,093 人'))
+    expect(guide).toContain('「選んだ地点から 500m」・「選んだ地点から 700m」のように')
+  })
+
+  it('同じ半径の 2 つの地点と区：題の緯度・経度は括弧の中に入れず、名前は 1 つにまとめる', () => {
+    const guide = guideOf(pointOf(HIYOSHI, 1000), pointOf(139.6375, 1000), cityOf(yokohama))
+    expect(guide).toContain(
+      provisionalValueGuideJa(MADE_2025, '53,560 人・53,927 人', `${POINT_1KM}の`),
+    )
+    expect(guide).toContain('「（選んだ地点から 1kmは 250m の区画で按分）」')
+  })
+
+  it('人の住んでいない地点（羽田空港）には、2025 年の断りが無い', () => {
+    const guide = guideOf(pointOf(139.7811, 300))
+    expect(guide).not.toContain('割り振った値')
+    expect(guide).toContain('「選んだ地点から 300m」')
+  })
+})

@@ -14,6 +14,7 @@ import {
   salesPanels,
   stationCardPanel,
 } from '@/domain/stations/panels'
+import { entries } from '@/shared/catalog'
 import { panelSchema } from '@/shared/protocol'
 import { CATEGORY_COLORS } from '@/shared/constants'
 import { KOSUGI_1KM, KOSUGI_STATION, KOSUGI_VALUES_1KM, ageRowsOf } from './fixtures/age-structure'
@@ -298,6 +299,62 @@ describe('populationPanels：2025 年の実績', () => {
       { label: '2020→2025', value: '+5.0%', flagged: false },
       { label: '2015→2025', value: '+26.0%', flagged: false },
     ])
+  })
+
+  describe('増減率の表の年の組（D-6・2026-12-24）', () => {
+    /** 1km の人口増減率の全部の組（15 組・カタログから）。値は「何番目か」にして、行と組の取り違えを見つける。 */
+    const allPairs = entries.filter(
+      ({ baseMetric, radiusM }) => baseMetric === 'pop_gr' && radiusM === 1000,
+    )
+    const rowsOf = (keys: readonly string[]) => {
+      const values = new Map(keys.map((key, index) => [key, index + 1] as const))
+      const [, table] = populationPanels(buildStationDetail(station, values), 1000)
+      return table?.type === 'statTable' ? table.rows : []
+    }
+
+    it('続く 5 年の 6 行と、各年から 2025 年への 5 行（途中の年で終わる長い組は出さない）', () => {
+      expect(allPairs).toHaveLength(15)
+      expect(rowsOf(allPairs.map(({ key }) => key)).map((row) => row.label)).toEqual([
+        '1995→2000',
+        '2000→2005',
+        '2005→2010',
+        '2010→2015',
+        '2015→2020',
+        '2020→2025',
+        '2015→2025',
+        '2010→2025',
+        '2005→2025',
+        '2000→2025',
+        '1995→2025',
+      ])
+    })
+
+    it('行の値は、その組の値のまま（間引いても、ほかの組の値とずれない）', () => {
+      const keys = allPairs.map(({ key }) => key)
+      const valueOf = (year: number, yearBase: number): string => {
+        const at = allPairs.findIndex((each) => each.year === year && each.yearBase === yearBase)
+        return `+${at + 1}.0%`
+      }
+      for (const { label, value } of rowsOf(keys)) {
+        const [yearBase = 0, year = 0] = label.split('→').map(Number)
+        expect(value, label).toBe(valueOf(year, yearBase))
+      }
+    })
+
+    it('2025 年の組が無い駅（2025 年の値が無い）は、前と同じ 9 行（2020 年がいちばん新しい年）', () => {
+      const before = allPairs.filter(({ year }) => year !== 2025).map(({ key }) => key)
+      expect(rowsOf(before).map((row) => row.label)).toEqual([
+        '1995→2000',
+        '2000→2005',
+        '2005→2010',
+        '2010→2015',
+        '2015→2020',
+        '2010→2020',
+        '2005→2020',
+        '2000→2020',
+        '1995→2020',
+      ])
+    })
   })
 
   it('500m の秘匿の注意は、国のメッシュの最新の年（2020 年）のまま（2025 年の値に秘匿は無い）', () => {

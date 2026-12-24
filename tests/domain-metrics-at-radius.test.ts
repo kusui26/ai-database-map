@@ -34,7 +34,7 @@ const allVariants: readonly MetricVariant[] = CATEGORIES.flatMap((category) =>
 
 describe('openingMetricKey：図を開いたときの指標（2026-11-14・地図の半径に合わせる）', () => {
   it('散布の既定の X 軸（定数は 2km）は、地図の半径で開く——地図が 1km なら 1km', () => {
-    expect(openingMetricKey(null, DEFAULT_SCATTER_X, 1000)).toBe('pop_gr_2020_2015_1km')
+    expect(openingMetricKey(null, DEFAULT_SCATTER_X, 1000)).toBe('pop_gr_2025_2020_1km')
   })
 
   it('ランキング・散布の既定は、地図のどの半径でもその半径で開く（同じ指標のまま）', () => {
@@ -63,7 +63,7 @@ describe('openingMetricKey：図を開いたときの指標（2026-11-14・地�
   })
 
   it('カタログに無い指標（手で書き換えた URL）は、既定の指標を地図の半径で', () => {
-    expect(openingMetricKey('nope_2km', DEFAULT_RANKING_KEY, 5000)).toBe('pop_gr_2020_2015_5km')
+    expect(openingMetricKey('nope_2km', DEFAULT_RANKING_KEY, 5000)).toBe('pop_gr_2025_2020_5km')
   })
 })
 

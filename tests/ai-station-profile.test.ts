@@ -25,6 +25,7 @@ import {
   type McpToolRegistry,
   type McpToolResult,
 } from '@/ai/mcp-tools'
+import { provisionalValueGuideJa } from '@/ai/provisional-guide'
 import { resetRateLimitStore } from '@/ai/rate-limit'
 import { PROFILE_ANSWER_GUIDE_JA, TOOL_SPECS } from '@/ai/tool-specs'
 import { type StationProfileEffect, type ToolEffect } from '@/ai/types'
@@ -48,6 +49,11 @@ vi.mock('@/db/queries', async (importOriginal) => {
 })
 
 const CTX = { origin: 'http://localhost:3000' }
+/** 割り振って作った 2025 年の人口の断り（カタログの文）。 */
+const MADE_2025 = {
+  year: 2025,
+  noteJa: '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。',
+} as const
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -97,6 +103,18 @@ describe('getStationProfile（ツール）', () => {
     expect(db.stationProfileRanks.mock.calls[0]?.[2]).toBe('横浜市')
   })
 
+  it('参考値の駅の人口は、参考値であることまで添えさせる（値にも ⚠・2026-12-24）', async () => {
+    const values = { ...VALUES_1KM, ...VALUES_500M, pop_pooled_2025_1km: 1 }
+    db.stationBundle.mockResolvedValue(new Map(Object.entries(values)))
+    const { forLlm } = await runTool({ grp: '横浜#0' })
+    const noteJa = `${MADE_2025.noteJa}この駅の周りは町の番号や区切りが変わったため、参考値です。`
+    expect(pick(forLlm, 'sections', 0, 'items', 0)).toMatchObject({
+      name: '人口',
+      flagged: true,
+      note: `${noteJa}${provisionalValueGuideJa({ ...MADE_2025, noteJa }, '45,597 人')}`,
+    })
+  })
+
   it('LLM には、サーバが決めた性格・位置・注記・見ていないことを文字列のまま渡す', async () => {
     const { forLlm } = await runTool({ grp: '横浜#0' })
     expect(pick(forLlm, 'character')).toEqual({
@@ -110,9 +128,19 @@ describe('getStationProfile（ツール）', () => {
       when: '2025年',
       value: '45,597 人',
       positions: ['神奈川県内 348 駅中 66 位（上位 19%）', '横浜市内 137 駅中 37 位（上位 28%）'],
-      // 作り方の断り（画面の値の下の 1 行と同じ文・2026-12-23）
-      note: '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。',
+      // 作り方の断り（画面の値の下の 1 行と同じ文・2026-12-23）に、答えへの添え方が続く（2026-12-24・数を書いた回だけ添える）
+      note: `${MADE_2025.noteJa}${provisionalValueGuideJa(MADE_2025, '45,597 人')}`,
     })
+    // ほかの項目の注記には足さない
+    const notes = z
+      .array(
+        z.object({ items: z.array(z.object({ name: z.string(), note: z.string().optional() })) }),
+      )
+      .parse(pick(forLlm, 'sections'))
+      .flatMap((section) => section.items)
+    expect(
+      notes.filter((item) => item.note?.includes('割り振った値')).map((item) => item.name),
+    ).toEqual(['人口'])
     expect(pick(forLlm, 'notCovered')).toEqual(expect.arrayContaining(['治安（犯罪の件数）']))
     // 答え方は結果と一緒に渡す（型名を言い換えない・箇条書きにしない・ツールに無い事実を書かない）
     expect(pick(forLlm, 'answerGuide')).toBe(PROFILE_ANSWER_GUIDE_JA)

@@ -20,7 +20,9 @@ import {
   AREA_SUMMARY_ANSWER_GUIDE_JA,
   areaSummaryForLlm,
   pointAnswerLeadJa,
+  pointMethodJa,
 } from '@/ai/area-summary/for-llm'
+import { provisionalValueGuideJa } from '@/ai/provisional-guide'
 import { type SummaryAreasDeps } from '@/ai/area-summary/resolve'
 import { type SelectedPoint } from '@/ai/selected-point'
 import { buildAreaIndex } from '@/ai/area/place-index'
@@ -70,6 +72,16 @@ const names = vi.hoisted(() => ({ summaryAreasDeps: vi.fn() }))
 vi.mock('@/ai/area-summary/deps', () => names)
 
 const ALL_ROWS = [...YOKOHAMA_ROWS, ...KAWASAKI_ROWS, ...TOYOKO_ROWS, ...KANAGAWA_ROWS]
+/** 日吉の地点（固定データ・2025 年 53,560 人）の円 1 つの答え方。 */
+function pointGuideOf(labelJa: string): string {
+  const noteJa = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。'
+  return [
+    pointAnswerLeadJa([labelJa]),
+    provisionalValueGuideJa({ year: 2025, noteJa }, '53,560 人'),
+    pointMethodJa([labelJa], false),
+    AREA_SUMMARY_ANSWER_GUIDE_JA,
+  ].join('')
+}
 const CTX: ToolRunContext = { origin: 'http://localhost:3000' }
 
 const NAME_DEPS: SummaryAreasDeps = {
@@ -596,12 +608,8 @@ describe('地点の周り（アプリのチャットの here・MCP の point・2
 
   it('答え方の先頭に、地点の円の値の言い方（名前と作り方の括弧）を置く。地点の無い要約は前のまま', async () => {
     const point = llmOf((await runHere({ areas: [{ here: true }] })).forLlm)
-    expect(point.answerGuide).toBe(
-      `${pointAnswerLeadJa('選んだ地点から 1km')}${AREA_SUMMARY_ANSWER_GUIDE_JA}`,
-    )
-    expect(pointAnswerLeadJa('選んだ地点から 2km')).toContain(
-      '「選んだ地点から 2km（250m の区画で按分）」',
-    )
+    // 名前の言い方 → 2025 年の人口の断り → ほかの値の作り方（2026-12-24・組み合わせは `tests/ai-provisional-guide.test.ts`）
+    expect(point.answerGuide).toBe(pointGuideOf('選んだ地点から 1km'))
     const city = llmOf((await runHere({ areas: [{ municipality: '横浜市' }] })).forLlm)
     expect(city.answerGuide).toBe(AREA_SUMMARY_ANSWER_GUIDE_JA)
   })
@@ -651,9 +659,7 @@ describe('地点の周り（アプリのチャットの here・MCP の point・2
         name: '日吉本町三丁目の代表点から 2km',
       }),
     ])
-    expect(llm.answerGuide).toBe(
-      `${pointAnswerLeadJa('日吉本町三丁目の代表点から 2km')}${AREA_SUMMARY_ANSWER_GUIDE_JA}`,
-    )
+    expect(llm.answerGuide).toBe(pointGuideOf('日吉本町三丁目の代表点から 2km'))
     const response = areaEffectOf(effects).response
     expect(response.areas[0]?.ref).toBe('town:141090030003@2000')
     expect(response.sources.some((each) => each.source.startsWith('位置参照情報 国土交通省'))).toBe(

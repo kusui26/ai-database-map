@@ -9,6 +9,8 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { CopyButton } from '@/components/CopyButton'
+import { catalog } from '@/shared/catalog'
+import { formatNumber } from '@/shared/format'
 
 export const metadata: Metadata = {
   title: 'Claude で使う（MCP・プラグイン導入）',
@@ -87,7 +89,11 @@ const TOOLS: readonly { name: string; desc: string }[] = [
     name: 'find_evacuation_sites / find_escape_direction',
     desc: '指定緊急避難場所・区域外への向き',
   },
-  { name: 'get_metrics_catalog', desc: '自己記述カタログ（884 列の正確なキー・単位・年次）' },
+  {
+    name: 'get_metrics_catalog',
+    // 列の数はカタログから（指標を足すたびに、書いた数が古くなっていた・2026-12-24）。
+    desc: `自己記述カタログ（${formatNumber(catalog.columnCount, 'int')} 列の正確なキー・単位・年次）`,
+  },
 ]
 
 /** 冒頭に置く実例。**実際の受け入れテストの応答から抜粋**した値で、作文ではない

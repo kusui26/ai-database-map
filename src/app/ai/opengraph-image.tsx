@@ -1,4 +1,6 @@
 import { ImageResponse } from 'next/og'
+import { catalog } from '@/shared/catalog'
+import { formatNumber } from '@/shared/format'
 
 // `/ai` 専用の OG 画像。ルートの画像は地図アプリの紹介なので、リンクを共有したときに
 // 「自分の Claude から使える」という話が伝わらない。ここはその 1 点だけを言う。
@@ -9,7 +11,12 @@ export const alt = 'Ask your own Claude about 9,273 train stations in Japan — 
 export const size = { width: 1200, height: 630 }
 export const contentType = 'image/png'
 
-const FACTS: readonly string[] = ['9,273 stations', '884 columns', '15 tools', 'read-only']
+const FACTS: readonly string[] = [
+  '9,273 stations',
+  `${formatNumber(catalog.columnCount, 'int')} columns`,
+  '15 tools',
+  'read-only',
+]
 
 function Brand() {
   return (

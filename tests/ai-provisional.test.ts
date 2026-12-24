@@ -3,12 +3,14 @@
  *
  * 国の 2025 年のメッシュが出るまで、2025 年の人口は国勢調査の小地域の人口を割り振った値。画面の値の下の 1 行と同じ文
  * （カタログの `provisionalJa`）を、順位と散布は `reading`、データセットは `notes` と meta.json に載せる。使わない指標の返却は
- * 以前と同じ形（知らない欄を足すと、関係の無い答えが変わる）。
+ * 以前と同じ形（知らない欄を足すと、関係の無い答えが変わる）。順位と散布の `reading` は、答えへの添え方（期間と添える文字・
+ * 2026-12-24・PR-3・言葉は `tests/ai-provisional-guide.test.ts`）。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type StationListItem } from '@/shared/api'
 import { datasetSecret, signDatasetToken } from '@/ai/dataset/token'
+import { provisionalFigureReadingJa } from '@/ai/provisional-guide'
 import { resetRateLimitStore } from '@/ai/rate-limit'
 
 const db = vi.hoisted(() => ({
@@ -29,6 +31,9 @@ const { GET } = await import('@/app/api/dataset/route')
 
 const CTX = { origin: 'http://localhost:3000' }
 const MADE_HOW = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。'
+/** 期間（「2020→2025年」）ごとの、順位と散布の添え方（散布は、どちらの指標の期間かも）。 */
+const readingOf = (periodJa: string, metricJa = ''): string =>
+  provisionalFigureReadingJa({ year: 2025, noteJa: MADE_HOW }, periodJa, metricJa)
 const KACHIDOKI: StationListItem = {
   grp: '勝どき#0',
   stationName: '勝どき',
@@ -79,11 +84,60 @@ afterEach(() => {
 })
 
 describe('順位（rankStations）', () => {
-  it('既定の年（2020→2025 年・人口も 2025 年）の順位には、作り方の文を reading に', async () => {
-    for (const metric of ['pop_gr', 'pop']) {
+  it('既定の年（2020→2025 年・人口も 2025 年）の順位には、いつの値かと作り方の添え方を reading に', async () => {
+    for (const [metric, periodJa] of [
+      ['pop_gr', '2020→2025年'],
+      ['pop', '2025年'],
+      ['pop_gr_2025_1995_5km', '1995→2025年'],
+    ] as const) {
       const { forLlm } = await TOOL_SPECS.rankStations.run({ metric }, CTX)
-      expect(jsonOf(forLlm).reading, metric).toBe(MADE_HOW)
+      expect(jsonOf(forLlm).reading, metric).toBe(readingOf(periodJa))
     }
+  })
+
+  describe('頼まれた向きの駅が 1 つも無い順位（2026-12-24・言い方は `tests/ai-ranking-none.test.ts`）', () => {
+    /** 先頭の駅の値だけ決めた順位を頼む。 */
+    async function readingAt(value: number, input: Record<string, unknown>): Promise<string> {
+      const row = {
+        grp: '白丸#0',
+        stationName: '白丸',
+        prefecture: '東京都',
+        flagValue: 0,
+        rank: 1,
+      }
+      db.rankByColumn.mockResolvedValue({
+        rows: [{ ...row, value }],
+        total: 4,
+        outOfBounds: 0,
+      })
+      const parsed = TOOL_SPECS.rankStations.inputSchema.parse({ metric: 'pop_gr', ...input })
+      const { forLlm } = await TOOL_SPECS.rankStations.run(parsed, CTX)
+      return String(jsonOf(forLlm).reading)
+    }
+
+    it('そのことを先に言い、作り方の添え方を続ける', async () => {
+      const reading = await readingAt(0, {})
+      expect(reading).toMatch(
+        /^人口が増えたと言える駅は 1 つもありません（増減率のある 4 駅のうち、いちばん上の白丸で \+0\.0%）/,
+      )
+      expect(reading.endsWith(readingOf('2020→2025年'))).toBe(true)
+    })
+
+    it('頼まれた向きで言う（下位なら「減った」・上位の先頭が増えていれば言わない）', async () => {
+      expect(await readingAt(0.4, { order: 'asc' })).toMatch(/^人口が減ったと言える駅は 1 つも/)
+      expect(await readingAt(-0.4, { order: 'asc' })).toBe(readingOf('2020→2025年'))
+      expect(await readingAt(0.4, { order: 'desc' })).toBe(readingOf('2020→2025年'))
+    })
+
+    it('⚠ を除いた順位は、除いたあとの駅の話だと言う（既定は除かない）', async () => {
+      expect(await readingAt(-0.2, { excludeLowN: true })).toContain('（⚠ を除く、増減率のある')
+      expect(await readingAt(-0.2, {})).toContain('（増減率のある')
+    })
+
+    it('値の範囲を付けた順位では言わない（「0% 以下」で絞った先頭は、いつも 0 以下）', async () => {
+      expect(await readingAt(-0.2, { maxValue: 0 })).toBe(readingOf('2020→2025年'))
+      expect(await readingAt(0.2, { minValue: 0, order: 'asc' })).toBe(readingOf('2020→2025年'))
+    })
   })
 
   it('2020 年までの人口・推計・ほかの指標の順位には付けない（返却は以前と同じ形）', async () => {
@@ -96,12 +150,13 @@ describe('順位（rankStations）', () => {
 
 describe('散布（compareGrowth）', () => {
   it('どちらかの軸が 2025 年の人口なら 1 回だけ付ける（両方でも重ねない）', async () => {
-    const readingOf = async (x: string, y: string): Promise<unknown> =>
+    const figureReading = async (x: string, y: string): Promise<unknown> =>
       jsonOf((await TOOL_SPECS.compareGrowth.run({ x, y }, CTX)).forLlm).reading
-    expect(await readingOf('pop_gr', 'rate_covid')).toBe(MADE_HOW)
-    expect(await readingOf('rate_covid', 'pop')).toBe(MADE_HOW)
-    expect(await readingOf('pop_gr', 'pop')).toBe(MADE_HOW)
-    expect(await readingOf('pop_gr_2020_2015_1km', 'rate_covid')).toBeUndefined()
+    // もう片方の軸は期間が違う（コロナ前後の回復率は 2019→2022 年）ので、どちらの期間かを言う
+    expect(await figureReading('pop_gr', 'rate_covid')).toBe(readingOf('2020→2025年', '人口増減率'))
+    expect(await figureReading('rate_covid', 'pop')).toBe(readingOf('2025年', '人口'))
+    expect(await figureReading('pop_gr', 'pop')).toBe(readingOf('2020→2025年', '人口増減率'))
+    expect(await figureReading('pop_gr_2020_2015_1km', 'rate_covid')).toBeUndefined()
   })
 })
 

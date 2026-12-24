@@ -19,7 +19,7 @@
   履歴は増やさず、図の中身も作り直さない
 - 図の中でカテゴリ・指標を替えても半径は保つ（以前はカテゴリの先頭＝多くは 500m に飛んだ）。
   半径の無い指標から替えるときは地図の半径
-- 開いた図に指標があれば（共有リンク・戻る・チャットの ⤢）、開いた時点の地図の半径で上書きしない
+- 開いた図に指標があれば（共有リンク・戻る・チャットの ⤢）、開いた時点の地図の半径で上書きしない（既定と違う期間の指標もそのまま）
 - 狭い画面（モーダル）でも同じ
 """
 
@@ -156,12 +156,12 @@ def user_report(browser: Browser) -> None:
     s = Session(browser, WIDE)
     s.open("")
     open_fab(s.page, "ランキング")
-    s.expect_params("ランキングは 1km で開く", {"fig": "ranking", "figM": "pop_gr_2020_2015_1km"})
+    s.expect_params("ランキングは 1km で開く", {"fig": "ranking", "figM": "pop_gr_2025_2020_1km"})
     close_canvas(s.page)
     open_fab(s.page, "散布図")
     s.expect_params(
         "散布図の X 軸も 1km で開く（以前は 2km）",
-        {"fig": "scatter", "figX": "pop_gr_2020_2015_1km", "figY": "rate_covid"},
+        {"fig": "scatter", "figX": "pop_gr_2025_2020_1km", "figY": "rate_covid"},
     )
     c = canvas(s.page)
     check("散布図の X 軸の半径の表示も 1km", segment_selected(c, "X軸 半径 1km"))
@@ -173,11 +173,11 @@ def open_at_map_radius(browser: Browser) -> None:
     s = Session(browser, WIDE)
     s.open("?r=5000")
     open_fab(s.page, "ランキング")
-    s.expect_params("ランキングは 5km で開く（以前は 1km）", {"fig": "ranking", "figM": "pop_gr_2020_2015_5km"})
+    s.expect_params("ランキングは 5km で開く（以前は 1km）", {"fig": "ranking", "figM": "pop_gr_2025_2020_5km"})
     check("ランキングの半径の表示も 5km", segment_selected(canvas(s.page), "半径 5km"))
     close_canvas(s.page)
     open_fab(s.page, "散布図")
-    s.expect_params("散布図の X 軸は 5km で開く（以前は 2km）", {"fig": "scatter", "figX": "pop_gr_2020_2015_5km"})
+    s.expect_params("散布図の X 軸は 5km で開く（以前は 2km）", {"fig": "scatter", "figX": "pop_gr_2025_2020_5km"})
     close_canvas(s.page)
     open_fab(s.page, "エリア")
     s.expect_params("エリアの図は 5km で開く（以前は 1km）", {"fig": "area", "figR": "5000"})
@@ -191,12 +191,12 @@ def scatter_follows_map(browser: Browser) -> None:
     s = Session(browser, WIDE)
     s.open("")
     open_fab(s.page, "散布図")
-    s.expect_params("1km で開く", {"fig": "scatter", "figX": "pop_gr_2020_2015_1km"})
+    s.expect_params("1km で開く", {"fig": "scatter", "figX": "pop_gr_2025_2020_1km"})
     before = s.history_length()
     added, kept = selects_added(s.page, lambda: click_map_radius(s, "10km"))
     s.expect_params(
         "地図を 10km にすると X 軸も 10km（Y 軸の半径なしの指標はそのまま）",
-        {"r": "10000", "figX": "pop_gr_2020_2015_10km", "figY": "rate_covid"},
+        {"r": "10000", "figX": "pop_gr_2025_2020_10km", "figY": "rate_covid"},
     )
     check("X 軸の半径の表示も 10km", segment_selected(canvas(s.page), "X軸 半径 10km"))
     check("履歴は増えない（半径は調整＝replace）", s.history_length() == before, f"{before} → {s.history_length()}")
@@ -225,7 +225,7 @@ def ranking_follows_map(browser: Browser) -> None:
     s = Session(browser, WIDE)
     s.open("?r=5000")
     open_fab(s.page, "ランキング")
-    s.expect_params("5km で開く", {"fig": "ranking", "figM": "pop_gr_2020_2015_5km"})
+    s.expect_params("5km で開く", {"fig": "ranking", "figM": "pop_gr_2025_2020_5km"})
     c = canvas(s.page)
     c.get_by_label("カテゴリ", exact=True).select_option("land_price")
     s.expect_params("地価の先頭（半径なし）", {"figM": "lp_near_price"})
@@ -281,7 +281,7 @@ def narrow_modal(browser: Browser) -> None:
     open_fab(s.page, "散布図")
     dialog = s.page.get_by_role("dialog", name="散布図")
     dialog.wait_for(state="visible", timeout=30_000)
-    s.expect_params("散布図の X 軸は 5km（以前は 2km）", {"fig": "scatter", "figX": "pop_gr_2020_2015_5km"})
+    s.expect_params("散布図の X 軸は 5km（以前は 2km）", {"fig": "scatter", "figX": "pop_gr_2025_2020_5km"})
     check("モーダルの X 軸の半径の表示も 5km", segment_selected(dialog, "X軸 半径 5km"))
     s.finish("narrow")
 

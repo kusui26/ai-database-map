@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import { emptyFigureCount, POINT_MATCH_M, scoreCase, type EvalObserved } from '@/ai/eval/score'
 import { EVAL_CASES } from '@/ai/eval/cases'
+import { DEFAULT_RANKING_KEY } from '@/domain/metrics'
+import { requireEntry } from '@/shared/catalog'
 import { mapPointFromTuple, mapPointToTuple } from '@/shared/map-point'
 import { viewportFromTuple } from '@/shared/viewport'
 
@@ -158,6 +160,41 @@ describe('scoreCase', () => {
     ])
   })
 
+  it('textOnce は、本文にちょうど 1 回のときだけ通る（書き落とし・重ね書き・図の JSON だけは落とす・2026-12-24）', () => {
+    const caveat = '当サイトで割り振った値'
+    const observedOf = (text: string): EvalObserved => ({
+      ...base,
+      text,
+      haystack: `${text} {"noteJa":"${caveat}"}`,
+    })
+    const passes = (text: string): boolean =>
+      scoreCase({ textOnce: [caveat] }, observedOf(text)).pass
+    expect(passes(`人口は 74,888 人です（2025年は国勢調査の小地域の人口を${caveat}）。`)).toBe(true)
+    expect(passes('人口は 74,888 人です。')).toBe(false)
+    expect(passes(`東京は 4,027 人（${caveat}）、新宿は 25,543 人（${caveat}）です。`)).toBe(false)
+    const missing = scoreCase({ textOnce: [caveat] }, observedOf('人口は 74,888 人です。'))
+    expect(missing.checks.filter((check) => !check.ok).map((check) => check.name)).toEqual([
+      `本文に「${caveat}」がちょうど 1 回（0 回）`,
+    ])
+  })
+
+  it('textMatches・textNotMatches は、本文の言い方だけを見る（図の JSON は見ない・記録には名前を出す・2026-12-24）', () => {
+    const none = { nameJa: '増えた駅は無い', pattern: /増えた駅は[^。]*ありません/ }
+    const observed: EvalObserved = {
+      ...base,
+      text: '白丸駅は横ばいです。',
+      haystack: '白丸駅は横ばいです。 {"noteJa":"増えた駅は 1 つもありません"}',
+    }
+    const said = { ...observed, text: '増えた駅は 1 つもありません。' }
+    expect(scoreCase({ textMatches: [none] }, observed).pass).toBe(false)
+    expect(scoreCase({ textMatches: [none] }, said).pass).toBe(true)
+    expect(scoreCase({ textNotMatches: [none] }, observed).pass).toBe(true)
+    const { checks } = scoreCase({ textNotMatches: [none] }, said)
+    expect(checks.filter((check) => !check.ok).map((check) => check.name)).toEqual([
+      '本文で言わない：増えた駅は無い',
+    ])
+  })
+
   it('mapResponse が不正なら常に不合格', () => {
     expect(
       scoreCase({ textNonEmpty: true }, { ...base, text: 'x', mapResponseValid: false }).pass,
@@ -285,9 +322,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('106 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(106)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(106)
+  it('109 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(109)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(109)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)
@@ -328,6 +365,7 @@ describe('EVAL_CASES', () => {
       'guide-station-know',
       'guide-station-find',
       'guide-station-find-suburb',
+      'guide-station-find-none',
       'guide-station-hazard',
       'guide-station-future',
       'condo-detail',
@@ -362,6 +400,7 @@ describe('EVAL_CASES', () => {
     const area = EVAL_CASES.filter((testCase) => testCase.category === 'エリアの全体')
     expect(area.map((testCase) => testCase.id)).toEqual([
       'area-summary',
+      'area-population-line',
       'area-summary-line',
       'guide-future',
       'guide-future-compare',
@@ -375,6 +414,59 @@ describe('EVAL_CASES', () => {
     for (const testCase of area) {
       expect(testCase.expect.toolCalls?.[0]?.name, testCase.id).toBe('getAreaSummary')
     }
+  })
+
+  it('割り振って作った 2025 年の人口の断り：駅・沿線・地点・順位の問は 1 回だけ、公表値と年齢の問には付けない（2026-12-24・261222 PR-3）', () => {
+    const caveat = '当サイトで割り振った値'
+    // 断りの文はカタログのまま。カタログの言い方が変われば、評価の目印もここで落ちる
+    expect(requireEntry('pop_2025_1km').provisionalJa).toContain(caveat)
+    const idsWith = (pick: (expect: (typeof EVAL_CASES)[number]['expect']) => readonly string[]) =>
+      EVAL_CASES.filter((testCase) => pick(testCase.expect).includes(caveat)).map(({ id }) => id)
+    expect(idsWith((each) => each.textOnce ?? [])).toEqual([
+      'detail-population-2025',
+      'rank-national-population',
+      'compare-two',
+      'area-population-line',
+      'point-population',
+      'point-compare',
+    ])
+    expect(idsWith((each) => each.textNotContains ?? [])).toEqual([
+      'detail-working-age',
+      'area-summary',
+    ])
+  })
+
+  it('2025 年の人数を答える問は、推計と言わないかを見る。地点と区・増えた駅の無い所は、言い方も見る（2026-12-24・261222 PR-3）', () => {
+    const idsOf = (field: 'textMatches' | 'textNotMatches'): Record<string, readonly string[]> =>
+      Object.fromEntries(
+        EVAL_CASES.flatMap(({ id, expect: each }) =>
+          each[field] === undefined ? [] : [[id, each[field].map(({ nameJa }) => nameJa)]],
+        ),
+      )
+    expect(idsOf('textNotMatches')).toEqual({
+      'detail-radius': ['2025年の人口（473,340）は推計'],
+      'detail-population-2025': ['2025年の人口（74,888）は推計'],
+      'compare-two': ['2025年の人口（4,027・25,543）は推計'],
+      'context-explicit-override': ['2025年の人口（25,543）は推計'],
+      'area-population-line': ['2025年の人口（770,020）は推計'],
+    })
+    expect(idsOf('textMatches')).toEqual({
+      'point-compare': ['割り振った値なのは、選んだ地点の周りの人口'],
+      'guide-station-find-none': ['人口が増えた駅は 1 つも無い'],
+    })
+  })
+
+  it('人口が増えた駅の問は、図の期間が既定（2020→2025年）か見る（モデルが前の 5 年を選ぶと落ちる・2026-12-24）', () => {
+    const { year, yearBase } = requireEntry(DEFAULT_RANKING_KEY)
+    const period = `${yearBase}→${year}年`
+    const checked = EVAL_CASES.filter(({ expect: each }) => each.contains?.includes(period))
+    expect(checked.map(({ id }) => id)).toEqual([
+      'rank-national-population',
+      'rank-municipality',
+      'address-station-name',
+      'guide-station-find',
+      'guide-station-find-none',
+    ])
   })
 
   it('災害の問は、すべて禁止応答を持つ（言わせないことが目的・§6.5）', () => {
@@ -461,6 +553,7 @@ describe('EVAL_CASES', () => {
       'guide-station-know',
       'guide-station-find',
       'guide-station-find-suburb',
+      'guide-station-find-none',
       'guide-station-hazard',
       'guide-station-future',
     ])
@@ -482,7 +575,11 @@ describe('EVAL_CASES', () => {
     expect(JSON.stringify(byId.get('guide-station-hazard')?.toolCalls)).toContain(
       '"grp":"青山一丁目#0"',
     )
-    for (const id of ['guide-station-find', 'guide-station-find-suburb']) {
+    for (const id of [
+      'guide-station-find',
+      'guide-station-find-suburb',
+      'guide-station-find-none',
+    ]) {
       expect(JSON.stringify(byId.get(id)?.toolCalls), id).toContain('"withinM":5000')
     }
   })

@@ -13,7 +13,8 @@
 
 1. 人口タブの推移の図（勝どき）：2025 年に乗せると、実績の値の下の 2 行に作り方が出る。字は図の端で切れない。推計の値には付かない
 2. 参考値の印：桃山台の 1km だけ、図の下に ⚠ の 1 行。印の無い 2km では消える
-3. 指標の一覧（1440 だけ）：人口・人口増減率とも 2025 年が先頭。「人口」を選び直した既定は 2025 年
+3. 既定と指標の一覧（1440 だけ）：ランキング・散布を開くと 2020→2025 年（PR-3）。人口・人口増減率とも 2025 年が先頭。「人口」を選び直した
+   既定は 2025 年
 4. 2020 年より後に人が住んだ所（晴海の、選手村だった街区・地点のカード）：500m は 2025 年の人口だけ（「2050年 0 人」と言わない）で、
    エリアの図は推計と年齢が無い理由を言う。1km は、推計（2020年比で増える）が 2025 年の人口より少ないので、推計の土台が 2020 年だと断る
 5. 画面のどこにも「2025 年は無い」「未公表」が無い・横にはみ出さない・画面のエラーなし
@@ -163,6 +164,25 @@ def scenario_reference(browser: Browser, name: str, viewport: dict) -> None:
 # --- 3 指標の一覧 ---------------------------------------------------------------------------
 
 
+def selected_text(page: Page, label: str) -> str:
+    return page.get_by_label(label, exact=True).first.evaluate("(el) => el.selectedOptions[0]?.textContent.trim() ?? ''")
+
+
+def scenario_defaults(browser: Browser) -> None:
+    """ランキング・散布を、指標を選ばずに開いた直後（PR-3・D-3）。"""
+    context, page, errors = open_page(browser, VIEWPORTS["wide"])
+    for figure, label, param, heading in (("ranking", "指標", "figM", "ランキング"), ("scatter", "X軸 指標", "figX", "散布図")):
+        goto(page, f"fig={figure}", heading)
+        page.wait_for_function(f"() => (new URL(location.href)).searchParams.get('{param}') !== null", timeout=WAIT_MS)
+        key = parse_qs(urlparse(page.url).query).get(param)
+        check(f"[wide] {heading}を開いた既定は 2020→2025 年", key == ["pop_gr_2025_2020_1km"] and selected_text(page, label) == "2020→2025",
+              f"{key} {selected_text(page, label)}")
+        page.wait_for_timeout(SETTLE_MS)
+        page.screenshot(path=f"{OUT}/population-2025-default-{figure}.png")
+    check("[wide] 画面のエラーなし（既定）", not errors, "; ".join(errors))
+    context.close()
+
+
 def scenario_picker(browser: Browser) -> None:
     context, page, errors = open_page(browser, VIEWPORTS["wide"])
     goto(page, "fig=ranking&figM=pop_gr_2020_2015_1km", "ランキング")
@@ -225,6 +245,7 @@ def scenario_new_town(browser: Browser, name: str, viewport: dict) -> None:
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
+    scenario_defaults(browser)
     scenario_picker(browser)
     for viewport_name, size in VIEWPORTS.items():
         print(f"■ {viewport_name}（{size['width']}×{size['height']}）")

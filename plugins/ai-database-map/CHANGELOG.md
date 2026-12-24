@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.29 — 2026-12-24
+
+- **駅の周り・沿線・地点の人口が 2025 年に**（サーバ側・2026-12-24）：年を省いた `pop` は 2025 年、`pop_gr` は 2020→2025 年
+  （増減率は 2025 年と各年の 6 組が増えた）。国が 2025 年の 250m メッシュをまだ公表していないので、国勢調査の小地域の人口を当サイトで
+  割り振った値（市区町村・都道府県の全体は公表値）。作り方の文を `get_station_profile`・`get_area_summary` の `note`、
+  `get_station_detail`・`rank_stations`・`compare_growth` の `reading`、`build_dataset` の `notes` と `meta.json` に入れ、
+  答えのどこに添えるかも渡す
+- **注意だけのフラグ列**（サーバ側）：`build_dataset` の値の列に `noticeFlag`（除外のフラグ `flag` と違うときだけ）。2025 年の人口の
+  参考値 `pop_pooled_2025_{半径}`・年齢不詳・コロナ前後比の被覆・所得の総額の政令市。`notes` で、除外するフラグと「除外せず、注記して
+  使う」フラグを分けて言う（以前はどれにも「除外するか注記」と書いていた）
+- **`rank_stations`**（サーバ側）：基準年（`yearBase`）だけの指定が、その年から始まる組に解ける（2020 → 2020→2025 年。以前は
+  2015→2020 年になった）。人口の増減の順位で、頼まれた向きの駅が 1 つも無いときは、そのことを `reading` で言う
+- スキル `station-analysis`・`references/metrics.md`・`analyze-csv`：2025 年の人口の読み方と、2 種類のフラグの見分け方（列の名前の形で
+  なく、列メタの `flag` と `noticeFlag`・`meta.json` では `noticeOnly`）、参考値の印がどこで分かるか（順位・散布の行には付かない）を
+  足した。例のキーを新しい年にした
+- スキル `transport-planning`：年齢不詳の注意の列名が、値の列の `noticeFlag` にあることを書き足した
+
 ## 0.8.28 — 2026-12-13
 
 - コマンド `/demand`・`/recommend`・`/market` とスキル `analyze-csv`・`market-analysis`：対象集合は、`list_stations` を先に

@@ -17,6 +17,7 @@ import {
 } from '@/shared/area-summary'
 import { radiusLabel } from '@/shared/constants'
 import { valueJa } from '@/domain/area-summary/wording'
+import { provisionalValueGuideJa, type ProvisionalValue } from '@/ai/provisional-guide'
 
 /** 答え方（B4 と同じく返却に載せる・§6.12.9 の 6 つ）。 */
 export const AREA_SUMMARY_ANSWER_GUIDE_JA =
@@ -32,26 +33,89 @@ export const AREA_SUMMARY_ANSWER_GUIDE_JA =
   '出せない値（unavailable）があれば、その理由を一言。箇条書きにせず 3〜4 文の短い段落で。'
 
 /**
- * 地点の円を含む要約の答え方の先頭に置く 1 文（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）。例の括弧は、その要約の
- * 地点の名前（「選んだ地点から 2km」）で作る——半径の入る例を見せる（住所の断りで、半径の無い例は言葉を足された・
- * `address-question.ts`）。答え方の先頭に置くのは、断り方と同じ理由（`result-note.ts`）。地点の無い要約の答え方は前のまま。
+ * 地点の円を含む要約の答え方の先頭に置く 1 文（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）。例は、その要約の地点の名前
+ * （「選んだ地点から 2km」）で作る——半径の入る例を見せる（住所の断りで、半径の無い例は言葉を足された・`address-question.ts`）。
+ * 答え方の先頭に置くのは、断り方と同じ理由（`result-note.ts`）。地点の無い要約の答え方は前のまま。
  *
  * 比べるときの年のそろえ方は足さない（計画 §18.3。人口の実績の年がエリアで違っていた間は、区だけ 2025 年の値で言う回があったが、
  * 1 文を足しても変わらなかった。2026-12-23 からは地点・沿線の人口も 2025 年まであるので、年はそろう）。
  */
-export function pointAnswerLeadJa(pointLabelJa: string): string {
+export function pointAnswerLeadJa(pointLabelsJa: readonly string[]): string {
+  const names = pointLabelsJa.map((labelJa) => `「${labelJa}」`).join('・')
+  return `選んだ地点の円の値は、${names}のように、地点から何 m の円かを言う。`
+}
+
+/**
+ * 地点の円の値の作り方（年齢・将来の人口・事業所など）。2025 年の人口を書く答えには、その作り方の断り（下の `provisionalLeadJa`）だけを
+ * 添えさせる——「250m の区画で按分」は 2025 年の作り方としては足りず、2 つ続けると読みにくい（2026-12-24・261222 PR-3）。
+ * 円でないエリアと並べるときは、どこの値かを括弧の中でも言う（公表値の区に「按分」と付けさせない）。
+ */
+export function pointMethodJa(pointLabelsJa: readonly string[], mixed: boolean): string {
+  const ofJa = mixed ? `${placesJa(pointLabelsJa)}は ` : ''
   return (
-    `選んだ地点の円の値は、値を言う最初の文に「${pointLabelJa}（250m の区画で按分）」のように、` +
-    '地点から何 m の円かと作り方を添える（事業所・従業者は 500m の区画）。'
+    `2025年の人口を書かない答えでは、円の値を言う最初の文の「。」の前に「（${ofJa}250m の区画で按分）」と添える` +
+    '（事業所・従業者は 500m の区画）。'
   )
 }
 
-/** 答え方（地点の円があれば、その先頭に地点の 1 文）。 */
-function answerGuideOf(response: AreaSummaryResponse): string {
-  const point = response.areas.find((area) => area.kind === 'point')
-  return point === undefined
-    ? AREA_SUMMARY_ANSWER_GUIDE_JA
-    : `${pointAnswerLeadJa(point.labelJa)}${AREA_SUMMARY_ANSWER_GUIDE_JA}`
+/** 割り振って作った 2025 年の人口が、同じ断りになるエリア（名前と数）。 */
+type MadeGroup = ProvisionalValue & {
+  readonly labelsJa: readonly string[]
+  readonly valuesJa: readonly string[]
+}
+
+/**
+ * 割り振って作った人口（沿線・駅から N m・地点の 2025 年）を、断りの文ごとにまとめる。公表値の市区町村には断りが無い。参考値の印のある駅の
+ * 円は文が違うので分ける——ほかのエリアまで参考値と読ませない（比べる表の注記と同じ決まり・`domain/area-summary/compare.ts`）。
+ */
+function madeGroupsOf(areas: readonly AreaSummary[]): readonly MadeGroup[] {
+  const made = areas.flatMap(({ labelJa, totals }) => {
+    const population = totals.find((total) => total.id === 'population')
+    if (population === undefined || population.noteJa === null) return []
+    const { year, valueJa } = population.lead
+    return [{ year, noteJa: population.noteJa, labelJa, valueJa }]
+  })
+  return made
+    .filter(({ noteJa }, index) => made.findIndex((each) => each.noteJa === noteJa) === index)
+    .map(({ year, noteJa }) => {
+      const same = made.filter((each) => each.noteJa === noteJa)
+      return {
+        year,
+        noteJa,
+        labelsJa: same.map(({ labelJa }) => labelJa),
+        valuesJa: same.map(({ valueJa }) => valueJa),
+      }
+    })
+}
+
+/**
+ * 断りの中で言う、どこの値か（「東急東横線の沿線」・2 つ以上なら「・」でつなぐ）。題の括弧（「（駅から 1km）」・地点の緯度経度）は外す——
+ * 括弧の中に括弧が入ると読みにくい。外して同じ名前になった地点は 1 つにまとめる。
+ */
+function placesJa(labelsJa: readonly string[]): string {
+  return [...new Set(labelsJa.map((labelJa) => labelJa.replace(/（[^）]*）/g, '')))].join('・')
+}
+
+/** 割り振って作った 2025 年の人口の添え方。全部のエリアが同じ断りなら名前は付けず、そうでなければ、どこの値かを言う。 */
+function provisionalLeadJa(areas: readonly AreaSummary[]): string {
+  return madeGroupsOf(areas)
+    .map((group) => {
+      const ofJa = group.labelsJa.length === areas.length ? '' : `${placesJa(group.labelsJa)}の`
+      return provisionalValueGuideJa(group, group.valuesJa.join('・'), ofJa)
+    })
+    .join('')
+}
+
+/** 答え方（割り振って作った 2025 年の人口があればその添え方、地点の円があれば名前と作り方の言い方を、先頭に置く）。 */
+function answerGuideOf({ areas }: AreaSummaryResponse): string {
+  const points = areas.filter(({ kind }) => kind === 'point').map(({ labelJa }) => labelJa)
+  const hasPoint = points.length > 0
+  return [
+    hasPoint ? pointAnswerLeadJa(points) : '',
+    provisionalLeadJa(areas),
+    hasPoint ? pointMethodJa(points, points.length < areas.length) : '',
+    AREA_SUMMARY_ANSWER_GUIDE_JA,
+  ].join('')
 }
 
 /** 内訳で LLM に渡す行の数（伸びの上位と下位それぞれ）。 */

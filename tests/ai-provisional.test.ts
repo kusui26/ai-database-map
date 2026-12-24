@@ -33,7 +33,7 @@ const { GET } = await import('@/app/api/dataset/route')
 const CTX = { origin: 'http://localhost:3000' }
 const MADE_HOW = '2025年は国勢調査の小地域の人口を当サイトで割り振った値です。'
 /** 期間（「2020→2025年」）と指標の呼び名ごとの、順位と散布の添え方。 */
-const readingOf = (periodJa: string, metricJa = '人口増減率'): string =>
+const readingOf = (periodJa: string, metricJa = '1km圏の人口増減率'): string =>
   provisionalFigureReadingJa({ year: 2025, noteJa: MADE_HOW }, { metricJa, periodJa })
 const KACHIDOKI: StationListItem = {
   grp: '勝どき#0',
@@ -93,26 +93,29 @@ describe('順位（rankStations）', () => {
     for (const [metric, metricJa, periodJa, firstJa] of [
       [
         'pop_gr',
-        '人口増減率',
+        '1km圏の人口増減率',
         '2020→2025年',
         firstSaid(
           '人口が増えた駅',
-          '2020→2025年の人口増減率がいちばん高い駅は市場前（+78.7%）です。',
+          '全国で、1km圏の人口増減率（2020→2025年）がいちばん高い駅は市場前（東京都・+78.7%）です。',
         ),
       ],
       [
         'pop',
-        '人口',
+        '1km圏の人口',
         '2025年',
-        firstSaid('人口が多い駅', '2025年の人口がいちばん多い駅は市場前（79 人）です。'),
+        firstSaid(
+          '人口が多い駅',
+          '全国で、1km圏の人口（2025年）がいちばん多い駅は市場前（東京都・79 人）です。',
+        ),
       ],
       [
         'pop_gr_2025_1995_5km',
-        '人口増減率',
+        '5km圏の人口増減率',
         '1995→2025年',
         firstSaid(
           '人口が増えた駅',
-          '1995→2025年の人口増減率がいちばん高い駅は市場前（+78.7%）です。',
+          '全国で、5km圏の人口増減率（1995→2025年）がいちばん高い駅は市場前（東京都・+78.7%）です。',
         ),
       ],
     ] as const) {
@@ -122,17 +125,15 @@ describe('順位（rankStations）', () => {
   })
 
   describe('頼まれた向きの駅が 1 つも無い順位（2026-12-24・言い方は `tests/ai-ranking-lead.test.ts`）', () => {
-    /** 先頭の駅の値だけ決めた順位を頼む。 */
+    /** 先頭の駅（白丸）の値を決めた順位を頼む。2 番目の駅は、頼んだ向きに 10 ポイント劣る。 */
     async function readingAt(value: number, input: Record<string, unknown>): Promise<string> {
-      const row = {
-        grp: '白丸#0',
-        stationName: '白丸',
-        prefecture: '東京都',
-        flagValue: 0,
-        rank: 1,
-      }
+      const row = { prefecture: '東京都', flagValue: 0 }
+      const next = input.order === 'asc' ? value + 10 : value - 10
       db.rankByColumn.mockResolvedValue({
-        rows: [{ ...row, value }],
+        rows: [
+          { ...row, grp: '白丸#0', stationName: '白丸', value, rank: 1 },
+          { ...row, grp: '奥多摩#0', stationName: '奥多摩', value: next, rank: 2 },
+        ],
         total: 4,
         outOfBounds: 0,
       })
@@ -145,25 +146,25 @@ describe('順位（rankStations）', () => {
       expect(await readingAt(0, {})).toBe(
         firstSaid(
           '人口が増えた駅',
-          '2020→2025年に人口が 0.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で +0.0%）。',
+          '全国で、2020→2025年に 1km圏の人口が 0.1% 以上増えた駅は 1 つもありません（増減率のある 4 駅のうち、いちばん大きい白丸で +0.0%）。',
         ) + readingOf('2020→2025年'),
       )
     })
 
     it('頼まれた向きで言う（下位なら「減った」）。その向きの駅があれば、いちばんの駅を言う', async () => {
       expect(await readingAt(0.4, { order: 'asc' })).toContain(
-        '：「2020→2025年に人口が減った駅は 1 つも',
+        '：「全国で、2020→2025年に 1km圏の人口が減った駅は 1 つも',
       )
       expect(await readingAt(-0.4, { order: 'asc' })).toBe(
         firstSaid(
           '人口が減った駅',
-          '2020→2025年の人口増減率がいちばん低い駅は白丸（-0.4%）です。',
+          '全国で、1km圏の人口増減率（2020→2025年）がいちばん低い駅は白丸（東京都・-0.4%）です。',
         ) + readingOf('2020→2025年'),
       )
       expect(await readingAt(0.4, { order: 'desc' })).toBe(
         firstSaid(
           '人口が増えた駅',
-          '2020→2025年の人口増減率がいちばん高い駅は白丸（+0.4%）です。',
+          '全国で、1km圏の人口増減率（2020→2025年）がいちばん高い駅は白丸（東京都・+0.4%）です。',
         ) + readingOf('2020→2025年'),
       )
     })
@@ -177,6 +178,29 @@ describe('順位（rankStations）', () => {
       expect(await readingAt(-0.2, { maxValue: 0 })).toBe(readingOf('2020→2025年'))
       expect(await readingAt(0.2, { minValue: 0, order: 'asc' })).toBe(readingOf('2020→2025年'))
     })
+  })
+
+  it('2025 年の人口が参考値の駅には、印と意味を付け、いちばんの駅ならそう言う（増減率も・画面の順位には出さない）', async () => {
+    db.datasetRows.mockResolvedValue({ '市場前#0': { pop_pooled_2025_1km: 1 } })
+    for (const metric of ['pop', 'pop_gr']) {
+      const { effects, forLlm } = await TOOL_SPECS.rankStations.run({ metric }, CTX)
+      expect(db.datasetRows, metric).toHaveBeenLastCalledWith(['市場前#0'], ['pop_pooled_2025_1km'])
+      const { reading, rows, notice } = jsonOf(forLlm)
+      expect(rows, metric).toEqual([expect.objectContaining({ name: '市場前', noticed: true })])
+      expect(notice, metric).toBe('この駅の周りは町の番号や区切りが変わったため、参考値です。')
+      expect(reading, metric).toMatch(/市場前（東京都・[^（）]+・参考値）です。」/)
+      expect(JSON.stringify(effects), metric).not.toMatch(/noticed|参考値/)
+    }
+  })
+
+  it('参考値の印の無い順位は、印も意味も付けない。2025 年の人口でない順位では、印を引かない', async () => {
+    const { forLlm } = await TOOL_SPECS.rankStations.run({ metric: 'pop_gr' }, CTX)
+    expect(JSON.stringify(jsonOf(forLlm))).not.toMatch(/noticed|notice|参考値/)
+    db.datasetRows.mockClear()
+    for (const metric of ['pop_gr_2020_2015_1km', 'pop_gr_pred', 'pax']) {
+      await TOOL_SPECS.rankStations.run({ metric }, CTX)
+    }
+    expect(db.datasetRows).not.toHaveBeenCalled()
   })
 
   it('2020 年までの人口・推計・ほかの指標の順位には、どちらの 1 文も付けない（返却は以前と同じ形）', async () => {
@@ -193,14 +217,18 @@ describe('散布（compareGrowth）', () => {
       jsonOf((await TOOL_SPECS.compareGrowth.run({ x, y }, CTX)).forLlm).reading
     // もう片方の軸は期間が違う（コロナ前後の回復率は 2019→2022 年）ので、どちらの期間かを言う
     expect(await figureReading('pop_gr', 'rate_covid')).toBe(readingOf('2020→2025年'))
-    expect(await figureReading('rate_covid', 'pop')).toBe(readingOf('2025年', '人口'))
+    expect(await figureReading('rate_covid', 'pop')).toBe(readingOf('2025年', '1km圏の人口'))
     expect(await figureReading('pop_gr', 'pop')).toBe(readingOf('2020→2025年'))
     expect(await figureReading('pop_gr_2020_2015_1km', 'rate_covid')).toBeUndefined()
     // 同じ指標の 2 つの期間を比べる回は、軸で言い分ける（2015→2020年の軸まで 2020→2025年と読ませない）
     expect(await figureReading('pop_gr', 'pop_gr_2020_2015_1km')).toBe(
-      readingOf('2020→2025年', '横軸の人口増減率'),
+      readingOf('2020→2025年', '横軸の1km圏の人口増減率'),
     )
-    expect(await figureReading('pop_2020_1km', 'pop')).toBe(readingOf('2025年', '縦軸の人口'))
+    expect(await figureReading('pop_2020_1km', 'pop')).toBe(
+      readingOf('2025年', '縦軸の1km圏の人口'),
+    )
+    // 半径が違えば、半径で見分けられる
+    expect(await figureReading('pop_2020_5km', 'pop')).toBe(readingOf('2025年', '1km圏の人口'))
   })
 })
 

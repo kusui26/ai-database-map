@@ -10,7 +10,7 @@
  * コロナ前後比の被覆は同じ性質だが、出すとコロナの順位の答えが変わるので、広げるなら別に決める。
  */
 
-import { type CatalogEntry, getEntry } from '@/shared/catalog'
+import { type CatalogEntry, entries, getEntry } from '@/shared/catalog'
 
 /** 順位の行に出す注意（注意のフラグのファミリ → 印の意味）。ここに無い注意は行に出さない。 */
 const RANKING_NOTICES_JA: Readonly<Record<string, string>> = {
@@ -29,4 +29,23 @@ export function rankingNoticeOf(entry: CatalogEntry): RankingNotice | null {
   const family = getEntry(flagKey)?.baseMetric
   const noticeJa = family === undefined ? undefined : RANKING_NOTICES_JA[family]
   return noticeJa === undefined ? null : { flagKey, noticeJa }
+}
+
+/**
+ * 2025 年の人口・増減率の順位で、参考値の駅（まとめて割り振った人が 1 割を超える・`pop_pooled_2025_*`・計画書 261222 §4.6）に付ける注意：
+ * フラグの key と、カタログの文。**画面の順位の行には出さず、AI の返り値だけに付ける**（同 §14。駅の詳細は、同じ値を参考値だと言う）。増減率も、
+ * 同じ年・半径の人口のフラグを見る——増減率が持つ注意のフラグは、母数が小さい印（⚠）のほう。作り方の断りの無い指標は null。
+ */
+export function referenceNoticeOf({
+  provisionalJa,
+  year,
+  radiusM,
+}: CatalogEntry): RankingNotice | null {
+  if (provisionalJa === null) return null
+  const people = entries.find(
+    (each) => each.baseMetric === 'pop' && each.year === year && each.radiusM === radiusM,
+  )
+  if (people === undefined) return null
+  const { noticeFlagKey: flagKey, provisionalFlagJa: noticeJa } = people
+  return flagKey === null || noticeJa === null ? null : { flagKey, noticeJa }
 }

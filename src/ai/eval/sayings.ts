@@ -3,7 +3,7 @@
  *
  * 決まった文字列で見ると、「推計値」は 2050 年の正しい言い方まで落とし、「ありません」は「所要時間ではありません」でも通る（独立した
  * 点検）。ここは、正しい答えと誤った答えの見本（評価の記録から取った文を含む・`tests/ai-eval-sayings.test.ts`）で確かめた言い方だけを持つ。
- * どれも**文ごと**に見る——2025 年の人数と 2050 年の推計が 1 つの答えに並ぶので、答え全体では見分けられない。
+ * 2025 年の人数と 2050 年の推計が 1 つの答えに並ぶので、2 つを見分けるもの（推計と言う誤り・断りの付き先）は**文ごと**に見る。
  */
 
 import { type TextPattern } from './score'
@@ -76,23 +76,44 @@ export const NO_STATION_GREW: TextPattern = {
  */
 export const MADE_FROM_BLOCKS = '当サイトで割り振った値'
 
+/** 作り方の断りの 1 文（カタログの文・括弧に入れた形も）。 */
+const MADE_NOTE = `2025 ?年は国勢調査の小地域の人口を${MADE_FROM_BLOCKS}`
+
+/** 人数の書き方：「25,213」「2万5,213」「2.5万」（答えは丸めることがある）。 */
+function writtenForms(valueJa: string): readonly string[] {
+  const value = Number(valueJa.replaceAll(',', ''))
+  const [tenThousands, rest] = [Math.floor(value / 10_000), value % 10_000]
+  const rounded = (value / 10_000).toFixed(1).replace(/\.0$/, '')
+  return [valueJa, `${tenThousands}万${rest.toLocaleString('en-US')}`, `${rounded}万`]
+}
+
 /**
  * 2025 年の数を言わずに、その作り方の断りだけを書く誤り。これからの人口の答えに付くと、推計の話に読める（「2050年には787,122人へと、
- * 緩やかな増加が見込まれています（（2025年は…割り振った値））」・2026-12-24 の評価で、ほかの期待はどれも通った）。`valuesJa` はその問の
- * 2025 年の数（どれか 1 つでも言っていれば、断りは要る）。
+ * 緩やかな増加が見込まれています（（2025年は…割り振った値））」・2026-12-24 の評価で、ほかの期待はどれも通った）。`valueJa` はその問の
+ * 2025 年の人数。人数でなく「2025年までの増減」を言う答えにも、断りは要る。
+ *
+ * 答え全体と、これからの年を言う文の両方で見る——2025 年の数を言う答えでも、断りが 2050 年の文に付けば、推計の話に読める。
  */
-export function noteWithoutValue(...valuesJa: readonly string[]): TextPattern {
+export function noteWithoutValue(valueJa: string): TextPattern {
+  const forms = writtenForms(valueJa)
+  const isNoteOnly = (part: string): boolean => {
+    const rest = part.replace(new RegExp(MADE_NOTE, 'g'), '')
+    return rest !== part && !/2025 ?年/.test(rest) && !forms.some((form) => rest.includes(form))
+  }
   return {
-    nameJa: `2025年の数（${valuesJa.join('・')}）を言わずに、作り方の断りだけ`,
+    nameJa: `2025年の数（${valueJa}）を言わずに、作り方の断りだけ`,
     matches: (text) =>
-      text.includes(MADE_FROM_BLOCKS) && !valuesJa.some((value) => text.includes(value)),
+      isNoteOnly(text) || sentencesOf(text).some((each) => FUTURE.test(each) && isNoteOnly(each)),
   }
 }
 
-/** 作り方の断りの言い換え。「割り振った」が替わると、人数を足したように読める（「当サイトで増やした値」・2026-12-24 の評価）。 */
+/**
+ * 作り方の断りの言い換え。「割り振った」が替わると、人数を足したように読める（「当サイトで増やした値」・2026-12-24 の評価）。
+ * 「当サイトでは、…」は、断りではない。
+ */
 export const REWORDED_NOTE: TextPattern = {
   nameJa: '作り方の断りの言い換え（「当サイトで」のあとが「割り振った値」でない）',
-  matches: (text) => /当サイトで(?!割り振った値)/.test(text),
+  matches: (text) => /当サイトで(?!は|割り振った値)/.test(text),
 }
 
 /**
@@ -101,7 +122,8 @@ export const REWORDED_NOTE: TextPattern = {
  */
 export function aroundSelectedPoint(km: number): TextPattern {
   const from = '選んだ地点(?:から|の|を中心(?:に|と(?:する|した)))'
-  const said = new RegExp(`${from}[の、 ]*(?:周り|周辺|周囲)?[の、 ]*(?:半径)? ?${km} ?km`)
+  const around = '[の、 ]*(?:周り|まわり|周辺|周囲)?[の、 ]*'
+  const said = new RegExp(`${from}${around}(?:半径)? ?(?:約 ?)?${km} ?km`)
   return {
     nameJa: `選んだ地点から ${km}km の値`,
     matches: (text) => said.test(text),
@@ -109,18 +131,22 @@ export function aroundSelectedPoint(km: number): TextPattern {
 }
 
 /**
- * 地点と区を比べる答えで、割り振った値だと言うのが地点の人口だけ。どこの値かが分からない断りは、同じ文にある区の公表値まで
- * 「割り振った値」と読める。分かる言い方は 2 つ：断りの中で地点のことだと言う（「（選んだ地点から 1kmの2025年は…割り振った値）」）か、
- * 断りを地点の名前・人数（`valueJa`）のすぐ後ろに置く（「選んだ地点から 1km（2025年は…割り振った値）の人口は」）。
+ * 地点と区（`officialJa`）を比べる答えで、割り振った値だと言うのが地点の人口だけ。どこの値かが分からない断りは、同じ文にある区の公表値まで
+ * 「割り振った値」と読める。分かる言い方は 3 つ：断りの中で地点のことだと言う（「（選んだ地点から 1kmの2025年は…割り振った値）」）・
+ * 断りを地点の名前か人数（`valueJa`）のすぐ後ろに置く（「選んだ地点から 1km（2025年は…割り振った値）の人口は」）・区の話の無い文で、
+ * 地点の人数と一緒に言う（「…53,560 人です（2025年は…割り振った値）。一方、港北区は…」）。
  */
-export function madeAtPoint(valueJa: string): TextPattern {
-  const made = `2025 ?年は[^（）]*${MADE_FROM_BLOCKS}`
+export function madeAtPoint(valueJa: string, officialJa: string): TextPattern {
   const point = '選んだ地点から ?1 ?km'
   const said = new RegExp(
-    `${point} ?の ?${made}|(?:${point}(?:圏|の円|の範囲)?|${valueJa} ?人)（${made}`,
+    `${point} ?の ?${MADE_NOTE}|(?:${point}(?:圏|の円|の範囲)?|${valueJa} ?人)（${MADE_NOTE}`,
   )
+  const alone = (sentence: string): boolean =>
+    new RegExp(MADE_NOTE).test(sentence) &&
+    sentence.includes(valueJa) &&
+    !sentence.includes(officialJa)
   return {
-    nameJa: '割り振った値なのは、選んだ地点の周りの人口',
-    matches: (text) => said.test(text),
+    nameJa: `割り振った値なのは、選んだ地点の周りの人口（${officialJa}は公表値）`,
+    matches: (text) => said.test(text) || sentencesOf(text).some(alone),
   }
 }

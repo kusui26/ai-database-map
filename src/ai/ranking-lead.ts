@@ -15,17 +15,23 @@
  * 事実と違わないように（独立した点検で見つけた言い過ぎを直した）：
  * - **期間を先に言う**。前の 5 年では 1 つも無くても、2020→2025年には増えている市が 67 ある（交野市）
  * - いちばんの駅が範囲の外に隠れうる順位（上位に maxValue・下位に minValue）と、全部は並んでいない近い順では言わない
- * - ⚠ を除いた順位は、除いたあとの駅の話だと言う（除いた駅が増えていることがある：武田尾 16 → 20 人）
+ * - **どの範囲の・どの半径の順位かを言う**：広島市中区は、1km圏なら 34 駅中 27 駅で増えていて、5km圏なら 1 つも無い。1km圏で全国の 1 位の
+ *   菊川（東京都）は、静岡県にもある——県を 1 つに絞っていなければ、駅の県も言う
+ * - ⚠ を除いた順位は、除いたあとの駅の話だと言う（除いた駅が増えていることがある：武田尾 16 → 20 人）。除く印の無い指標（人口の数）では言わない
  * - 増減率の無い駅（2020 年が 0 人の双葉など）は順位に入らないので、「増減率のある」駅の話だと言う
  * - +0.0% は四捨五入のあと（加古川 21,422 → 21,431 人）なので、「0.1% 以上増えた駅」が無いと言う
- * - いちばんの駅が参考値（⚠）ならそう言い（全国の 1 位は安比高原の +8,020.0%）、同じ値の駅がほかにもあれば「など」を付ける
+ * - いちばんの駅が参考値ならそう言う：母数が小さい（⚠・全国の 1 位は安比高原の +8,020.0%）か、2025 年の人口が参考値の駅（福岡県の 1 位の酒殿・
+ *   印は `domain/ranking/load.ts` の `withReferenceMarks` が付ける）
+ * - 同じ値の駅がほかにもあれば「など」を付ける。1 駅だけ頼まれた順位では、同じ値の駅があるか分からないので言わない
  */
 
 import { type Order, type RankingResponse } from '@/shared/api'
 import { type CatalogEntry, requireEntry } from '@/shared/catalog'
+import { distanceLabel, nearLabel } from '@/shared/constants'
 import { formatWithUnit } from '@/shared/format'
 import { type RankingRow } from '@/shared/protocol'
-import { baseMetricLabel, periodOf } from '@/domain/metrics'
+import { aroundJa, baseMetricLabel, periodOf } from '@/domain/metrics'
+import { scopeLabel } from '@/domain/scope'
 
 /** 順位の頼み方（向き・⚠ を除いたか）。 */
 export type RankAsked = { readonly order: Order; readonly excludeLowN: boolean }
@@ -65,6 +71,18 @@ function firstSentenceJa(askedJa: string, sentenceJa: string): string {
   return `「${askedJa}」を聞かれたら、答えの最初に次の 1 文を書く：「${sentenceJa}」`
 }
 
+/**
+ * どの範囲の順位か（図の題と同じ言い方：「神奈川県・横浜市」「東京メトロ副都心線」・絞っていなければ「全国」）。起点からの範囲は、文では
+ * 「本庄から直線距離で 5km 以内」と言う（所要時間や道のりと読ませない・`DISTANCE_NOTE_JA`）。
+ */
+function whereJa(response: RankingResponse): string {
+  const labelJa = scopeLabel(response).replace(/^全国・/, '')
+  const { near } = response
+  if (near === null) return labelJa
+  const withinJa = `${near.label}から直線距離で ${distanceLabel(near.radiusM)} 以内`
+  return labelJa.replace(nearLabel(near.label, near.radiusM), withinJa)
+}
+
 /** 頼まれた向きの値（上位はそのまま・下位は逆さ）。増減率なら変わり方で、0 以下なら、その向きには変わっていない。 */
 function valueToward(row: RankingRow, order: Order): number {
   return order === 'desc' ? row.value : -row.value
@@ -91,34 +109,43 @@ export function noneChangedJa(
   const row = topRowOf(response, order)
   if (subject === undefined || row === undefined || valueToward(row, order) > 0) return ''
   const { actual, future, extreme } = CHANGES_JA[order]
-  const [when, change] = entry.vintage === null ? ['に', actual] : ['で、', future]
+  const [when, change] = entry.vintage === null ? ['に ', actual] : ['では、', future]
   const least = row.value === 0 ? ' 0.1% 以上' : ''
   const count = response.total + (response.outOfBoundsCount ?? 0)
   const scope = `${excludeLowN ? '⚠ を除く、' : ''}増減率のある ${count} 駅`
   const noneJa =
-    `${periodOf(entry)}${when}${subject}が${least}${change}駅は 1 つもありません` +
+    `${whereJa(response)}で、${periodOf(entry)}${when}${aroundJa(entry)}${subject}が${least}${change}駅は 1 つもありません` +
     `（${scope}のうち、いちばん${extreme}${row.name}で ${row.formatted}）。`
   return firstSentenceJa(`${subject}が${change}駅`, noneJa)
 }
 
-/** いちばんの駅とその値（「安比高原（+8,020.0%・⚠ 参考値）」・同じ値の駅がほかにもあれば「上厚内など（…）」）。 */
-function topStationNameJa(row: RankingRow, { rows }: RankingResponse, entry: CatalogEntry): string {
-  const tied = rows.filter(({ formatted }) => formatted === row.formatted).length > 1
-  const signed = entry.kind === 'growth'
-  const valueJa = formatWithUnit(row.value, entry.format, entry.unit, { signed })
-  return `${row.name}${tied ? 'など' : ''}（${valueJa}${row.flagged ? '・⚠ 参考値' : ''}）`
+/** 参考値だという一言（母数が小さい ⚠・2025 年の人口が参考値の駅）。どちらでもなければ null。 */
+function referenceJa({ flagged, noticed }: RankingRow): string | null {
+  if (flagged) return '⚠ 参考値'
+  return noticed === true ? '参考値' : null
 }
 
-/** 人口・人口増減率の順位で、いちばんの駅を言う 1 文と置き場所。言い切れない順位・ほかの指標・0 件では空。 */
+/** いちばんの駅と、県・値・参考値か（「安比高原（岩手県・+8,020.0%・⚠ 参考値）」・同じ値の駅がほかにもあれば「上厚内など（…）」）。 */
+function topStationNameJa(row: RankingRow, response: RankingResponse, entry: CatalogEntry): string {
+  const tied = response.rows.filter(({ formatted }) => formatted === row.formatted).length > 1
+  const prefectureJa = response.prefectures.length === 1 ? null : row.prefecture
+  const signed = entry.kind === 'growth'
+  const valueJa = formatWithUnit(row.value, entry.format, entry.unit, { signed })
+  const details = [prefectureJa, valueJa, referenceJa(row)].filter((each) => each !== null)
+  return `${row.name}${tied ? 'など' : ''}（${details.join('・')}）`
+}
+
+/** 人口・人口増減率の順位で、いちばんの駅を言う 1 文と置き場所。言い切れない順位（1 駅だけ頼まれた順位も）・ほかの指標・0 件では空。 */
 export function topStationJa(response: RankingResponse, { order, excludeLowN }: RankAsked): string {
   const entry = requireEntry(response.metric.key)
   const wording = TOPS_JA[entry.baseMetric]?.[order]
   const row = topRowOf(response, order)
   if (wording === undefined || row === undefined) return ''
-  const scope = excludeLowN ? '⚠ を除くと、' : ''
-  const metricJa = `${periodOf(entry)}の${baseMetricLabel(entry.baseMetric)}`
+  if (response.rows.length === 1 && response.total > 1) return ''
+  const excluded = excludeLowN && entry.reliabilityFlagKey !== null ? '⚠ を除くと、' : ''
+  const metricJa = `${aroundJa(entry)}${baseMetricLabel(entry.baseMetric)}（${periodOf(entry)}）`
   return firstSentenceJa(
     wording.askedJa,
-    `${scope}${metricJa}が${wording.mostJa}駅は${topStationNameJa(row, response, entry)}です。`,
+    `${whereJa(response)}で、${excluded}${metricJa}が${wording.mostJa}駅は${topStationNameJa(row, response, entry)}です。`,
   )
 }

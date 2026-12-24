@@ -8,6 +8,7 @@
  * - 印を出すのは注意のフラグが年齢不詳の指標だけ（所得の政令市・コロナ前後比の被覆・ほかの指標は出さない）
  * - 印は印のある行だけ。印の意味は印のある行があるときだけ応答・パネル・AI の返却に載る
  * - 印を出さない指標・印の無い順位は、往復も応答も AI への返却も以前と同じ
+ * - 2025 年の人口が参考値の駅の印（`pop_pooled_2025_*`・2026-12-24・261222 PR-3）は、AI の返却だけに付ける（画面と共通 API の順位は変えない）
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,9 +32,9 @@ vi.mock('@/db/queries', async (importOriginal) => {
   return { ...actual, ...db }
 })
 
-const { rankingNoticeOf } = await import('@/domain/ranking/notice')
+const { rankingNoticeOf, referenceNoticeOf } = await import('@/domain/ranking/notice')
 const { buildRanking } = await import('@/domain/ranking/presenter')
-const { loadRanking } = await import('@/domain/ranking/load')
+const { loadRanking, withReferenceMarks } = await import('@/domain/ranking/load')
 const { rankingPanel } = await import('@/domain/ranking/panel')
 const { TOOL_SPECS } = await import('@/ai/tool-specs')
 const { clearAreaCache } = await import('@/ai/area/catalog')
@@ -121,6 +122,55 @@ describe('rankingNoticeOf（どの指標の順位に印を出すか）', () => {
         entry.noticeFlagKey !== entry.reliabilityFlagKey,
     )
     expect(noticed.map((entry) => entry.key)).toEqual(ageunk.map((entry) => entry.key))
+  })
+})
+
+describe('参考値の駅の印（AI の返却だけ・2026-12-24）', () => {
+  const REFERENCE_JA = 'この駅の周りは町の番号や区切りが変わったため、参考値です。'
+
+  it('2025 年の人口と、2025 年までの増減率：同じ年・半径の人口の印を見る（増減率が持つ注意は母数の小さい印）', () => {
+    for (const [key, flagKey] of [
+      ['pop_2025_1km', 'pop_pooled_2025_1km'],
+      ['pop_2025_20km', 'pop_pooled_2025_20km'],
+      ['pop_gr_2025_2020_1km', 'pop_pooled_2025_1km'],
+      ['pop_gr_2025_1995_500m', 'pop_pooled_2025_500m'],
+    ] as const) {
+      const notice = referenceNoticeOf(requireEntry(key))
+      expect(notice, key).toEqual({ flagKey, noticeJa: REFERENCE_JA })
+    }
+  })
+
+  it('カタログ全体で、印を見るのは割り振って作った 2025 年の指標だけ', () => {
+    const marked = entries.filter((entry) => referenceNoticeOf(entry) !== null)
+    const made = entries.filter((entry) => entry.provisionalJa !== null)
+    expect(marked.map(({ key }) => key)).toEqual(made.map(({ key }) => key))
+    expect(marked.length).toBe(42)
+  })
+
+  it('印のある駅の行だけに付け、元の順位（画面に出すほう）は変えない', async () => {
+    const response = buildRanking('pop_gr_2025_2020_1km', ['愛知県'], 'desc', ROWS, 475, 0)
+    const before = JSON.stringify(response)
+    db.datasetRows.mockResolvedValue({ '金山#0': { pop_pooled_2025_1km: 1 } })
+    const marked = await withReferenceMarks(response)
+    expect(db.datasetRows).toHaveBeenCalledWith(
+      ['栄#2', '金山#0', '矢場町#0'],
+      ['pop_pooled_2025_1km'],
+    )
+    expect(marked.rows.map((row) => row.noticed)).toEqual([undefined, true, undefined])
+    expect(marked.noticeJa).toBe(REFERENCE_JA)
+    expect(JSON.stringify(response)).toBe(before)
+  })
+
+  it('印のある駅が無い・印を見ない指標・0 件の順位は、元のまま返す（引くのは要るときだけ）', async () => {
+    const plain = buildRanking('pop_2025_1km', ['愛知県'], 'desc', ROWS, 475, 0)
+    db.datasetRows.mockResolvedValue({ '金山#0': { pop_pooled_2025_1km: 0 } })
+    expect(await withReferenceMarks(plain)).toBe(plain)
+    db.datasetRows.mockClear()
+    const past = buildRanking('pop_2020_1km', ['愛知県'], 'desc', ROWS, 475, 0)
+    const none = buildRanking('pop_2025_1km', ['愛知県'], 'desc', [], 0, 0)
+    expect(await withReferenceMarks(past)).toBe(past)
+    expect(await withReferenceMarks(none)).toBe(none)
+    expect(db.datasetRows).not.toHaveBeenCalled()
   })
 })
 

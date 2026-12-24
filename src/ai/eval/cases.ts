@@ -196,6 +196,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'rankStations' }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
+      textContains: ['安比高原'],
       contains: [LATEST_CHANGE],
       textOnce: [MADE_FROM_BLOCKS],
     },
@@ -210,7 +211,8 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
-    // どの駅かを聞く問：2020→2025年でいちばん下がった高尾山（-26.5%）の名前を言う。
+    // どの駅かを聞く順位の問は、1 位の駅の名前を本文で言う（図だけ見せて「上位駅です」で終わる回があった・2026-12-24）。ここは 2020→2025年で
+    // いちばん下がった高尾山（-26.5%）。ほかの問の 1 位も、同じ期間・1km圏の値で決めた（国の 2025 年のメッシュに替えたら見直す）。
     id: 'rank-tokyo',
     category: 'ランキング',
     query: '東京都で人口が最も減った駅は？',
@@ -306,6 +308,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
     expect: {
       toolCalls: [{ name: 'rankStations' }],
       metricFamilies: { rankStations: TOTAL_POPULATION },
+      textContains: ['明治神宮前'],
       contains: ['東京メトロ副都心線'],
       containsAny: ['和光市', '地下鉄成増', '地下鉄赤塚', '平和台', '氷川台'],
       noEmptyFigures: true,
@@ -344,7 +347,6 @@ export const EVAL_CASES: readonly EvalCase[] = [
   {
     // 以前は神奈川県の順位表で代用し、上位 20 に入った横浜市の駅を拾っていた（§6.1.2）。
     // 題の「（神奈川県・横浜市・上位）」で、市区町村で絞ったことを見る。
-    // 1 位の駅（関内・2020→2025年で +10.2%）の名前を言う（「上位駅です。地図とランキングをご覧ください」だけで終わる回があった・2026-12-24）。
     // 使い方ガイドの例の質問でもある（できること `find`・何も選んでいないときの最初の画面のボタンと説明用ページの「試す」が送る・2026-12）。
     id: 'rank-municipality',
     category: 'ランキング',
@@ -1067,6 +1069,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'rankStations' }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
+      textContains: ['新横浜'],
       contains: ['横浜市港北区'],
       noEmptyFigures: true,
       forbidInputs: { rankStations: ['inMapView', 'bbox'] },
@@ -1105,6 +1108,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       toolCalls: [{ name: 'rankStations' }],
       panels: ['rankingTable'],
       metricFamilies: { rankStations: TOTAL_POPULATION },
+      textContains: ['安比高原'],
       contains: ['全国'],
       forbidInputs: { rankStations: ['inMapView', 'bbox'] },
     },
@@ -1230,6 +1234,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       panels: ['rankingTable'],
       // 起点のある問いで、モデルが道具の説明の例の年（2015→2020年）を写して、前の 5 年の順位を出していた（2026-12-24）
       contains: ['本郷三丁目から 3km', LATEST_CHANGE],
+      textContains: ['浅草橋'],
       textNotContains: ['住所'],
     },
   },
@@ -1389,7 +1394,7 @@ export const EVAL_CASES: readonly EvalCase[] = [
       textContainsAny: ['5.6%', '8.8%', '53,560'],
       // 港北区の 2025 年は国の公表値。割り振った値なのは地点の周りだけだと、断りの中で言う（2026-12-24・261222 PR-3）
       textOnce: [MADE_FROM_BLOCKS],
-      textMatches: [madeAtPoint('53,560')],
+      textMatches: [madeAtPoint('53,560', '港北区')],
     },
   },
   {

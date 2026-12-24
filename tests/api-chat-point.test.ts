@@ -406,6 +406,23 @@ describe('これからの人口だけを聞く問い（futureOnly・2026-12-24�
     await ask(question, { selectedPoint: POINT, radiusM: 1000 })
     expect(contexts.last).toMatchObject({ futureOnly, selectedPoint: { radiusM: 1000 } })
   })
+
+  it.each([
+    ['この場所の周りの人口は？', '2050年にはどうなる？', true],
+    ['この場所の周りの人口は、2050年にはどうなる？', 'いまの人口は？', false],
+  ])('続けて聞いた回は、最後の問いで決める：「%s」→「%s」', async (first, last, futureOnly) => {
+    current.model = modelAnswering([
+      toolCallStep('getAreaSummary', { areas: [{ here: true }] }),
+      textStep('答えました。'),
+    ])
+    const said = (role: 'user' | 'assistant', text: string) => ({
+      role,
+      parts: [{ type: 'text', text }],
+    })
+    const messages = [said('user', first), said('assistant', '答えました。'), said('user', last)]
+    await ask(last, { messages, selectedPoint: POINT, radiusM: 1000 })
+    expect(contexts.last).toMatchObject({ futureOnly })
+  })
 })
 
 describe('道具の結果の断り方（pointNote）', () => {

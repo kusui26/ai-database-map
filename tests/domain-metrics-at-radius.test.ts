@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { getEntry } from '@/shared/catalog'
+import { getEntry, requireEntry } from '@/shared/catalog'
 import { CATEGORIES, RADII_M, type RadiusM } from '@/shared/constants'
 import {
+  aroundJa,
   DEFAULT_RANKING_KEY,
   DEFAULT_SCATTER_X,
   DEFAULT_SCATTER_Y,
@@ -158,5 +159,14 @@ describe('variantKeyNear：変種の、選んだ半径に最も近い指標', ()
   it('半径の無い変種はその指標・どの半径も無ければ undefined', () => {
     expect(variantKeyNear(variant(new Map([[null, 'x']])), 2000)).toBe('x')
     expect(variantKeyNear(variant(new Map()), 2000)).toBeUndefined()
+  })
+})
+
+describe('aroundJa：文の中で、指標の前に付ける半径', () => {
+  it('半径のある指標は「1km圏の」、無い指標（コロナ前後の増減率・乗降客数）は空', () => {
+    expect(aroundJa(requireEntry('pop_2025_1km'))).toBe('1km圏の')
+    expect(aroundJa(requireEntry('pop_gr_2025_2020_500m'))).toBe('500m圏の')
+    expect(aroundJa(requireEntry('rate_covid'))).toBe('')
+    expect(aroundJa(requireEntry('pax_2024'))).toBe('')
   })
 })

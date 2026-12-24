@@ -383,9 +383,15 @@ describe('エリアの要約（getAreaSummary の answerGuide）', () => {
     expect(guide).toContain('「（選んだ地点から 1kmは 250m の区画で按分）」')
   })
 
-  it('人の住んでいない地点（羽田空港）には、2025 年の断りが無い', () => {
+  it('人の住んでいない地点（羽田空港）には、2025 年の断りが無い（作り方の言い方にも、断りとの使い分けの条件を付けない）', () => {
     const guide = guideOf(pointOf(139.7811, 300))
     expect(guide).not.toContain('割り振った値')
-    expect(guide).toContain('「選んだ地点から 300m」')
+    expect(guide).toBe(
+      [
+        pointAnswerLeadJa(['選んだ地点から 300m']),
+        pointMethodJa(['選んだ地点から 300m'], { mixed: false, besideMade: false }),
+        AREA_SUMMARY_ANSWER_GUIDE_JA,
+      ].join(''),
+    )
   })
 })

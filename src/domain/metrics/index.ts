@@ -4,7 +4,7 @@
  */
 
 import { type CatalogEntry, entries, getEntry, rankableForCategory } from '@/shared/catalog'
-import { type Category } from '@/shared/constants'
+import { type Category, radiusLabel } from '@/shared/constants'
 
 /** 推計時点（`vintage`）の呼び名。将来推計人口は R6（2024 年）推計と H30（2018 年）推計の 2 系統。 */
 export function vintageLabel(vintage: number): string {
@@ -168,6 +168,11 @@ const BASE_LABELS: Readonly<Record<string, string>> = {
 /** baseMetric の基底ラベル（未定義はキーそのもの）。 */
 export function baseMetricLabel(baseMetric: string): string {
   return BASE_LABELS[baseMetric] ?? baseMetric
+}
+
+/** 文の中で、指標の前に付ける半径（「1km圏の」人口増減率・半径の無い指標は空）。 */
+export function aroundJa({ radiusM }: CatalogEntry): string {
+  return radiusM === null ? '' : `${radiusLabel(radiusM)}圏の`
 }
 
 /** ランキング/散布ピッカの1グループ（同一 baseMetric の変種＝半径/年）。 */

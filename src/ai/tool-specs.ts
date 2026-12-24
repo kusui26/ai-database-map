@@ -101,7 +101,7 @@ import { AGE_STRUCTURE_READING_JA } from '@/domain/stations/age-structure'
 import { seriesAt } from '@/domain/stations/series'
 import { CONDO_KEYS, condoRankingReadingJa, condoReadingJa } from '@/domain/stations/condo'
 import { loadStationProfile } from '@/domain/profile/load'
-import { loadRanking } from '@/domain/ranking/load'
+import { loadRanking, withReferenceMarks } from '@/domain/ranking/load'
 import { buildGrowth } from '@/domain/growth/presenter'
 import { hazardPointAt } from '@/lib/hazard/point-source'
 import {
@@ -126,7 +126,13 @@ import {
 } from './provisional-guide'
 import { noneChangedJa, topStationJa, type RankAsked } from './ranking-lead'
 import { rankRangeOf } from './ranking-range'
-import { baseMetricLabel, DEFAULT_RANKING_KEY, DEFAULT_SCATTER_X, periodOf } from '@/domain/metrics'
+import {
+  aroundJa,
+  baseMetricLabel,
+  DEFAULT_RANKING_KEY,
+  DEFAULT_SCATTER_X,
+  periodOf,
+} from '@/domain/metrics'
 import { isAboutOneStation, provisionalNoteJa } from '@/domain/metrics/provisional'
 import { labelsOfOperators } from '@/domain/operators'
 import { areaEcho, areaFilter, type ResolvedArea } from '@/domain/area'
@@ -1119,12 +1125,13 @@ function provisionalReadingJa(metrics: readonly FigureMetric[]): string {
   return first ?? ''
 }
 
-/** 指標の呼び名（「人口増減率」・期間と半径は付けない）。 */
+/** 指標の呼び名（「1km圏の人口増減率」・期間は付けない）。半径を言わないと、市区町村の値と読める（独立した点検）。 */
 function metricNameJa(key: string): string {
-  return baseMetricLabel(requireEntry(key).baseMetric)
+  const entry = requireEntry(key)
+  return `${aroundJa(entry)}${baseMetricLabel(entry.baseMetric)}`
 }
 
-/** 散布の 2 軸の呼び名。2 つの期間の同じ指標を比べる回は同じ名前になるので、「横軸の」「縦軸の」を付ける。 */
+/** 散布の 2 軸の呼び名。2 つの期間の同じ指標（同じ半径）を比べる回は同じ名前になるので、「横軸の」「縦軸の」を付ける。 */
 function axisMetrics(xKey: string, yKey: string): readonly FigureMetric[] {
   const [x, y] = [metricNameJa(xKey), metricNameJa(yKey)]
   const [ofX, ofY] = x === y ? ['横軸の', '縦軸の'] : ['', '']
@@ -1948,7 +1955,7 @@ export const TOOL_SPECS = {
           resolved.key,
           resolutionNote(resolved.note),
           { order: dir, excludeLowN: exclude },
-          response,
+          await withReferenceMarks(response),
           filters.nameNotes,
         ),
       }

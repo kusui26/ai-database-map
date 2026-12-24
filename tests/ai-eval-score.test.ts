@@ -472,22 +472,32 @@ describe('EVAL_CASES', () => {
     expect(idsOf('textMatches')).toEqual({
       'point-population': ['選んだ地点から 1km の値'],
       'point-radius': ['選んだ地点から 2km の値'],
-      'point-compare': ['割り振った値なのは、選んだ地点の周りの人口'],
+      'point-compare': ['割り振った値なのは、選んだ地点の周りの人口（港北区は公表値）'],
       'guide-station-find-none': ['人口が増えた駅は 1 つも無い'],
     })
   })
 
-  it('どの駅かを聞く人口の順位の問は、1 位の駅の名前を本文で言うかを見る（図だけ見せて終わる回があった・2026-12-24）', () => {
-    const names = ['高尾山', '関内', '霞ヶ関', '本庄早稲田']
-    const naming = EVAL_CASES.flatMap(({ id, expect: each }) => {
-      const said = names.filter((name) => each.textContains?.includes(name))
-      return said.length === 0 ? [] : [[id, said]]
-    })
-    expect(Object.fromEntries(naming)).toEqual({
+  it('どの駅かを聞く人口の順位の問は、どれも 1 位の駅の名前を本文で言うかを見る（図だけ見せて終わる回があった・2026-12-24）', () => {
+    // 人口の順位を出す問の全部（足したら、ここに無い id で落ちる）。見なくてよいのは、増えた駅の無い問（無いと言うかを見る）と、推計の順位の問
+    const ranked = EVAL_CASES.filter(
+      ({ id, expect: each }) =>
+        each.metricFamilies?.rankStations?.includes('pop_gr') === true ||
+        id === 'address-station-name',
+    )
+    expect(
+      Object.fromEntries(ranked.map(({ id, expect: each }) => [id, each.textContains ?? []])),
+    ).toEqual({
+      'rank-national-population': ['安比高原'],
       'rank-tokyo': ['高尾山'],
+      'rank-line-fukutoshin': ['明治神宮前'],
       'rank-municipality': ['関内'],
+      'rank-future-2050': [],
+      'map-context-ward': ['新横浜'],
+      'map-context-national': ['安比高原'],
+      'address-station-name': ['浅草橋'],
       'guide-station-find': ['霞ヶ関'],
       'guide-station-find-suburb': ['本庄早稲田'],
+      'guide-station-find-none': [],
     })
   })
 

@@ -21,7 +21,9 @@
    `selectedTown`（URL と同じコード）
 4. 再読み込み（共有リンク）でも見出しは町丁目の名前（`GET /api/towns/[code]`）。地図で別の所を選ぶと町丁目は外れ（`?town` が
    消える）、見出しは「選んだ地点」。「戻る」で町丁目に戻る
-5. 駅を選ぶ（検索欄の「駅」）：`?grp` になり、地点と町丁目は外れる
+5. 駅を選ぶ（検索欄の「駅」）：`?grp` になり、地点と町丁目は外れる。「霞が関」と打っても霞ヶ関の 2 駅が出て、選べる。書き方だけが
+   違う別の駅（自由ヶ丘と自由が丘）は、打ったとおりの駅が先頭で、Enter でその駅が開く
+   （2026-12-25・`docs/261001_fix_user_feedback_ui.md` §6.9.2。DB に migration 20261225090000 を当てる前は出ない）
 6. 見つからない言葉は「該当する駅・町丁目がありません」、探せなかった（サーバの誤り）は「検索できませんでした」
 7. 候補の一覧は画面の幅に収まる（横にはみ出さない）。画面のエラーなし
 """
@@ -240,6 +242,30 @@ def check_station(page: Page, name: str) -> None:
     check(f"[{name}] 駅を選ぶと ?grp、地点と町丁目は外れる", chosen and "pt" not in params(page) and "town" not in params(page), href(page))
 
 
+def typed_stations(page: Page, word: str) -> list[str]:
+    """地図を開き直して打ったときの、駅の候補（駅を選んだあとは駅詳細〔携帯はシート〕が検索欄を覆う）。"""
+    page.goto(f"{BASE}/", wait_until="networkidle")
+    wait_map(page)
+    type_query(page, word)
+    stations = page.locator("[cmdk-item][data-value^='station:']")
+    wait_until(page, lambda: stations.count() > 0, 15)
+    return stations.all_inner_texts()
+
+
+def check_spelling(page: Page, name: str) -> None:
+    texts = typed_stations(page, "霞が関")
+    check(f"[{name}] 「霞が関」と打つと、霞ヶ関の 2 駅が出る", texts == ["霞ヶ関（東京地下鉄・東京都）", "霞ヶ関（東武鉄道・埼玉県）"], str(texts))
+    if texts:
+        page.locator("[cmdk-item][data-value^='station:']").first.click()
+    chosen = wait_until(page, lambda: params(page).get("grp") == "霞ヶ関#0", 10)
+    check(f"[{name}] 選ぶと、その駅になる（?grp=霞ヶ関#0）", chosen, href(page))
+    pair = typed_stations(page, "自由ヶ丘")
+    check(f"[{name}] 「自由ヶ丘」と打つと、打ったとおりの駅が先頭", pair == ["自由ヶ丘（愛知県）", "自由が丘（東京都）"], str(pair))
+    page.keyboard.press("Enter")
+    opened = wait_until(page, lambda: params(page).get("grp") == "自由ヶ丘#0", 10)
+    check(f"[{name}] Enter で、打ったとおりの駅が開く（?grp=自由ヶ丘#0）", opened, href(page))
+
+
 def check_empty_and_error(page: Page, name: str) -> None:
     # 駅を選んだあとは駅詳細（携帯はシート）が検索欄を覆うので、地図を開き直してから。
     page.goto(f"{BASE}/", wait_until="networkidle")
@@ -290,6 +316,7 @@ def run(browser: Browser, name: str, size: dict, phone: bool) -> None:
     check_reload_and_history(page, name, phone)
     check_no_leak(page, name, requests)
     check_station(page, name)
+    check_spelling(page, name)
     check_empty_and_error(page, name)
     check(f"[{name}] 画面のエラーなし", not errors, "; ".join(errors[:3]))
     context.close()

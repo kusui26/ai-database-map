@@ -541,6 +541,20 @@ python3 pipeline/load_readers_test.py --dsn "host=127.0.0.1 port=5546 dbname=tri
 `load_mesh_cells.py`・`load_area_values.py` も、表を空にする（`truncate`）のをやめて行を消す（`delete`）ようにした。`truncate` は確定まで読み手を待たせ、
 3 秒で打ち切られて失敗する。`load_readers_test.py` は、投入を流しながらアプリと同じ役割・同じ上限で読み続け、1 回でも失敗するか、途中の中身が見えたら落とす。
 
+## 駅名の検索 — 「ヶ」の書き方をそろえる（261225）
+
+データの投入は無い（migration `20261225090000_search_stations_fold_ke.sql` だけ）。駅名は原典の書き方のまま持つ（霞ヶ関・自由が丘・泉ケ丘）。
+以前の検索は打った言葉をそのまま比べていたので、「霞が関」でも「霞ケ関」でも 1 駅も出なかった（`docs/261001_fix_user_feedback_ui.md` §6.9.2）。
+
+```bash
+python3 pipeline/golden_search_test.py --trial   # 当てる前：migration をトランザクションの中で当てて確かめ、ロールバック（前の索引を落とす行は飛ばす）
+python3 pipeline/golden_search_test.py           # 当てたあと：本物の DB と REST（anon）で確かめる（全 PASS で exit 0）
+```
+
+| ファイル | 役割 |
+|---|---|
+| `golden_search_test.py` | 名前に「ヶ」の字のある 188 駅を 5 通りの書き方で探して、出る駅が同じ・その駅が出る・書き方だけが違う別の駅（3 組）は書いたとおりの駅が先頭・約 2,900 の言葉（打っている途中の形・英字の小文字も）で、表から Python で数えた答えと駅も並びも一致・「ヶ」の字の無い言葉は当てる前と 1 行も違わない（--trial）・そろえる字は 4 つだけ・索引で引く・引数と返り値と権限は以前のまま・REST（anon） |
+
 ## 独立検証（260812）
 
 `data/derived/` の生成は**すべてノートブック 1 回で完結する**（`script/create_dataset_for_AI_Database_Map.ipynb`）。

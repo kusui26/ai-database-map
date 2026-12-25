@@ -324,8 +324,8 @@ BODY_VALUES: dict[str, dict[str, object]] = {
 RAILWAY_VALUES = {"ops": ["東京地下鉄"], "routes": ["東横線"], "routes_in": ["東横線"], "route_types": [4], "line_cds": [26001]}
 
 
-def body_plan(cur: psycopg.Cursor, fn: str) -> str:
-    """RPC の本体を、引数を $n にした PREPARE にして、汎用の計画（SQL の関数の中と同じ）を返す。
+def body_plan(cur: psycopg.Cursor, fn: str, given: dict[str, object] | None = None) -> str:
+    """RPC の本体を、引数を $n にした PREPARE にして、汎用の計画（SQL の関数の中と同じ）を返す（`given`＝5 つの RPC のほかの関数の引数）。
     Supabase では auto_explain を読み込めないので、関数の中の計画はこの形で見る。"""
     cur.execute("select p.prosrc, p.proargnames, p.proargtypes::regtype[]::text[] from pg_proc p "
                 "join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = %s", (fn,))
@@ -333,7 +333,7 @@ def body_plan(cur: psycopg.Cursor, fn: str) -> str:
     names = names[: len(types)]
     for index, name in enumerate(names, start=1):
         src = re.sub(rf"(?<![.\w]){re.escape(name)}(?!\w)", f"${index}", src)
-    values = {**RAILWAY_VALUES, **BODY_VALUES[fn]}
+    values = {**RAILWAY_VALUES, **BODY_VALUES[fn]} if given is None else given
     args = sql.SQL(", ").join(
         sql.SQL("{}::{}").format(sql.Literal(values.get(name)), sql.SQL(kind)) for name, kind in zip(names, types, strict=True)
     )

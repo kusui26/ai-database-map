@@ -1,8 +1,9 @@
 /**
  * 「竹橋から 5km」の起点の駅を決める（純関数・2026-10-08 B2）。
  *
- * 駅名の完全一致（末尾の「駅」は除いて引く）か grp。grp は 1 つの駅を指すので、ほかの条件で絞らない。同じ名前の駅（府中は 4 か所・
- * 日本橋は東京と大阪）は手がかりで絞り、決まらなければ候補を返して聞き返す（推測で選ばない）。手がかりは 2 通り：
+ * 駅名の完全一致（末尾の「駅」は除き、「ヶ」の書き方は揃えて引く＝「霞が関」→ 霞ヶ関）か grp。grp は 1 つの駅を指すので、ほかの条件で
+ * 絞らない。同じ名前の駅（府中は 4 か所・日本橋は東京と大阪）は手がかりで絞り、決まらなければ候補を返して聞き返す（推測で選ばない）。
+ * 手がかりは 2 通り：
  *
  * - **対象の駅を絞る条件に添えた起点**（一覧・順位・散布・データセットの near・`resolveOriginFor`）：都道府県・市区町村は対象の駅の
  *   条件で、起点は県の外でもよい（2026-12-25）。距離・県・乗降客数ではっきり決まればそれ（`reach.ts`）、割れたら地図の範囲で決める
@@ -14,7 +15,7 @@
 import { type CatalogStation } from '@/db/queries'
 import { type Viewport } from '@/shared/viewport'
 import { decidePlace, type PlaceCandidate, type PlaceDecision } from './decide'
-import { placeKey, stationKeys } from './keys'
+import { isSpelledAs, placeKey, stationKeys } from './keys'
 import { type AreaIndex } from './place-index'
 import {
   type AreaProblem,
@@ -23,10 +24,16 @@ import {
   MAX_AREA_CANDIDATES,
   type StationCandidate,
 } from './problems'
-import { clearOrigin, type OriginTarget, otherOrigins, plausibleOrigins } from './reach'
+import { clearOrigin, type OriginTarget, otherOrigins, plausibleOrigins, reaches } from './reach'
 
 export type OriginResult =
-  | { readonly ok: true; readonly station: CatalogStation; readonly notes: readonly string[] }
+  | {
+      readonly ok: true
+      readonly station: CatalogStation
+      readonly notes: readonly string[]
+      /** 説明に挙げたほかの駅（無ければ空）。 */
+      readonly others: readonly CatalogStation[]
+    }
   | { readonly ok: false; readonly problem: AreaProblem }
 
 /** 近い名前として挙げる数。 */
@@ -72,6 +79,17 @@ function stationsNamed(input: string, index: AreaIndex): CatalogStation[] {
     .map((key) => index.stationsByKey.get(key) ?? [])
     .find((list) => list.length > 0)
   return [...(hit ?? [])].sort((a, b) => (b.paxLatest ?? 0) - (a.paxLatest ?? 0))
+}
+
+/**
+ * 名前で当たった駅のうち、書いたとおりの名前の駅。書き方だけが違う別の駅が 3 組ある——「自由ヶ丘」と書けば名古屋の自由ヶ丘だけで、
+ * 東京の自由が丘は入らない。「霞が関」のように、書いたとおりの名前の駅が無ければ空。
+ */
+function literalStations(
+  input: string,
+  stations: readonly CatalogStation[],
+): readonly CatalogStation[] {
+  return stations.filter((station) => isSpelledAs(input, station.name))
 }
 
 /** 名前に含む駅（近い名前・乗降の多い順）。 */
@@ -136,22 +154,73 @@ function outOfScope(
   return { input, problem, candidates: toCandidates(found.slice(0, MAX_AREA_CANDIDATES)) }
 }
 
-/** 駅 → 決め方の候補（駅名で当たった駅はどれも強い・点は駅の位置）。 */
-function placeCandidate(station: CatalogStation): PlaceCandidate<CatalogStation> {
-  return { item: station, strong: true, points: [{ lon: station.lon, lat: station.lat }] }
+/** ほかの駅の呼び方（「自由が丘」と「自由ヶ丘」は、同じ名前ではない）。 */
+export function otherStationsJa(
+  station: CatalogStation,
+  others: readonly CatalogStation[],
+): string {
+  return others.every(({ name }) => name === station.name) ? '同じ名前の駅' : '名前の似た駅'
 }
 
-/** 残った候補から 1 つに決める（地図の範囲で決まらなければ聞き返す）。 */
+/** 答えに書かせる文（どの駅から測ったかが、利用者に見えるように）。 */
+function tellInAnswer(station: CatalogStation, others: readonly CatalogStation[]): string {
+  const [chosenJa, ...othersJa] = placesOf([station, ...others])
+  const sentenceJa = `起点は${chosenJa}です（${otherStationsJa(station, others)}：${listNames(othersJa)}）。`
+  return `答えに、次の文をそのまま添えてください：「${sentenceJa}」`
+}
+
+/**
+ * 決めた駅と、その説明。`pool`＝選んだ元の駅（乗降の多い順）・`tells`＝どの駅から測ったかを、答えにも書かせるか。
+ *
+ * 書いたとおりの名前の駅に決めたら、書き方の違う駅（別の名前の駅）のことは言わない。書いたのと違う名前の駅に決めたら、書いたとおりの
+ * 名前の駅を必ず挙げ、答えにも書かせる（「自由が丘」と書いて名古屋の自由ヶ丘に決めたときの、東京の自由が丘）。
+ */
+function decided(
+  input: string,
+  decision: ChosenPlace,
+  pool: readonly CatalogStation[],
+  tells: boolean,
+): OriginResult {
+  const { item: station } = decision
+  const literal = literalStations(input, pool)
+  const isLiteral = literal.includes(station)
+  const others = isLiteral
+    ? decision.others.filter((other) => literal.includes(other))
+    : pool.filter((other) => other !== station && [...decision.others, ...literal].includes(other))
+  const isTold = others.length > 0 && (tells || (literal.length > 0 && !isLiteral))
+  const notes = originNotes(input, { ...decision, others })
+  return {
+    ok: true,
+    station,
+    notes: isTold ? [...notes, tellInAnswer(station, others)] : notes,
+    others,
+  }
+}
+
+/** 駅 → 決め方の候補（点は駅の位置）。 */
+function placeCandidate(
+  station: CatalogStation,
+  strong: boolean = true,
+): PlaceCandidate<CatalogStation> {
+  return { item: station, strong, points: [{ lon: station.lon, lat: station.lat }] }
+}
+
+/**
+ * 残った候補から 1 つに決める（地図の範囲で決まらなければ聞き返す）。書き方だけが違う別の駅があるときは、書いたとおりの駅が乗降も
+ * いちばん多ければ、それだけが強い（「自由が丘」は東京都目黒区）。もう 1 駅のほうが多ければ、どちらのつもりか分からないので、どちらも
+ * 強い（「自由ヶ丘」は名古屋の駅の名前だが、乗降が 11 倍の東京の自由が丘のことが多い）。
+ */
 function decideAmong(
   input: string,
   pool: readonly CatalogStation[],
   viewport: Viewport | null,
   retryJa: string,
 ): OriginResult {
-  const decision = decidePlace(pool.map(placeCandidate), viewport)
-  if (decision.kind === 'one') {
-    return { ok: true, station: decision.item, notes: originNotes(input, decision) }
-  }
+  const literal = literalStations(input, pool)
+  const strong = literal[0] === pool[0] ? literal : pool
+  const candidates = pool.map((station) => placeCandidate(station, strong.includes(station)))
+  const decision = decidePlace(candidates, viewport)
+  if (decision.kind === 'one') return decided(input, decision, pool, false)
   const items = decision.kind === 'ambiguous' ? decision.items : pool
   const whyJa = `起点の「${input}」という駅は ${items.length} か所にあります`
   return { ok: false, problem: askWhich(input, whyJa, items, retryJa) }
@@ -160,7 +229,7 @@ function decideAmong(
 /** grp で指した駅（県や距離では絞らない——候補の grp で、必ず呼び直せる）。 */
 function stationOfGrp(input: string, index: AreaIndex): OriginResult | null {
   const station = index.stationsByGrp.get(input.trim())
-  return station === undefined ? null : { ok: true, station, notes: [] }
+  return station === undefined ? null : { ok: true, station, notes: [], others: [] }
 }
 
 /** 起点の駅を、起点そのものの都道府県（無ければ全国）の中から決める（エリアの要約・警報）。 */
@@ -180,38 +249,43 @@ export function resolveOrigin(
   return decideAmong(input, scoped, viewport, 'prefecture を添えるか、')
 }
 
-/** 対象の場所を手がかりに決めたときの説明：決め方と、答えに書く文（どの駅から測ったかが、利用者に見えるように）。 */
-function chosenNotes(input: string, decision: ChosenPlace): string[] {
-  const notes = originNotes(input, decision)
-  if (notes.length === 0) return []
-  const [chosenJa, ...othersJa] = placesOf([decision.item, ...decision.others])
-  const sentenceJa = `起点は${chosenJa}です（同じ名前の駅：${listNames(othersJa)}）。`
-  return [...notes, `答えに、次の文をそのまま添えてください：「${sentenceJa}」`]
+/**
+ * 対象の場所があるときに見る駅（`found`＝名前で当たった駅）：書いたとおりの名前の駅が頼まれた距離で届くなら、それだけ（「静岡県の駅を、
+ * 自由ヶ丘から 80km 以内で」は名古屋の自由ヶ丘）。届かなければ、書き方の違う駅も（「東京都の駅を、自由ヶ丘から 5km 以内で」は東京の
+ * 自由が丘）。
+ */
+function poolFor(
+  input: string,
+  found: readonly CatalogStation[],
+  target: OriginTarget,
+): readonly CatalogStation[] {
+  const literal = literalStations(input, found)
+  return literal.some((station) => reaches(station, target)) ? literal : found
 }
 
 /**
- * 同じ名前の駅（`found`・乗降の多い順）から、対象の場所を手がかりに決める。はっきり決まらなければ、地図の範囲で決めるか、
+ * 同じ名前の駅（`pool`・乗降の多い順）から、対象の場所を手がかりに決める。はっきり決まらなければ、地図の範囲で決めるか、
  * ありうる駅を全部挙げて聞き返す。
  */
 function decideFor(
   input: string,
-  found: readonly CatalogStation[],
+  pool: readonly CatalogStation[],
   target: OriginTarget,
   viewport: Viewport | null,
 ): OriginResult {
-  const plausible = plausibleOrigins(found, target)
+  const plausible = plausibleOrigins(pool, target)
   const clear = clearOrigin(plausible, target)
+  const candidates = plausible.map((station) => placeCandidate(station))
   const decision: PlaceDecision<CatalogStation> =
     clear === null
-      ? decidePlace(plausible.map(placeCandidate), viewport)
+      ? decidePlace(candidates, viewport)
       : { kind: 'one', item: clear, how: 'strong', others: [] }
   if (decision.kind !== 'one') {
     const whyJa = `起点の「${input}」は 1 つに決まりません`
     return { ok: false, problem: askWhich(input, whyJa, plausible) }
   }
-  const others = otherOrigins(decision.item, found, target)
-  const notes = chosenNotes(input, { ...decision, others })
-  return { ok: true, station: decision.item, notes }
+  const others = otherOrigins(decision.item, pool, target)
+  return decided(input, { ...decision, others }, pool, true)
 }
 
 /**
@@ -228,6 +302,6 @@ export function resolveOriginFor(
   if (byGrp !== null) return byGrp
   const found = stationsNamed(input, index)
   if (found.length === 0) return { ok: false, problem: unknownStation(input, index) }
-  if (target !== null) return decideFor(input, found, target, viewport)
+  if (target !== null) return decideFor(input, poolFor(input, found, target), target, viewport)
   return decideAmong(input, found, viewport, '')
 }

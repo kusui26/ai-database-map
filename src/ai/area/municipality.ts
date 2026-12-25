@@ -15,7 +15,7 @@
 
 import { type Viewport } from '@/shared/viewport'
 import { decidePlace, type PlaceCandidate, type PlaceDecision } from './decide'
-import { prefectureNamed, splitPrefecture } from './keys'
+import { placeKey, prefectureNamed, splitPrefecture } from './keys'
 import { type PlaceEntry, type PlaceIndex } from './place-index'
 import {
   type AreaProblem,
@@ -103,7 +103,7 @@ function candidatesOf<P extends PlaceEntry>(
 function similarPlaces<P extends PlaceEntry>(key: string, index: PlaceIndex<P>): string[] {
   if (key.length === 0) return []
   return index.places
-    .filter((place) => place.value.includes(key))
+    .filter((place) => placeKey(place.value).includes(key))
     .sort((a, b) => b.stationCount - a.stationCount)
     .slice(0, MAX_DID_YOU_MEAN)
     .map(placeLabelOf)
@@ -162,7 +162,7 @@ function ambiguous(
   }
 }
 
-/** 決め方 → 説明（言い方と同じ名前で、ほかの候補も無ければ書かない）。`said` は都道府県を除いた言い方。 */
+/** 決め方 → 説明（言い方と同じ名前で、ほかの候補も無ければ書かない）。`said` は都道府県を除いた言い方の鍵（`placeKey`）。 */
 function placeNotes<P extends PlaceEntry>(
   input: string,
   said: string,
@@ -178,7 +178,9 @@ function placeNotes<P extends PlaceEntry>(
   if (decision.others.length > 0) {
     return [`市区町村「${input}」は ${chosen} として扱いました（ほかに ${others} があります）。`]
   }
-  return decision.item.value === said ? [] : [`市区町村「${input}」は ${chosen} として扱いました。`]
+  return placeKey(decision.item.value) === said
+    ? []
+    : [`市区町村「${input}」は ${chosen} として扱いました。`]
 }
 
 /** 候補が都道府県の指定の外にしか無いとき（「横浜市」× 東京都）。 */

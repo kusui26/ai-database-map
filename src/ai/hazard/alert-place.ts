@@ -15,7 +15,7 @@
 
 import { placeLabelOf, resolveMunicipality } from '@/ai/area/municipality'
 import { placeKey, prefectureNamed } from '@/ai/area/keys'
-import { stationPlace, resolveOrigin } from '@/ai/area/origin'
+import { otherStationsJa, resolveOrigin, stationPlace } from '@/ai/area/origin'
 import { type AreaIndex, type LonLat } from '@/ai/area/place-index'
 import { type AreaProblem, candidatePlace, listNames } from '@/ai/area/problems'
 import { COUNTRY_NAMES, type AdminIndex, type AdminPlace } from '@/ai/area-summary/admin-index'
@@ -175,12 +175,12 @@ function asStation(
       ? ambiguousFailure(input, result.problem, 'station')
       : null
   }
-  const { station } = result
+  const { station, others } = result
   const notes =
-    result.notes.length === 0
+    others.length === 0
       ? []
       : [
-          `駅「${input}」は ${stationPlace(station)} として調べました（同じ名前の駅がほかにもあります）。`,
+          `駅「${input}」は ${stationPlace(station)} として調べました（${otherStationsJa(station, others)}がほかにもあります）。`,
         ]
   return {
     kind: 'station',

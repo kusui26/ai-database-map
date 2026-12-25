@@ -22,6 +22,7 @@
 
 import { MAP_POINT_LABEL_JA, type MapPoint } from '@/shared/map-point'
 import { type NearbyStation } from '@/shared/nearby-stations'
+import { withKeFolded } from './area/keys'
 import { withResultNote, type ResultNote } from './result-note'
 
 /**
@@ -79,9 +80,9 @@ export function withPointNote<T>(result: T, placeJa: string = MAP_POINT_LABEL_JA
   return withResultNote(result, pointNoteFor(placeJa))
 }
 
-/** 全角の英数字・記号を半角へ寄せる（駅名と質問を同じ形で比べる）。 */
+/** 全角の英数字・記号を半角へ寄せ、「ヶ」の書き方を揃える（駅名と質問を同じ形で比べる：「霞が関駅」と霞ヶ関）。 */
 function normalized(text: string): string {
-  return text.normalize('NFKC')
+  return withKeFolded(text.normalize('NFKC'))
 }
 
 /** 地点を指す言い方（システムプロンプトの地点の節と同じ「ここ」「この場所」「この地点」）。 */

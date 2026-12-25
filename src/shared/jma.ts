@@ -144,6 +144,7 @@ const jmaAreaRefSchema = z.object({ code: z.string(), nameJa: z.string() })
 export type JmaAreaRef = z.infer<typeof jmaAreaRefSchema>
 
 const jmaMunicipalitySchema = z.object({
+  /** 市区町村名。政令市の区は**市と区のあいだに空白**がある（「横浜市 保土ケ谷区」）——住所とは、このままでは比べられない。 */
   nameJa: z.string(),
   prefectureJa: z.string(),
   /**

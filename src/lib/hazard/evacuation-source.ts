@@ -42,6 +42,7 @@ import {
   hazardAreaFromMesh,
   hazardAreaFromTiles,
   hazardAreaLabelJa,
+  outOfMunicipalityNotesJa,
   rankEvacuationSites,
   strongerHazardArea,
   EVACUATION_LIMITATIONS_JA,
@@ -51,7 +52,7 @@ import {
   type EvacuationCandidate,
   type HazardArea,
 } from '@/domain/hazard/evacuation'
-import { jmaMunicipality } from '@/shared/jma'
+import { jmaMunicipality, type JmaMunicipality } from '@/shared/jma'
 import { createLru, remember } from '@/lib/lru'
 import { municipalityCodeAt } from './jma'
 import { areaTileReadings, meshReadings } from './readings'
@@ -298,7 +299,7 @@ async function refineNearest(
 }
 
 /**
- * 近い順に上限まで絞ってから、浸水の判定をかける。
+ * 近い順に上限まで絞ってから、浸水の判定をかける（`checked`）。`within` は、上限で切る前の半径の中の全部。
  * この時点では重なりが全件「判定できない」なので、並べ替えは**距離だけ**で決まる。
  */
 function nearestFirst(
@@ -306,40 +307,25 @@ function nearestFirst(
   lat: number,
   candidates: readonly EvacuationCandidate[],
   radiusM: number,
-): { within: readonly EvacuationCandidate[]; droppedCount: number } {
+): {
+  within: readonly EvacuationCandidate[]
+  checked: readonly EvacuationCandidate[]
+  droppedCount: number
+} {
   const within = rankEvacuationSites({ lon, lat }, candidates, candidates.length).filter(
     (site) => site.distanceM <= radiusM,
   )
   return {
-    within: within.slice(0, CHECKED_CANDIDATES),
+    within,
+    checked: within.slice(0, CHECKED_CANDIDATES),
     droppedCount: Math.max(0, within.length - CHECKED_CANDIDATES),
   }
 }
 
-/**
- * その地点の市区町村の場所が 1 つも入っていないときの注記。
- *
- * ⚠ **国土地理院のデータは市町村からの提供**なので、**まるごと未登録の市がある**。
- * 実測（2026-08-27・熱海市）では、津波（`skhb05`）は 6 件あるのに
- * **洪水・土砂・地震は 0 件**で、土砂の避難場所を聞くと**隣の湯河原町（4.2km 先）**が並んだ。
- * 黙って隣町へ誘導するのは危ない——「近くに無い」のか「登録が無い」のかを言い分ける。
- */
-function outOfMunicipalityNoteJa(
-  municipalityJa: string | null,
-  disasterJa: string,
-  candidates: readonly EvacuationCandidate[],
-): readonly string[] {
-  if (municipalityJa === null) return []
-  if (candidates.some((candidate) => candidate.addressJa.includes(municipalityJa))) return []
-  return [
-    `この一覧に**${municipalityJa}の場所は入っていません**（${disasterJa}向けの登録が国土地理院のデータに無い可能性があります）。${municipalityJa}のハザードマップ・避難情報を必ず確認してください。`,
-  ]
-}
-
-/** 地点の市区町村名（分からなければ null）。注記のためだけに引く。 */
-async function municipalityJaAt(lon: number, lat: number): Promise<string | null> {
+/** 地点の市区町村（分からなければ null）。注記のためだけに引く。 */
+async function municipalityAt(lon: number, lat: number): Promise<JmaMunicipality | null> {
   const code = await municipalityCodeAt(lon, lat).catch(() => null)
-  return code === null ? null : (jmaMunicipality(code)?.nameJa ?? null)
+  return code === null ? null : (jmaMunicipality(code) ?? null)
 }
 
 /**
@@ -361,15 +347,15 @@ export async function evacuationSitesAt(
   })
   const near = nearestFirst(request.lon, request.lat, candidates, radiusM)
   const layers = areaLayersFor(request.disaster)
-  const [checked, municipalityJa] = await Promise.all([
+  const [checked, municipality] = await Promise.all([
     refineNearest(
       { lon: request.lon, lat: request.lat },
-      near.within,
+      near.checked,
       layers,
       top,
       baseUrl,
     ),
-    municipalityJaAt(request.lon, request.lat),
+    municipalityAt(request.lon, request.lat),
   ])
   const sites = rankEvacuationSites({ lon: request.lon, lat: request.lat }, checked, top)
   return {
@@ -389,11 +375,7 @@ export async function evacuationSitesAt(
     })),
     limitationsJa: [...EVACUATION_LIMITATIONS_JA],
     notesJa: [
-      ...outOfMunicipalityNoteJa(
-        municipalityJa,
-        evacuationDisasterLabelJa(request.disaster),
-        near.within,
-      ),
+      ...outOfMunicipalityNotesJa(municipality, request.disaster, near.within),
       ...evacuationNotesJa(request.disaster, sites),
       ...(near.droppedCount > 0
         ? [`候補が多いため、近い ${CHECKED_CANDIDATES} 件だけを調べました（${near.droppedCount} 件は見ていません）。`]

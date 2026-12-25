@@ -15,7 +15,7 @@
 
 import { placeLabelOf, resolveMunicipality } from '@/ai/area/municipality'
 import { placeKey, prefectureNamed } from '@/ai/area/keys'
-import { otherStationsJa, resolveOrigin, stationPlace } from '@/ai/area/origin'
+import { haveSameName, resolveOrigin, stationPlace } from '@/ai/area/origin'
 import { type AreaIndex, type LonLat } from '@/ai/area/place-index'
 import { type AreaProblem, candidatePlace, listNames } from '@/ai/area/problems'
 import { COUNTRY_NAMES, type AdminIndex, type AdminPlace } from '@/ai/area-summary/admin-index'
@@ -176,12 +176,13 @@ function asStation(
       : null
   }
   const { station, others } = result
+  const othersJa = haveSameName(station, others)
+    ? '同じ名前の駅がほかにもあります'
+    : `名前の似た駅：${listNames(others.map(stationPlace))}`
   const notes =
     others.length === 0
       ? []
-      : [
-          `駅「${input}」は ${stationPlace(station)} として調べました（${otherStationsJa(station, others)}がほかにもあります）。`,
-        ]
+      : [`駅「${input}」は ${stationPlace(station)} として調べました（${othersJa}）。`]
   return {
     kind: 'station',
     lon: station.lon,

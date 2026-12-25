@@ -5,8 +5,8 @@
  * 市区町村も見つからなかった。ここで固定するのは：
  *
  * - 「ヶ」の書き方（ヶ・ヵ・ケ・が・ガ）のどれで書いても、同じ駅・市区町村に当たる。揃える字は、駅名の検索（SQL の `fold_ke`）と同じ
- * - 書き方だけが違う別の駅（全国に 3 組）を取り違えない：書いたとおりの名前の駅で答えが出るなら、それ（以前と同じ・何も言わない）。
- *   もう 1 駅のつもりかもしれなければ、対象の場所か地図の範囲で決めるか、聞き返す。書いたのと違う名前の駅に決めたら、必ずそう言う
+ * - 書き方だけが違う別の駅（全国に 3 組）を取り違えない：書いたとおりの名前の駅で答えが出るなら、いつもそれ（以前と同じ）。対象の場所に
+ *   届くのがもう 1 駅だけのときだけ、そちらを使う。書いたのと違う名前の駅に決めたとき・もう 1 駅のつもりに見えるときは、答えにも書かせる
  * - 質問の中の駅名（「霞が関駅の人口は？」）も、同じ駅の名前と見る
  */
 
@@ -15,18 +15,12 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildAdminIndex } from '@/ai/area-summary/admin-index'
 import { isSpelledAs, placeKey, stationKeys, withKeFolded } from '@/ai/area/keys'
-import {
-  type OriginResult,
-  otherStationsJa,
-  resolveOrigin,
-  resolveOriginFor,
-} from '@/ai/area/origin'
+import { haveSameName, type OriginResult, resolveOrigin, resolveOriginFor } from '@/ai/area/origin'
 import { resolveMunicipality } from '@/ai/area/municipality'
 import { buildAreaIndex } from '@/ai/area/place-index'
 import { originTargetOf } from '@/ai/area/reach'
 import { resolveAlertPlace } from '@/ai/hazard/alert-place'
 import { caveatStationGrps, namesStation, showsPointArea } from '@/ai/selected-point'
-import { type CatalogStation } from '@/db/queries'
 import { nearbyStationsOf } from '@/shared/nearby-stations'
 import { type Viewport } from '@/shared/viewport'
 import { SPELLING_STATIONS } from './fixtures/spelling-catalog'
@@ -60,12 +54,6 @@ function viewAt(lon: number, lat: number): Viewport {
 const JIYUGAOKA_TOKYO_VIEW = viewAt(139.668415, 35.60713)
 const JIYUGAOKA_NAGOYA_VIEW = viewAt(136.96709, 35.17622)
 const KASUMIGASEKI_VIEW = viewAt(139.752247, 35.673123)
-
-function stationOf(grp: string): CatalogStation {
-  const station = INDEX.stationsByGrp.get(grp)
-  if (station === undefined) throw new Error(`駅が無い: ${grp}`)
-  return station
-}
 
 describe('照合の鍵', () => {
   it.each([...spelledWays('霞ヶ関'), '霞ｹ関', '霞が関', '　霞 が 関 '])(
@@ -161,8 +149,13 @@ describe('起点の駅（書き方の違いだけでは、答えが変わらな�
 })
 
 describe('書き方だけが違う別の駅（全国に 3 組）', () => {
-  const targetOf = (prefecture: string, withinM: number) =>
-    originTargetOf({ prefectures: [prefecture], municipality: null }, withinM, INDEX)
+  const targetOf = (prefecture: string, km: number) =>
+    originTargetOf({ prefectures: [prefecture], municipality: null }, km * 1000, INDEX)
+  const TOKYO_JA = '自由が丘（東京都目黒区）'
+  const NAGOYA_JA = '自由ヶ丘（愛知県名古屋市千種区）'
+  /** 答えに書かせる文。 */
+  const tellJa = (chosenJa: string, otherJa: string) =>
+    `答えに、次の文をそのまま添えてください：「起点は${chosenJa}です（名前の似た駅：${otherJa}）。」`
 
   it.each([
     ['自由が丘', '自由が丘#0'],
@@ -171,79 +164,112 @@ describe('書き方だけが違う別の駅（全国に 3 組）', () => {
     ['ひばりケ丘', 'ひばりヶ丘#0'],
     ['三国ヶ丘', '三国ヶ丘#0'],
   ])('書いたとおりの駅が、乗降もいちばん多い：%s → 黙って %s', (written, grp) => {
-    const result = resolveOriginFor(written, null, null, INDEX)
-    expect(grpsOf(result)).toEqual([grp])
-    expect(textOf(result)).toBe('')
-  })
-
-  it.each([
-    // 名古屋の駅の名前でも、乗降が 11 倍の東京の自由が丘のことが多い
-    ['自由ヶ丘', ['自由が丘#0', '自由ヶ丘#0']],
-    ['自由ケ丘駅', ['自由が丘#0', '自由ヶ丘#0']],
-    ['ひばりが丘', ['ひばりヶ丘#0', 'ひばりが丘#0']],
-    ['三国が丘', ['三国ヶ丘#0', '三国が丘#0']],
-    // どちらの駅の書き方でもない
-    ['自由ガ丘', ['自由が丘#0', '自由ヶ丘#0']],
-  ])('書いたとおりの駅より、もう 1 駅のほうが多い：%s は聞き返す', (written, grps) => {
     for (const result of [
       resolveOriginFor(written, null, null, INDEX),
       resolveOrigin(written, [], null, INDEX),
     ]) {
-      expect(result.ok).toBe(false)
-      expect(grpsOf(result)).toEqual(grps)
-    }
-  })
-
-  it('地図の範囲に 1 駅だけなら、書き方に関わらずその駅。書いたのと違う名前の駅にしたときだけ、答えにも書かせる', () => {
-    const nagoya = resolveOriginFor('自由が丘', null, JIYUGAOKA_NAGOYA_VIEW, INDEX)
-    expect(grpsOf(nagoya)).toEqual(['自由ヶ丘#0'])
-    expect(textOf(nagoya)).toBe(
-      '起点の「自由が丘」は、地図の表示範囲にある 自由ヶ丘（愛知県名古屋市千種区） にしました（ほかの候補：自由が丘（東京都目黒区））。' +
-        '答えに、次の文をそのまま添えてください：「起点は自由ヶ丘（愛知県名古屋市千種区）です（名前の似た駅：自由が丘（東京都目黒区））。」',
-    )
-    const tokyo = resolveOriginFor('自由ヶ丘', null, JIYUGAOKA_TOKYO_VIEW, INDEX)
-    expect(grpsOf(tokyo)).toEqual(['自由が丘#0'])
-    expect(textOf(tokyo)).toContain(
-      '「起点は自由が丘（東京都目黒区）です（名前の似た駅：自由ヶ丘（',
-    )
-    for (const [written, view, grp] of [
-      ['自由ヶ丘', JIYUGAOKA_NAGOYA_VIEW, '自由ヶ丘#0'],
-      ['自由が丘', JIYUGAOKA_TOKYO_VIEW, '自由が丘#0'],
-    ] as const) {
-      const same = resolveOriginFor(written, null, view, INDEX)
-      expect(grpsOf(same), written).toEqual([grp])
-      expect(textOf(same), written).toBe('')
+      expect(grpsOf(result)).toEqual([grp])
+      expect(textOf(result)).toBe('')
     }
   })
 
   it.each([
-    ['東京都', '自由が丘#0', '自由が丘', ['自由ヶ丘', '自由ケ丘', '自由ヵ丘']],
-    ['愛知県', '自由ヶ丘#0', '自由ヶ丘', ['自由が丘']],
+    ['自由ヶ丘', '自由ヶ丘#0', NAGOYA_JA, TOKYO_JA],
+    ['自由ケ丘駅', '自由ヶ丘#0', NAGOYA_JA, TOKYO_JA],
+    [
+      'ひばりが丘',
+      'ひばりが丘#0',
+      'ひばりが丘（北海道札幌市厚別区）',
+      'ひばりヶ丘（東京都西東京市）',
+    ],
+    ['三国が丘', '三国が丘#0', '三国が丘（福岡県小郡市）', '三国ヶ丘（大阪府堺市堺区）'],
   ])(
-    '%s から 5km で届くのは 1 駅 → 書き方に関わらず %s（書いたのと違う名前なら、そう言う）',
-    (prefecture, grp, sameName, otherNames) => {
-      const target = targetOf(prefecture, 5000)
+    'もう 1 駅のほうが乗降が多い：%s → 書いたとおりの %s にし、もう 1 駅を答えにも書かせる',
+    (written, grp, chosenJa, otherJa) => {
+      for (const result of [
+        resolveOriginFor(written, null, null, INDEX),
+        resolveOrigin(written, [], null, INDEX),
+      ]) {
+        expect(grpsOf(result)).toEqual([grp])
+        expect(textOf(result)).toBe(
+          `起点の「${written}」は ${chosenJa} として扱いました（ほかに ${otherJa} があります）。${tellJa(chosenJa, otherJa)}`,
+        )
+      }
+    },
+  )
+
+  it('どちらの駅の書き方でもなければ（自由ガ丘）、同じ名前の駅と同じ：地図で決めるか、聞き返す', () => {
+    const asked = resolveOriginFor('自由ガ丘', null, null, INDEX)
+    expect(asked.ok).toBe(false)
+    expect(grpsOf(asked)).toEqual(['自由が丘#0', '自由ヶ丘#0'])
+    const seen = resolveOriginFor('自由ガ丘', null, JIYUGAOKA_NAGOYA_VIEW, INDEX)
+    expect(grpsOf(seen)).toEqual(['自由ヶ丘#0'])
+    expect(textOf(seen)).toContain(tellJa(NAGOYA_JA, TOKYO_JA))
+  })
+
+  it.each([
+    ['自由ヶ丘', '名古屋', JIYUGAOKA_NAGOYA_VIEW, '自由ヶ丘#0', ''],
+    ['自由ヶ丘', '東京', JIYUGAOKA_TOKYO_VIEW, '自由ヶ丘#0', tellJa(NAGOYA_JA, TOKYO_JA)],
+    ['自由ヶ丘', '霞ヶ関', KASUMIGASEKI_VIEW, '自由ヶ丘#0', tellJa(NAGOYA_JA, TOKYO_JA)],
+    ['自由が丘', '東京', JIYUGAOKA_TOKYO_VIEW, '自由が丘#0', ''],
+    ['自由が丘', '名古屋', JIYUGAOKA_NAGOYA_VIEW, '自由が丘#0', tellJa(TOKYO_JA, NAGOYA_JA)],
+    ['自由が丘', '霞ヶ関', KASUMIGASEKI_VIEW, '自由が丘#0', ''],
+  ])(
+    '地図は、書いたとおりの名前より弱い：%s を %s の地図で → %s（もう 1 駅のつもりに見えれば、そう言う）',
+    (written, _where, view, grp, tellingJa) => {
+      const result = resolveOriginFor(written, null, view, INDEX)
+      expect(grpsOf(result)).toEqual([grp])
+      expect(textOf(result).endsWith(tellingJa)).toBe(true)
+      expect(textOf(result) === '').toBe(tellingJa === '')
+    },
+  )
+
+  it.each([
+    ['東京都', '自由が丘#0', '自由が丘', TOKYO_JA, ['自由ヶ丘', '自由ケ丘', '自由ヵ丘'], NAGOYA_JA],
+    ['愛知県', '自由ヶ丘#0', '自由ヶ丘', NAGOYA_JA, ['自由が丘'], TOKYO_JA],
+  ])(
+    '%s から 5km で届くのは 1 駅 → 書き方に関わらず %s（書いたのと違う名前なら、答えにも書かせる）',
+    (prefecture, grp, sameName, chosenJa, otherNames, otherJa) => {
+      const target = targetOf(prefecture, 5)
       for (const written of spelledWays('自由が丘')) {
         expect(grpsOf(resolveOriginFor(written, target, null, INDEX)), written).toEqual([grp])
       }
       expect(textOf(resolveOriginFor(sameName, target, null, INDEX))).toBe('')
       for (const written of otherNames) {
-        const result = resolveOriginFor(written, target, null, INDEX)
-        expect(textOf(result), written).toContain(`起点の「${written}」は`)
-        expect(textOf(result), written).toMatch(/「起点は.*です（名前の似た駅：.*）。」$/)
+        expect(textOf(resolveOriginFor(written, target, null, INDEX)), written).toBe(
+          `起点の「${written}」は ${chosenJa} として扱いました（ほかに ${otherJa} があります）。${tellJa(chosenJa, otherJa)}`,
+        )
       }
     },
   )
 
-  it('書いたとおりの名前の駅が届くなら、書き方の違う駅は見ない（愛知県 100km × 自由ヶ丘。東京の自由が丘は 188.6km 先）', () => {
-    const result = resolveOriginFor('自由ヶ丘', targetOf('愛知県', 100_000), null, INDEX)
-    expect(grpsOf(result)).toEqual(['自由ヶ丘#0'])
-    expect(textOf(result)).toBe('')
+  it.each([
+    // 東京の自由が丘は、東栄まで 188.6km（頼まれた距離の 2 倍まで）
+    ['愛知県', 100],
+    // 東京の自由が丘も届く（駿河小山まで 66.7km）
+    ['静岡県', 80],
+    // どちらも届かない（66.7km と 67.6km）。0 件の説明は、書いたとおりの駅から言う
+    ['静岡県', 50],
+  ])(
+    '書いたとおりの名前の駅がありうるなら、名前の似た駅は見ない（%s %ikm × 自由ヶ丘）',
+    (prefecture, km) => {
+      const result = resolveOriginFor('自由ヶ丘', targetOf(prefecture, km), null, INDEX)
+      expect(grpsOf(result)).toEqual(['自由ヶ丘#0'])
+      expect(textOf(result)).toBe('')
+    },
+  )
+
+  it('どちらも届かず、書いたとおりの駅はずっと遠いなら、名前の似た近い駅で説明する（千葉県 30km × ひばりが丘）', () => {
+    const result = resolveOriginFor('ひばりが丘', targetOf('千葉県', 30), null, INDEX)
+    expect(grpsOf(result)).toEqual(['ひばりヶ丘#0'])
+    expect(textOf(result)).toContain(
+      tellJa('ひばりヶ丘（東京都西東京市）', 'ひばりが丘（北海道札幌市厚別区）'),
+    )
   })
 
   it('書いたとおりの名前の駅が届かず、手がかりが割れたら聞き返す（愛知県 100km × 自由が丘）', () => {
     for (const written of ['自由が丘', '自由ガ丘']) {
-      const result = resolveOriginFor(written, targetOf('愛知県', 100_000), null, INDEX)
+      const result = resolveOriginFor(written, targetOf('愛知県', 100), null, INDEX)
       expect(result.ok, written).toBe(false)
       expect(grpsOf(result), written).toEqual(['自由が丘#0', '自由ヶ丘#0'])
     }
@@ -260,15 +286,18 @@ describe('書き方だけが違う別の駅（全国に 3 組）', () => {
     }
   })
 
-  it('同じ名前の駅だけを挙げるときは「同じ名前の駅」、書き方の違う駅が混じれば「名前の似た駅」', () => {
-    expect(otherStationsJa(stationOf('霞ヶ関#0'), [stationOf('霞ヶ関#1')])).toBe('同じ名前の駅')
-    expect(otherStationsJa(stationOf('自由が丘#0'), [stationOf('自由ヶ丘#0')])).toBe('名前の似た駅')
-    expect(
-      otherStationsJa(stationOf('霞ヶ関#0'), [stationOf('霞ヶ関#1'), stationOf('自由が丘#0')]),
-    ).toBe('名前の似た駅')
+  it('同じ名前の駅だけなら「同じ名前の駅」、名前の似た駅が 1 つでも混じれば「名前の似た駅」', () => {
+    const [kasumi, kasumiTobu, jiyugaoka] = ['霞ヶ関#0', '霞ヶ関#1', '自由が丘#0'].flatMap(
+      (grp) => INDEX.stationsByGrp.get(grp) ?? [],
+    )
+    if (kasumi === undefined || kasumiTobu === undefined || jiyugaoka === undefined) {
+      throw new Error('駅が無い')
+    }
+    expect(haveSameName(kasumi, [kasumiTobu])).toBe(true)
+    expect(haveSameName(kasumi, [kasumiTobu, jiyugaoka])).toBe(false)
   })
 
-  it('警報の場所も同じ：書いたのと違う名前の駅で調べたら、似た名前の駅があると書く', () => {
+  it('警報の場所も、書いたとおりの名前の駅。もう 1 駅のつもりに見えれば、その駅の名前も書く', () => {
     const indexes = { admin: buildAdminIndex([], SPELLING_STATIONS), stations: INDEX }
     expect(resolveAlertPlace('自由が丘駅', null, indexes)).toMatchObject({
       kind: 'station',
@@ -276,10 +305,8 @@ describe('書き方だけが違う別の駅（全国に 3 組）', () => {
       notes: [],
     })
     expect(resolveAlertPlace('自由ヶ丘駅', JIYUGAOKA_TOKYO_VIEW, indexes)).toMatchObject({
-      placeJa: '自由が丘駅',
-      notes: [
-        '駅「自由ヶ丘駅」は 自由が丘（東京都目黒区） として調べました（名前の似た駅がほかにもあります）。',
-      ],
+      placeJa: '自由ヶ丘駅',
+      notes: [`駅「自由ヶ丘駅」は ${NAGOYA_JA} として調べました（名前の似た駅：${TOKYO_JA}）。`],
     })
     expect(resolveAlertPlace('霞が関', KASUMIGASEKI_VIEW, indexes)).toMatchObject({
       placeJa: '霞ヶ関駅',

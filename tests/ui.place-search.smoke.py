@@ -23,7 +23,11 @@
    消える）、見出しは「選んだ地点」。「戻る」で町丁目に戻る
 5. 駅を選ぶ（検索欄の「駅」）：`?grp` になり、地点と町丁目は外れる。「霞が関」と打っても霞ヶ関の 2 駅が出て、選べる。書き方だけが
    違う別の駅（自由ヶ丘と自由が丘）は、打ったとおりの駅が先頭で、Enter でその駅が開く
-   （2026-12-25・`docs/261001_fix_user_feedback_ui.md` §6.9.2。DB に migration 20261225090000 を当てる前は出ない）
+   （2026-12-25・`docs/261001_fix_user_feedback_ui.md` §6.9.2。DB に migration 20261225090000 を当てる前は出ない）。
+   人がふつうに書く形（「東京駅」「虎の門」「新宿３丁目」「四谷駅」「お茶の水」「上本町」）でも目当ての駅が先頭に出て、「津」と
+   打って Enter で津が開く。**2 回に分けて打っても**（「船」の一覧が出てから「橋」）、強調しているのは先頭の行で、Enter でそれが開く。
+   **答えを待たずに Enter を押しても**、前の一覧の行ではなく、打った言葉の答えの先頭が開く
+   （同 §6.9.3。migration 20261225122000 を当てる前は出ない）
 6. 見つからない言葉は「該当する駅・町丁目がありません」、探せなかった（サーバの誤り）は「検索できませんでした」
 7. 候補の一覧は画面の幅に収まる（横にはみ出さない）。画面のエラーなし
 """
@@ -266,6 +270,63 @@ def check_spelling(page: Page, name: str) -> None:
     check(f"[{name}] Enter で、打ったとおりの駅が開く（?grp=自由ヶ丘#0）", opened, href(page))
 
 
+#: 打つ言葉 → 先頭に出る駅（人がふつうに書く形・2026-12-25・`docs/261001_fix_user_feedback_ui.md` §6.9.3）。
+WRITTEN = {
+    "東京駅": "東京（東京都）",
+    "虎の門": "虎ノ門（東京都）",
+    "新宿３丁目": "新宿三丁目（東京都）",
+    "四谷駅": "四ツ谷（東京都）",
+    "お茶の水": "御茶ノ水（東京都）",
+    "上本町": "大阪上本町（大阪府）",
+}
+#: 打って Enter で開く駅。2 つに分けたものは、前半の一覧が出てから後半を打つ（以前の検索欄は、前の一覧の行を選んだままで、「船橋」は
+#: 先頭の船橋ではなく西船橋が開き、「天王寺」は何も開かなかった）。
+OPENED_BY_ENTER = {("津",): "津#0", ("船", "橋"): "船橋#0", ("天王", "寺"): "天王寺#0", ("東京", "駅"): "東京#0"}
+
+#: 前半の一覧が出ているうちに、後半を打って、答えを待たずに Enter（以前は、前の一覧の先頭——秋田県の天王・長野県の飯田——が開いた）。
+ENTER_AT_ONCE = (("天王", "寺", "天王寺#0"), ("飯田", "橋", "飯田橋#0"))
+
+
+def station_texts(page: Page) -> list[str]:
+    return page.locator("[cmdk-item][data-value^='station:']").all_inner_texts()
+
+
+def chosen_rows(page: Page) -> list[int]:
+    """強調している行が、上から何番目か（0 から）。"""
+    return page.evaluate("() => [...document.querySelectorAll('[cmdk-item]')].flatMap((row, i) => (row.getAttribute('aria-selected') === 'true' ? [i] : []))")
+
+
+def first_station_after(page: Page, word: str, previous: list[str]) -> list[str]:
+    """検索欄を打ち直して、駅の候補が入れ替わるまで待つ（同じ画面のまま続けて打つ）。"""
+    type_query(page, word)
+    wait_until(page, lambda: station_texts(page) not in ([], previous), 15)
+    return station_texts(page)
+
+
+def check_written_forms(page: Page, name: str) -> None:
+    texts = typed_stations(page, "綱島")
+    for word, top in WRITTEN.items():
+        texts = first_station_after(page, word, texts)
+        check(f"[{name}] 「{word}」と打つと、先頭は {top}", texts[:1] == [top], str(texts[:3]))
+    for parts, grp in OPENED_BY_ENTER.items():
+        word = "".join(parts)
+        texts = typed_stations(page, parts[0])
+        for part in parts[1:]:
+            search_box(page).type(part, delay=40)
+            wait_until(page, lambda before=texts: station_texts(page) != before, 15)
+        first_chosen = wait_until(page, lambda: chosen_rows(page) == [0], 3)
+        check(f"[{name}] 「{'・'.join(parts)}」と打つと、強調しているのは先頭の行だけ", first_chosen, f"強調 {chosen_rows(page)} 行目・{station_texts(page)[:2]}")
+        page.keyboard.press("Enter")
+        opened = wait_until(page, lambda grp=grp: params(page).get("grp") == grp, 10)
+        check(f"[{name}] 「{word}」と打って Enter で、その駅が開く（?grp={grp}）", opened, href(page))
+    for head, tail, grp in ENTER_AT_ONCE:
+        typed_stations(page, head)
+        search_box(page).type(tail)
+        page.keyboard.press("Enter")
+        opened = wait_until(page, lambda: "grp" in params(page), 10)
+        check(f"[{name}] 「{head}」の一覧のうちに「{tail}」と打ってすぐ Enter でも、打った言葉の駅が開く", opened and params(page).get("grp") == grp, href(page))
+
+
 def check_empty_and_error(page: Page, name: str) -> None:
     # 駅を選んだあとは駅詳細（携帯はシート）が検索欄を覆うので、地図を開き直してから。
     page.goto(f"{BASE}/", wait_until="networkidle")
@@ -317,6 +378,7 @@ def run(browser: Browser, name: str, size: dict, phone: bool) -> None:
     check_no_leak(page, name, requests)
     check_station(page, name)
     check_spelling(page, name)
+    check_written_forms(page, name)
     check_empty_and_error(page, name)
     check(f"[{name}] 画面のエラーなし", not errors, "; ".join(errors[:3]))
     context.close()

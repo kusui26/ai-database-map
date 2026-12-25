@@ -16,6 +16,7 @@
 
 import { distanceM } from '@/shared/geo'
 import type { CellCertainty } from '@/shared/hazard-mesh'
+import { cityOfWard } from '@/shared/municipality'
 import {
   EVACUATION_SITE_KIND_JA,
   evacuationDisasterLabelJa,
@@ -319,6 +320,45 @@ const AREA_LABELS_JA: Readonly<
 export function hazardAreaLabelJa(area: HazardArea): string {
   if (area.certainty === null || area.source === null) return '想定区域との重なりは不明'
   return AREA_LABELS_JA[area.source][area.certainty]
+}
+
+/** 地点の市区町村（気象庁の表の名前。政令市の区は「横浜市 保土ケ谷区」）。 */
+export type EvacuationMunicipality = {
+  readonly prefectureJa: string
+  readonly nameJa: string
+}
+
+/**
+ * その地点の市区町村の場所が 1 つも無いときの注記。`candidates` は、**探した半径の中の全部**（表に出す数件ではなく）。
+ *
+ * ⚠ **国土地理院のデータは市町村からの提供**なので、**まるごと未登録の市がある**。
+ * 実測（2026-08-27・熱海市）では、津波（`skhb05`）は 6 件あるのに
+ * **洪水・土砂・地震は 0 件**で、土砂の避難場所を聞くと**隣の湯河原町（4.2km 先）**が並んだ。
+ * 黙って隣町へ誘導するのは危ない——「近くに無い」のか「登録が無い」のかを言い分ける。
+ *
+ * 登録は**市区町村ごと**（政令市は区ではなく市）で、住所は「都道府県・市区町村・丁目・番地」の順に書かれている。だから、政令市の区は
+ * 市で見て、都道府県まで付けて比べる（2026-12-25・全国の一覧 116,013 件で確かめた）：
+ *
+ * - 区の名前で比べると、同じ市の隣の区の場所を「入っていない」と言う。区の名前には空白が入っていて（「横浜市 保土ケ谷区」）、
+ *   政令市の区にある駅では、いつも「入っていません」と書いていた
+ * - 市の名前だけで比べると、「大阪市」が「東大阪市」に当たり、言うべき注記が消える
+ */
+export function outOfMunicipalityNotesJa(
+  municipality: EvacuationMunicipality | null,
+  disaster: EvacuationDisasterKey,
+  candidates: readonly EvacuationCandidate[],
+): readonly string[] {
+  if (municipality === null) return []
+  const registrantJa = cityOfWard(municipality.nameJa) ?? municipality.nameJa
+  // 郡を入れて書いた住所もある（「京都府相楽郡精華町」）
+  const addressHead = new RegExp(`${municipality.prefectureJa}(?:.{1,5}郡)?${registrantJa}`)
+  const isInside = ({ addressJa }: EvacuationCandidate): boolean =>
+    addressHead.test(addressJa.replace(/\s+/g, ''))
+  if (candidates.some(isInside)) return []
+  const forJa = evacuationDisasterLabelJa(disaster)
+  return [
+    `この一覧に**${registrantJa}の場所は入っていません**（${forJa}向けの登録が国土地理院のデータに無い可能性があります）。${registrantJa}のハザードマップ・避難情報を必ず確認してください。`,
+  ]
 }
 
 /** 一覧に添える注記（区域にかかるもの・判定できなかったものがあるときだけ増える）。 */

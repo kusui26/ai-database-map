@@ -135,9 +135,9 @@ function usePlaceResults(query: string): PlaceResults {
 }
 
 /**
- * 選ばれている行（強調して見せ、Enter で開く）。**新しい答えが届くたびに、いちばん上の行へ戻す**——任せておくと、前の答えの行を
- * 選んだままになる。「船」（先頭は西船橋）に続けて「橋」と打つと、先頭は船橋なのに Enter で西船橋が開き、「天王」に続けて「寺」と
- * 打つと、選んでいた行が消えて Enter で何も開かなかった。
+ * 選ばれている行（強調して見せ、Enter で開く）。**新しい答えが届くたびに、いちばん上の行へ戻す**——cmdk に任せると、前の答えの行を
+ * 選んだままになる。「船」（先頭は西船橋）に続けて「橋」と打つと、先頭は船橋なのに Enter で西船橋が開く。「立」（先頭は立川）に続けて
+ * 「石」と打つと、選んでいた行が消えて Enter で何も開かない。
  */
 function useSelectedRow(results: PlaceRows): readonly [string, (row: string) => void] {
   const [selected, setSelected] = useState('')

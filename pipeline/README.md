@@ -553,9 +553,9 @@ python3 pipeline/golden_missing_projection_test.py           # 当てたあと�
 
 | ファイル | 役割 |
 |---|---|
-| `projection_rules.py` | 決まり（版 × 半径のもとの年の人数が 0 の駅では、人数の全部の年と誤差を空にする）。全量投入（`load_to_supabase.py`）と全数の検査（`validate_load.py`）が使う。CSV を直に読む照合（メッシュの和・年齢の和）には当てない |
+| `projection_rules.py` | 決まり（版 × 半径のもとの年の人数が 0 の駅では、人数の全部の年と誤差を空にする）。全量投入（`load_to_supabase.py`）と全数の検査（`validate_load.py`）が使う。CSV を直に読む照合（メッシュの和・年齢の和）には当てない。CSV と DB を比べる照合（`golden_point_mesh_test.py`・`golden_station_age_profile_test.py`）は、推計の無い駅に行が無いことを期待する |
 | `golden_missing_projection_test.py` | 推計の無い駅にだけ行が無い（消しすぎ・消し残しが無い）・残りの値が CSV と 1 つ残らず同じ・0 人になる推計は残る・順位・散布・地図の色・エリアの分布・CSV の値・駅の詳細での見え方。`--trial` は、ほかの列が変わらないこと・もう一度当てても消さないこと・想定と違う表では止まること・戻せることも見る |
-| `restore_missing_projections.py` | 戻すときだけ使う：消した行を、ノートブックの CSV の値で入れ直す |
+| `restore_missing_projections.py` | 戻すときだけ使う：消した行を、ノートブックの CSV の値で入れ直す（`--dry-run` で数だけ見る。2,555 行でも 0 行でもなければ止まる） |
 
 ## 駅名の検索 — 人がふつうに打つ形から駅を見つける（261225）
 

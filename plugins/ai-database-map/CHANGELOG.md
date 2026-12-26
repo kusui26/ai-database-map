@@ -6,6 +6,8 @@
   など。1km で 43）は、`pop_pred_*` が 0 で入っていて、「福島県で 2050 年の人口が少ない駅」の 1 位・2 位が、2025 年に 194 人・138 人いる双葉・大野
   だった。いまは値の無い駅として、`rank_stations`・`compare_growth` に入らず、`render_map` の色分けでは値なし、`build_dataset` の CSV では空欄（`notes` と
   `meta.json` が、駅の名前と理由を言う）。0 人になる推計（土合など）は 0 のまま。H30推計の誤差（`pop_err`）の −100% も同じ
+- 推計が無くて順位に入らなかった駅を、少ない順の `rank_stations` の `missingStations` と、0 件のときの `hint`（`compare_growth` も）で、名前と理由つきで
+  言う（サーバ側）
 - スキル `analyze-csv` の欠損の扱いを、これに合わせた
 
 ## 0.8.32 — 2026-12-26

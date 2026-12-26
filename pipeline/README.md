@@ -541,6 +541,22 @@ python3 pipeline/load_readers_test.py --dsn "host=127.0.0.1 port=5546 dbname=tri
 `load_mesh_cells.py`・`load_area_values.py` も、表を空にする（`truncate`）のをやめて行を消す（`delete`）ようにした。`truncate` は確定まで読み手を待たせ、
 3 秒で打ち切られて失敗する。`load_readers_test.py` は、投入を流しながらアプリと同じ役割・同じ上限で読み続け、1 回でも失敗するか、途中の中身が見えたら落とす。
 
+## 推計の無い駅の将来推計は入れない（261226）
+
+将来推計は、もとの国勢調査の年（R6 推計は 2020 年・H30 推計は 2015 年）に人の住んでいた区画だけにある。ノートブックの CSV は、もとの年に人のいなかった
+駅の推計を 0 で持つが、これは「0 人になる」という推計ではない。DB には入れない（計画書 `docs/261222_PLAN_population_2025_update.md` §21）。
+
+```bash
+python3 pipeline/golden_missing_projection_test.py --trial   # 当てる前：トランザクションの中で migration を当てて確かめ、取り消す
+python3 pipeline/golden_missing_projection_test.py           # 当てたあと：本物の DB と REST（anon）で確かめる（全 PASS で exit 0・1 分ほど）
+```
+
+| ファイル | 役割 |
+|---|---|
+| `projection_rules.py` | 決まり（版 × 半径のもとの年の人数が 0 の駅では、人数の全部の年と誤差を空にする）。全量投入（`load_to_supabase.py`）と全数の検査（`validate_load.py`）が使う。CSV を直に読む照合（メッシュの和・年齢の和）には当てない。CSV と DB を比べる照合（`golden_point_mesh_test.py`・`golden_station_age_profile_test.py`）は、推計の無い駅に行が無いことを期待する |
+| `golden_missing_projection_test.py` | 推計の無い駅にだけ行が無い（消しすぎ・消し残しが無い）・残りの値が CSV と 1 つ残らず同じ・0 人になる推計は残る・順位・散布・地図の色・エリアの分布・CSV の値・駅の詳細での見え方。`--trial` は、ほかの列が変わらないこと・もう一度当てても消さないこと・想定と違う表では止まること・戻せることも見る |
+| `restore_missing_projections.py` | 戻すときだけ使う：消した行を、ノートブックの CSV の値で入れ直す（`--dry-run` で数だけ見る。2,555 行でも 0 行でもなければ止まる） |
+
 ## 駅名の検索 — 人がふつうに打つ形から駅を見つける（261225）
 
 駅名は原典の書き方のまま持つ（霞ヶ関・虎ノ門・新宿三丁目・獨協大学前）。以前の検索は打った言葉をそのまま比べていたので、「霞が関」「東京駅」

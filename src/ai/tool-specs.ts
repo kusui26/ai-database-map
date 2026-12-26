@@ -149,6 +149,7 @@ import { resolveNameFilters, type NameResolution } from './routes/resolve'
 import { findStations, type Outsiders } from './routes/station-search'
 import { areaDeps } from './area/catalog'
 import { nearestListedJa, nearestPlottedJa, nearestRankedJa } from './area/nearest-match'
+import { missingProjection, type MissingProjection } from './missing-projection'
 import { resolveAreaInput, type AreaInput, type AreaInputResolution } from './area/resolve'
 import {
   AREA_SUMMARY_DESCRIPTION_JA,
@@ -590,19 +591,26 @@ async function resolveFigureFilters(
  * 該当が 0 件のとき LLM に返すもの。**図は作らない**——空の順位表・散布は、利用者には壊れた画面に見え、
  * 条件の取り違え（路線名の綴りなど）を隠してしまう（2026-10-07 B1・計画書 §6.4「空の図を出さない」）。
  * `nearestJa`＝起点で絞ったとき、いちばん近い駅までの距離（どこまで広げれば届くかを、モデルに計算させない・2026-12-25）。
+ * `missing`＝推計が無くて入らなかった駅。当てはまる駅が全部そうなら（双葉町）、0 件とは言わせず、推計が無いと言わせる（2026-12-26）。
  */
 function noFigureForLlm(
   subject: string,
   filters: FigureFilters,
   excludeLowN: boolean,
   nearestJa: string,
+  missing: MissingProjection | null,
   response?: RankingResponse,
 ) {
   const range = response === undefined ? {} : rangeForLlm(response)
-  const reasonJa = (range.outOfRange ?? 0) > 0 ? NO_FIGURE_IN_RANGE_HINT_JA : NO_FIGURE_HINT_JA
+  const zeroJa = (range.outOfRange ?? 0) > 0 ? NO_FIGURE_IN_RANGE_HINT_JA : NO_FIGURE_HINT_JA
+  const everyStation = missing?.everyStation === true
+  const reasonJa = everyStation ? NO_PROJECTION_HINT_JA : zeroJa
+  const whyJa = everyStation
+    ? '条件に当てはまる駅には推計が無い'
+    : '条件に当てはまる駅が 0 件だった'
   return {
     total: 0,
-    noFigure: `${subject}：条件に当てはまる駅が 0 件だったので、図は出していません。`,
+    noFigure: `${subject}：${whyJa}ので、図は出していません。`,
     conditions: {
       place: placeLabel({ prefectures: filters.prefectures, ...areaEcho(filters.area) }),
       prefectures: filters.prefectures,
@@ -612,11 +620,13 @@ function noFigureForLlm(
       excludeLowN,
       ...range,
     },
-    hint: `${reasonJa}${nearestJa}`,
+    hint: `${missing?.sentenceJa ?? ''}${reasonJa}${nearestJa}`,
     ...nameNotesOf(filters.nameNotes),
   }
 }
 
+/** 条件に当てはまる駅が、どれも推計の無い駅だったとき（前に、駅の名前と理由が付く）。 */
+const NO_PROJECTION_HINT_JA = '推計が無いことと、その理由を利用者に伝えてください。'
 const NO_FIGURE_HINT_JA =
   '条件（場所・会社・路線・事業者種別・⚠除外）の組合せに当てはまり、指標の値がある駅がありません。条件を緩めて呼び直すか、0 件だったことを利用者に伝えてください（「データが無い」とは言わない）。'
 /** 値の範囲で 0 件になったとき（値が範囲の外の駅がある＝conditions.outOfRange が 1 以上・2026-12-12・PR-5）。 */
@@ -1232,6 +1242,7 @@ function rankingForLlm(
   asked: RankAsked,
   response: RankingResponse,
   nameNotes: readonly string[],
+  missing: MissingProjection | null,
 ) {
   return {
     metric: response.metric.labelJa,
@@ -1247,6 +1258,7 @@ function rankingForLlm(
     ...orderForLlm(asked.order, response),
     ...rangeForLlm(response),
     total: response.total,
+    ...(missing === null ? {} : { missingStations: missing.sentenceJa }),
     rows: shownRows(response).map((row) => ({
       rank: row.rank,
       name: row.name,
@@ -2006,12 +2018,18 @@ export const TOOL_SPECS = {
         page,
         scope,
       )
+      // 推計が無くて入らなかった駅は、少ない順と 0 件のときだけ言う（多い順では話に出ない）。
+      const missing =
+        dir === 'asc' || response.total === 0
+          ? await missingProjection([resolved.key], figureFilter(filters))
+          : null
       if (response.total === 0) {
         const nearestJa =
           area.near === null
             ? ''
             : await nearestRankedJa(resolved.key, figureFilter(filters), page, area.near)
-        return pure(noFigureForLlm(response.metric.labelJa, filters, exclude, nearestJa, response))
+        const { labelJa } = response.metric
+        return pure(noFigureForLlm(labelJa, filters, exclude, nearestJa, missing, response))
       }
       return {
         effects: [{ kind: 'ranking' as const, response, excludeLowN: exclude }],
@@ -2021,6 +2039,7 @@ export const TOOL_SPECS = {
           { order: dir, excludeLowN: exclude },
           await withReferenceMarks(response),
           filters.nameNotes,
+          missing,
         ),
       }
     },
@@ -2108,7 +2127,9 @@ export const TOOL_SPECS = {
           area.near === null
             ? ''
             : await nearestPlottedJa(figureFilter(filters), area.near, plottedWithin)
-        return pure(noFigureForLlm(subject, filters, exclude, nearestJa))
+        const keys = [xResolved.key, yResolved.key]
+        const missing = await missingProjection(keys, figureFilter(filters))
+        return pure(noFigureForLlm(subject, filters, exclude, nearestJa, missing))
       }
       return {
         effects: [{ kind: 'growth' as const, response, excludeLowN: exclude }],

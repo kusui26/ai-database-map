@@ -497,7 +497,7 @@ describe('provisionalColumnNotes（2025 年の人口の作り方・2026-12-23）
   })
 })
 
-describe('noProjectionNotes（将来推計の無い駅・2026-12-24）', () => {
+describe('noProjectionNotes（将来推計の無い駅・2026-12-24。DB の 0 を消したのは 2026-12-26）', () => {
   const R6 = 'pop_pred_2024_2050_1km'
   const H30 = 'pop_pred_2018_2050_1km'
   const ERROR = 'pop_err_2020_pred_2018_1km'
@@ -526,30 +526,37 @@ describe('noProjectionNotes（将来推計の無い駅・2026-12-24）', () => {
   })
 
   it('推計の無い駅の名前と理由を、版ごとに言う。0 人になる推計の駅（土合）は挙げない', () => {
+    // 推計の無い駅には、もとの年の行も無い
     const values = {
-      '双葉#0': { [R6]: 0, [R6_BASE]: 0, [H30]: 0, [H30_BASE]: 0 },
-      '押角#0': { [R6]: 0, [R6_BASE]: 0, [H30]: 2, [H30_BASE]: 3 },
+      '双葉#0': {},
+      '押角#0': { [H30]: 2, [H30_BASE]: 3 },
       '土合#0': { [R6]: 0, [R6_BASE]: 2, [H30]: 0, [H30_BASE]: 2 },
-      '富岡#0': { [R6]: 526, [R6_BASE]: 834, [H30]: 0, [H30_BASE]: 0, [ERROR]: -100 },
+      '富岡#0': { [R6]: 526, [R6_BASE]: 834 },
     }
-    const r6Note = `${R6}：双葉・押角 には推計が無い（R6推計の2020年が 0 人）。ここに挙げた駅の 0 は、「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`
+    const r6Note = `${R6}：双葉・押角 には推計が無い（R6推計のもとになる2020年の人口が 0 人）ので、値は入っていない。「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`
     expect(notesOf([R6, 'pop_2020_1km'], values)).toEqual([r6Note])
     expect(notesOf([R6, H30, ERROR], values)).toEqual([
       r6Note,
-      `${H30}・${ERROR}：双葉・富岡 には推計が無い（H30推計の2015年が 0 人）。ここに挙げた駅の 0（誤差の列は -100 か空欄）は、「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`,
+      `${H30}・${ERROR}：双葉・富岡 には推計が無い（H30推計のもとになる2015年の人口が 0 人）ので、値は入っていない。「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`,
     ])
+    // 0 で入っていたころの DB でも、挙げる駅は同じ
+    const asZero = { ...values, '双葉#0': { [R6]: 0, [R6_BASE]: 0 } }
+    expect(notesOf([R6], asZero)).toEqual([r6Note])
   })
 
   it('推計の無い駅が無ければ、0 人になる推計があっても何も言わない', () => {
     expect(notesOf([R6], { '土合#0': { [R6]: 0, [R6_BASE]: 2 } })).toEqual([])
-    expect(notesOf([R6], { '富岡#0': { [R6]: 526, [R6_BASE]: 834 }, '無い#0': {} })).toEqual([])
+    expect(notesOf([R6], { '富岡#0': { [R6]: 526, [R6_BASE]: 834 } })).toEqual([])
     expect(notesOf(['pop_2020_1km', 'pop_gr_pred'], { '双葉#0': { pop_2020_1km: 0 } })).toEqual([])
   })
 
+  it('誤差（pop_err）の空欄は、推計が無いときだけ挙げる（2020 年の実績が 0 人の駅も空欄になる）', () => {
+    const values = { '押角#0': { [H30_BASE]: 3 }, '双葉#0': {} }
+    expect(notesOf([ERROR], values)[0]).toMatch(/：双葉 には推計が無い/)
+  })
+
   it('列は 10 までを並べて残りは数で言う。駅の名前は全部挙げる（値だけでは見分けられない）', () => {
-    const values = Object.fromEntries(
-      Array.from({ length: 12 }, (_, i) => [`駅${i + 1}#0`, { [R6_BASE]: 0 }]),
-    )
+    const values = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`駅${i + 1}#0`, {}]))
     const keysUpTo = (count: number): readonly string[] =>
       Array.from({ length: count }, (_, i) => `pop_pred_2024_${2020 + i * 5}_1km`)
     const [note = ''] = notesOf(keysUpTo(11), values)

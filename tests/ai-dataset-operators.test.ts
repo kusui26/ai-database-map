@@ -224,15 +224,15 @@ describe('将来推計の無い駅の注意（2026-12-24）：道具の応答と
   const PRED = 'pop_pred_2024_2050_1km'
   const BASE = 'pop_pred_2024_2020_1km'
   const QUERY: DatasetQuery = { grps: ['中目黒#0', '祐天寺#0'], keys: [PRED], shape: 'wide' }
-  const NOTE = `${PRED}：祐天寺 には推計が無い（R6推計の2020年が 0 人）。ここに挙げた駅の 0 は、「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`
+  const NOTE = `${PRED}：祐天寺 には推計が無い（R6推計のもとになる2020年の人口が 0 人）ので、値は入っていない。「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`
   const metaSchema = z.object({
     columns: z.array(z.object({ key: z.string() })),
     notes: z.array(z.string()),
   })
-  /** 中目黒は 2 人から 0 人になる推計、祐天寺は推計が無い（どちらも 2050 年は 0）。DB と同じく、頼んだ列だけを返す。 */
+  /** 中目黒は 2 人から 0 人になる推計、祐天寺は推計が無い（行が無い）。DB と同じく、頼んだ列だけを返す。 */
   const STORED: Readonly<Record<string, Readonly<Record<string, number>>>> = {
     '中目黒#0': { [PRED]: 0, [BASE]: 2 },
-    '祐天寺#0': { [PRED]: 0, [BASE]: 0 },
+    '祐天寺#0': {},
   }
 
   beforeEach(() => {
@@ -261,10 +261,13 @@ describe('将来推計の無い駅の注意（2026-12-24）：道具の応答と
     expect(meta.columns.map(({ key }) => key)).toEqual([PRED])
   })
 
-  it('CSV は頼んだ列だけを引き、値は 0 のまま', async () => {
+  it('CSV は頼んだ列だけを引き、0 人になる推計は 0、推計の無い駅は空欄', async () => {
     const lines = (await (await open(QUERY)).text()).trimEnd().split('\n')
     expect(lines[0]?.endsWith(`,operators,${PRED}`)).toBe(true)
-    expect(lines.slice(1).every((line) => line.endsWith(',0'))).toBe(true)
+    expect(lines.slice(1).map((line) => [line.split(',')[1], line.split(',').at(-1)])).toEqual([
+      ['中目黒', '0'],
+      ['祐天寺', ''],
+    ])
     expect(db.datasetRows).toHaveBeenLastCalledWith(QUERY.grps, [PRED])
   })
 })

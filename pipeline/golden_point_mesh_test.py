@@ -371,6 +371,14 @@ def speed_checks(cur: psycopg.Cursor) -> list[Check]:
 # --- 7. 本番だけ：駅の値の CSV ＝ DB・REST ----------------------------------------------------
 
 
+def stored_value(row: pd.Series, key: str) -> float | None:
+    """DB にあるべき駅の値。推計の無い駅（もとの 2020 年が 0 人）の推計は、CSV では 0 だが、DB には行が無い（`projection_rules.py`）。"""
+    projected = re.fullmatch(r"pop_pred_2024_\d{4}_(\w+)", key)
+    if projected is not None and row[f"pop_pred_2024_2020_{projected[1]}"] == 0:
+        return None
+    return float(row[key])
+
+
 def db_station_checks(cur: psycopg.Cursor, stations: StationValues, grps: list[str]) -> list[Check]:
     """比べた駅の値の CSV が、本番の DB の駅の値（station_values・station_age_profile）と同じ（抜き取り）。"""
     keys = [f"{key}_{name}" for key in TOTAL_KEYS if not key.startswith("age_unknown") for name in RADIUS_NAMES.values()]
@@ -384,7 +392,7 @@ def db_station_checks(cur: psycopg.Cursor, stations: StationValues, grps: list[s
     off = []
     for grp in grps:
         row = stations.dataset.loc[grp]
-        off += [f"{grp} {key}" for key in keys if db_values.get((grp, key)) != float(row[key])]
+        off += [f"{grp} {key}" for key in keys if db_values.get((grp, key)) != stored_value(row, key)]
         for (radius_m, year), profile in stations.profiles.loc[grp].iterrows():
             want = (*(int(profile[c]) for c in ("age0_14", "age15_64", "age65_74", "age75plus")),
                     None if pd.isna(profile["age_unknown"]) else int(profile["age_unknown"]))

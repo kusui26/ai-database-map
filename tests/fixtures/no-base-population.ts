@@ -1,6 +1,7 @@
 /**
  * 将来推計のもとの国勢調査の年に、人のいなかった駅・少なかった駅の見本（2026-12-24・`docs/261222_PLAN_population_2025_update.md` §20）。
- * 数は本番の値の表のまま（推計と年齢の年は間引いた）。DB は「人のいない所は 0」で持つので、推計の無い駅の推計も 0 になっている。
+ * 数は本番の値の表のまま（推計と年齢の年は間引いた）。推計の無い版 × 半径には、推計の行が無い（年齢の表には 0 で入っている）。2026-12-26 までは
+ * 推計も 0 で入っていた（`storedAsZero`・§21）。
  */
 
 import { type StationRow } from '@/shared/api'
@@ -51,14 +52,12 @@ function rowsOf(
   return Object.entries(byYear).map(([year, value]) => [`${prefix}_${year}_${suffix}`, value])
 }
 
-/** 双葉 1km圏：2015・2020 年は避難で 0 人、2025 年は 194 人（参考値）。R6 も H30 も推計が無い（どの年も 0）。 */
+/** 双葉 1km圏：2015・2020 年は避難で 0 人、2025 年は 194 人（参考値）。R6 も H30 も推計が無い。 */
 export const FUTABA_1KM: StationSample = {
   station: stationOf('双葉', '福島県'),
   radiusM: 1000,
   values: new Map([
     ...rowsOf('pop', '1km', { 1995: 3612, 2010: 3008, 2015: 0, 2020: 0, 2025: 194 }),
-    ...rowsOf('pop_pred_2024', '1km', { 2020: 0, 2025: 0, 2050: 0, 2070: 0 }),
-    ...rowsOf('pop_pred_2018', '1km', { 2015: 0, 2020: 0, 2050: 0 }),
     ['pop_lowbase_2020_1km', 1],
     ['pop_pooled_2025_1km', 1],
     ['pop15_64_2020_1km', 0],
@@ -78,8 +77,6 @@ export const NAMIE_10KM: StationSample = {
   values: new Map([
     ...rowsOf('pop', '10km', { 1995: 48092, 2010: 43060, 2015: 8, 2020: 5470, 2025: 6492 }),
     ...rowsOf('pop_pred_2024', '10km', { 2020: 5301, 2025: 4770, 2050: 2497, 2070: 1268 }),
-    ...rowsOf('pop_pred_2018', '10km', { 2015: 0, 2020: 0, 2050: 0 }),
-    ['pop_err_2020_pred_2018_10km', -100],
     ['pop_gr_pred_2024_2050_10km', -54.4],
     ['pop_lowbase_2020_10km', 0],
     ['pop15_64_2020_10km', 2910],
@@ -98,7 +95,6 @@ export const OSHIKADO_1KM: StationSample = {
   radiusM: 1000,
   values: new Map([
     ...rowsOf('pop', '1km', { 2010: 2, 2015: 3, 2020: 0, 2025: 1 }),
-    ...rowsOf('pop_pred_2024', '1km', { 2020: 0, 2025: 0, 2050: 0, 2070: 0 }),
     ...rowsOf('pop_pred_2018', '1km', { 2015: 3, 2020: 3, 2050: 2 }),
     ['pop_lowbase_2020_1km', 1],
     ['pop15_64_2020_1km', 0],
@@ -110,6 +106,28 @@ export const OSHIKADO_1KM: StationSample = {
     2025: [0, 0, 0, 0],
     2050: [0, 0, 0, 0],
   }),
+}
+
+/** 推計の無い版の推計が 0 で（H30 推計の誤差は −100 で）入っていた、2026-12-26 までの値の表の行。 */
+export function storedAsZero(sample: StationSample): StationSample {
+  const zeros: ReadonlyMap<StationSample, readonly (readonly [string, number])[]> = new Map([
+    [
+      FUTABA_1KM,
+      [
+        ...rowsOf('pop_pred_2024', '1km', { 2020: 0, 2025: 0, 2050: 0, 2070: 0 }),
+        ...rowsOf('pop_pred_2018', '1km', { 2015: 0, 2020: 0, 2050: 0 }),
+      ],
+    ],
+    [
+      NAMIE_10KM,
+      [
+        ...rowsOf('pop_pred_2018', '10km', { 2015: 0, 2020: 0, 2050: 0 }),
+        ['pop_err_2020_pred_2018_10km', -100] as const,
+      ],
+    ],
+    [OSHIKADO_1KM, rowsOf('pop_pred_2024', '1km', { 2020: 0, 2025: 0, 2050: 0, 2070: 0 })],
+  ])
+  return { ...sample, values: new Map([...sample.values, ...(zeros.get(sample) ?? [])]) }
 }
 
 /** 土合 1km圏：2020 年に 2 人いて、R6 推計では 2025 年から 0 人になる（本物の 0 人）。 */

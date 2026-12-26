@@ -10,8 +10,7 @@
 
 import { type StationListItem } from '@/shared/api'
 import { getEntry, type CatalogEntry } from '@/shared/catalog'
-import { vintageLabel } from '@/domain/metrics'
-import { projectionBaseEntryOf } from '@/domain/stations/projection-base'
+import { noProjectionReasonJa, projectionBaseEntryOf } from '@/domain/stations/projection-base'
 import { type DatasetColumn } from './columns'
 import { type DatasetShape, type DatasetValues } from './csv'
 
@@ -51,7 +50,7 @@ function projectionGroups(columns: readonly DatasetColumn[]): readonly Projectio
   return [...groups.values()]
 }
 
-/** 推計の無い駅を見分けるのに要る、もとの年の列（値を引くときに足す。CSV には出さない）。 */
+/** 推計の無い駅を見分けるのに要る、もとの年の列（値を引くときに足す。CSV には出さない）。誤差は、実績が 0 人でも空欄になるので要る。 */
 export function projectionBaseKeys(columns: readonly DatasetColumn[]): readonly string[] {
   return projectionGroups(columns).map(({ base }) => base.key)
 }
@@ -65,10 +64,10 @@ function listedKeysJa(keys: readonly string[]): string {
 }
 
 /**
- * 推計の無い駅の注意。人数は「人のいない所は 0」で持つので、推計の 0 には「0 人になる」と「推計が無い」（もとの国勢調査の年に人が
- * いなかった双葉など）の 2 通りがある。駅の詳細は後者を出さない（`domain/stations/projection-base.ts`）が、CSV には 0 のまま入る
- * （H30 推計の誤差は -100 か空欄）。CSV にはもとの年の列が無く、値だけでは見分けられないので、駅の名前は全部挙げる（全国の 500m で 77）。
- * `values` には、頼んだ列のほかに `projectionBaseKeys` の列も入れておく。推計の無い駅が無ければ何も言わない。
+ * 推計の無い駅の注意。推計は、もとの国勢調査の年に人のいた所だけにあるので、もとの年が 0 人の駅（双葉など）では空欄になる
+ * （`domain/stations/projection-base.ts` と同じ決まり。2026-12-26 までは 0 で入っていた・`docs/261222_PLAN_population_2025_update.md` §21）。
+ * 空欄の理由が分からないと、0 で埋めて「0 人になる」と読まれるので、駅の名前を全部挙げる（全国の 500m で 77）。空欄でない 0 は、0 人になると
+ * いう推計。`values` には、頼んだ列のほかに `projectionBaseKeys` の列も入れておく。推計の無い駅が無ければ何も言わない。
  */
 export function noProjectionNotes(
   columns: readonly DatasetColumn[],
@@ -76,13 +75,12 @@ export function noProjectionNotes(
   values: DatasetValues,
 ): readonly string[] {
   return projectionGroups(columns).flatMap(({ base, keys }) => {
-    const without = stations.filter(({ grp }) => values[grp]?.[base.key] === 0)
-    if (without.length === 0 || base.vintage === null) return []
+    const without = stations.filter(({ grp }) => (values[grp]?.[base.key] ?? 0) === 0)
+    if (without.length === 0) return []
     const namesJa = without.map(({ label }) => label).join('・')
-    const hasError = keys.some((key) => getEntry(key)?.kind === 'error')
     return [
-      `${listedKeysJa(keys)}：${namesJa} には推計が無い（${vintageLabel(base.vintage)}の${base.year}年が 0 人）。` +
-        `ここに挙げた駅の 0${hasError ? '（誤差の列は -100 か空欄）は' : ' は'}、「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`,
+      `${listedKeysJa(keys)}：${namesJa} には推計が無い（${noProjectionReasonJa(base)}）ので、値は入っていない。` +
+        '「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。',
     ]
   })
 }

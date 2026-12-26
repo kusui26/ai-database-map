@@ -5,6 +5,7 @@
 - stations 9,273行（station_id=1..N・pax_latest 算出込み・lp_near_use / operators を文字列属性として保持）
 - 数値メトリクス列を melt（NaN スキップ）して station_values（≈600万行）へ COPY
 - **フラグ列の 0 は格納しない**（行が無い＝0。`drop_flag_zeros`・260816 の容量対策）
+- **推計の無い駅の将来推計は格納しない**（ノートブックの表では 0。`projection_rules.py`・261226）
 - 文字列メトリクス lp_near_use は float8 の station_values に入らないため stations に置く
 - stations の truncate cascade で消える表（station_routes・lines/line_stations・station_age_profiles）も同じ
   トランザクションで入れ直す（station_age_profiles は人口の年齢 PR-3・261125）
@@ -53,6 +54,7 @@ from load_station_age import copy_station_age_profiles
 from load_station_routes import ROUTES_CSV, copy_station_routes
 from load_municipality import MUNI_CSV, apply_municipality
 from load_station_readings import apply_station_readings
+from projection_rules import blank_missing_projections
 from station_columns import read_dataset_frame
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -143,6 +145,11 @@ def drop_flag_zeros(
     return long[keep], int((~keep).sum())
 
 
+def read_catalog() -> list[dict[str, object]]:
+    """指標のカタログ（並びが metric_columns の id）。"""
+    return json.loads(CATALOG_PATH.read_text(encoding="utf-8"))["entries"]
+
+
 def read_dataset() -> tuple[pd.DataFrame, list[dict[str, object]], dict[str, int]]:
     """CSV とカタログを読み、bool の値列を 0/1 に正規化して (df, entries, key→id) を返す。
 
@@ -150,12 +157,13 @@ def read_dataset() -> tuple[pd.DataFrame, list[dict[str, object]], dict[str, int
     bool のままだと COPY に失敗するから。2 列の特別扱いではなく「bool の値列は一律 0/1」
     という汎用ルールにしてある（将来 bool フラグが増えても自動追従する）。
 
-    表は station_dataset.csv の右に station_age.csv（年齢の列）を駅で連結したもの（`station_columns.py`・2026-11-24）。
+    表は station_dataset.csv の右に station_age.csv（年齢の列）を駅で連結したもの（`station_columns.py`・2026-11-24）。推計の無い駅の
+    将来推計は、0 ではなく空にする（`projection_rules.py`・2026-12-26）。
     """
-    df = read_dataset_frame(low_memory=False)
+    entries = read_catalog()
+    df = blank_missing_projections(read_dataset_frame(low_memory=False), entries)
     df["__sid"] = range(1, len(df) + 1)
     df["pax_latest"] = df[PAX_DESC].bfill(axis=1).iloc[:, 0]
-    entries = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))["entries"]
     colid: dict[str, int] = {str(e["key"]): i for i, e in enumerate(entries, start=1)}
     for key in [k for k in df.columns if k in colid]:
         if pd.api.types.is_bool_dtype(df[key]):

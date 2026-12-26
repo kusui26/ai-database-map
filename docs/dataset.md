@@ -33,7 +33,7 @@ Step1 の中核資産である駅×半径データセットの**全体像・全�
 ## 2. 全カラム一覧（1,042列）
 
 半径サフィックス `{R}` ∈ `{500m, 1km, 2km, 5km, 10km, 20km}`。増減率（`*_gr_*`）は分母年の値が 0 の駅で NaN。カウント・水準は 0 を有意値として保持（NaN にしない）。
-将来推計人口（`pop_pred_*`）の 0 だけは、「0 人になる」のほかに「推計が無い」（もとの年に人がいない）のことがある（`docs/population_mesh.md` §11.0）。
+将来推計人口（`pop_pred_*`）の 0 だけは、「0 人になる」のほかに「推計が無い」（もとの年に人がいない）のことがある。DB には後者を入れない（§5・`docs/population_mesh.md` §11.0）。
 
 値の表は `station_dataset.csv`（§2.1〜2.13・806 列・ノートブックが作る）の右に、`station_age.csv`（§2.14・78 列）・
 `station_pop_2025.csv`（§2.15・48 列）・`station_condo_columns.csv`（§2.16・110 列）を、この順に駅（`grp`）で連結したもの
@@ -261,6 +261,7 @@ N03 2026 年版・政令市は市名＋区名、最近傍フォールバック�
 - 現状 CSV は 1,042 列（`station_dataset.csv` 806 ＋ `station_age.csv` 78 ＋ `station_pop_2025.csv` 48 ＋ `station_condo_columns.csv` 110）の**ワイド表**だが、DB では **正規化（`station_metrics(station_id, metric, radius_m, year, value)` 等）＋メトリクス・カタログ表**へ落とす前提（`.claude/CLAUDE.md` §3）。上記の命名規約 `{接頭辞}_{年}_{半径}` がそのまま `(metric, year, radius)` の 3 軸に対応する。
 - **メトリクス・カタログ**（指標・単位・ラベル・半径・年・信頼性フラグの定義）は、UI と Gemini が同一の意味で消費するための単一の真実。本カラム一覧がその原型。
 - **`station_values` の格納規約（260816）**：信頼性フラグ（`kind='flag'`）の **値 0 は行として格納しない**（**行が無い＝0**）。フラグの 8 割超は 0 で、1 行あたり 74.5 バイト（本体＋索引）を無情報のまま消費するため。消費側は 3 つとも「行が無い」を 0 と同義に扱う：ランキング RPC は `fv.value is distinct from 1`（left join の NULL）、散布 RPC は `max(value) filter (...)` の NULL、駅詳細は `values.get(key) === 1`。**新しいフラグ列は実質ゼロコストで足せる**（`pipeline/load_to_supabase.py` の `drop_flag_zeros`・`validate_load.py` (f) が不変条件を検証）。
+- **推計の無い駅の将来推計も、行として格納しない（261226）**：もとの国勢調査の年に人のいなかった駅の `pop_pred_*` と `pop_err_*` は、CSV では 0（誤差は −100）だが、「0 人になる」という推計ではない。行が無いので、順位・散布・エリアの分布には入らず、地図の色では値の無い駅、アプリの CSV では空欄になる（`pipeline/projection_rules.py`・`golden_missing_projection_test.py`）。
 
 ---
 

@@ -460,11 +460,13 @@ describe('Canvas の道具は、分析の始めに 4 つともまとめて読み
   })
 })
 
-describe('将来推計人口の 0 の読み方（計画書 261222 §20・0.8.30）', () => {
-  it('CSV の前処理で、推計の無い駅の 0 を「0 人になる」と読ませない（駅の名前は notes にある）', () => {
-    const csv = readFileSync(`${ROOT}/skills/analyze-csv/SKILL.md`, 'utf-8')
-    expect(csv).toMatch(/例外は将来推計人口（`pop_pred_\*`）/)
-    expect(csv).toMatch(/`notes` に名前が載るので、その駅は「0 人になる」と読まずに外す/)
+describe('将来推計人口の空欄と 0 の読み方（計画書 261222 §21・0.8.33）', () => {
+  it('CSV の前処理で、推計の無い駅の空欄を 0 で埋めさせない（駅の名前は notes にある）。0 は推計の値', () => {
+    const csv = readFileSync(`${ROOT}/skills/analyze-csv/SKILL.md`, 'utf-8').replace(/\n\s*/g, '')
+    expect(csv).toContain('将来推計人口（`pop_pred_*`）の空欄は、推計が無い駅')
+    expect(csv).toContain('`notes` に名前が載る')
+    expect(csv).toContain('0 で埋めると「0 人になる」という推計になるので、外す')
+    expect(csv).toContain('空欄でない 0 は推計の値')
   })
 })
 

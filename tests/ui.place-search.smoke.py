@@ -31,8 +31,10 @@
    会社名つき（「JR東京」「阪急梅田」「尼崎（阪神）」）・旧字の違い（「独協大学前」）・かな（「しんじゅく」）でも出る。かなは、**漢字に
    変換している途中**から候補が出て（「しんj」「しんじゅくえk」のような打ちかけでも消えない）、変換の確定の Enter では開かず、取り消しの
    Escape でも一覧は閉じない。確定したあとの Enter で先頭の駅が開く（同 §6.9.4。migration 20261225200200 と、駅の読みを入れる前は出ない）
-6. 見つからない言葉は「該当する駅・町丁目がありません」、探せなかった（サーバの誤り）は「検索できませんでした」
-7. 候補の一覧は画面の幅に収まる（横にはみ出さない）。画面のエラーなし
+6. **ページを開き直さずに、続けて次の言葉を探せる**：Enter で駅を開いたあと（漢字に変換しながらでも）と、Escape で一覧を閉じたあとも、
+   打てば候補が出て、Enter で開く。Escape と、欄を離れたときに一覧は閉じ、欄を押すか、押さずに戻ると、また出る（同 §6.9.5）
+7. 見つからない言葉は「該当する駅・町丁目がありません」、探せなかった（サーバの誤り）は「検索できませんでした」
+8. 候補の一覧は画面の幅に収まる（横にはみ出さない）。画面のエラーなし
 """
 
 import json
@@ -374,6 +376,74 @@ def check_composing(page: Page, name: str) -> None:
     cdp.detach()
 
 
+def box_focused(page: Page) -> bool:
+    return search_box(page).evaluate("(box) => document.activeElement === box")
+
+
+def close_station_sheet(page: Page, phone: bool) -> None:
+    """携帯は、駅のシートが検索欄を覆うので、Escape で閉じる（フォーカスは検索欄に残る）。PC の駅詳細は検索欄を覆わない。"""
+    if phone:
+        page.keyboard.press("Escape")
+        wait_until(page, lambda: page.locator("[data-vaul-overlay]").count() == 0, 5)
+
+
+def top_after_typing(page: Page, text: str, top: str) -> bool:
+    """欄を押し直さずに、キーボードだけで打ち足す（フォーカスがいまある所に入る）。先頭が目当ての駅になるまで待つ。"""
+    page.keyboard.type(text, delay=40)
+    return wait_until(page, lambda: station_texts(page)[:1] == [top], 5)
+
+
+def check_next_word(page: Page, name: str, phone: bool) -> None:
+    """ページを開き直さずに、続けて次の駅を探す。Enter で駅を開いたあとも、フォーカスは検索欄に残っている。"""
+    typed_stations(page, "新宿")
+    page.keyboard.press("Enter")
+    wait_until(page, lambda: params(page).get("grp") == "新宿#0", 10)
+    check(f"[{name}] Enter で駅を開くと、検索欄は空になり、一覧も消える", search_box(page).input_value() == "" and list_box(page) is None, f"「{search_box(page).input_value()}」・{station_texts(page)[:2]}")
+    close_station_sheet(page, phone)
+    check(f"[{name}] Enter で駅を開いたあとも、フォーカスは検索欄に残る", box_focused(page))
+    shown = top_after_typing(page, "横浜", "横浜（神奈川県）")
+    check(f"[{name}] そのまま続けて「横浜」と打つと、候補が出る", shown, str(station_texts(page)[:2]))
+    page.keyboard.press("Enter")
+    opened = wait_until(page, lambda: params(page).get("grp") == "横浜#0", 5)
+    check(f"[{name}] 続けて打った言葉でも、Enter でその駅が開く（?grp=横浜#0）", opened, href(page))
+    close_station_sheet(page, phone)
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Input.imeSetComposition", {"text": "うえの", "selectionStart": 3, "selectionEnd": 3})
+    shown = wait_until(page, lambda: station_texts(page)[:1] == ["上野（東京都）"], 5)
+    check(f"[{name}] 続けて打つ言葉も、漢字に変換する前から候補が出る（「うえの」）", shown, str(station_texts(page)[:2]))
+    cdp.send("Input.insertText", {"text": "上野"})  # 確定
+    wait_until(page, lambda: station_texts(page)[:1] == ["上野（東京都）"], 5)
+    page.keyboard.press("Enter")
+    opened = wait_until(page, lambda: params(page).get("grp") == "上野#0", 5)
+    check(f"[{name}] 変換して続けて打った言葉でも、Enter でその駅が開く（?grp=上野#0）", opened, href(page))
+    cdp.detach()
+
+
+def check_closed_list(page: Page, name: str) -> None:
+    """Escape か、欄を離れると、一覧は閉じる。続けて打つか、欄を押すと、また出る。"""
+    yokosuka = ["横須賀（神奈川県）"]
+    before = typed_stations(page, "横")[:1]
+    page.keyboard.press("Escape")
+    closed = wait_until(page, lambda: list_box(page) is None, 3)
+    check(f"[{name}] Escape で一覧は閉じ、打った言葉は残る", closed and search_box(page).input_value() == "横", search_box(page).input_value())
+    shown = top_after_typing(page, "須賀", yokosuka[0])
+    check(f"[{name}] Escape のあと、続けて打つと、打った言葉の候補が出る", shown and before != yokosuka, f"{before} → {station_texts(page)[:2]}")
+    page.keyboard.press("Escape")
+    wait_until(page, lambda: list_box(page) is None, 3)
+    search_box(page).click()
+    shown = wait_until(page, lambda: station_texts(page)[:1] == yokosuka, 3)
+    check(f"[{name}] Escape のあと、欄を押しても、また候補が出る", shown, str(station_texts(page)[:2]))
+    search_box(page).blur()
+    closed = wait_until(page, lambda: list_box(page) is None, 3)
+    check(f"[{name}] 欄を離れると、一覧は閉じる", closed)
+    search_box(page).focus()
+    shown = wait_until(page, lambda: station_texts(page)[:1] == yokosuka, 3)
+    check(f"[{name}] 押さずに（Tab などで）欄に戻っても、また候補が出る", shown, str(station_texts(page)[:2]))
+    page.keyboard.press("Enter")
+    opened = wait_until(page, lambda: params(page).get("grp") == "横須賀#0", 5)
+    check(f"[{name}] 戻った一覧でも、Enter で先頭の駅が開く（?grp=横須賀#0）", opened, href(page))
+
+
 def check_empty_and_error(page: Page, name: str) -> None:
     # 駅を選んだあとは駅詳細（携帯はシート）が検索欄を覆うので、地図を開き直してから。
     page.goto(f"{BASE}/", wait_until="networkidle")
@@ -427,6 +497,8 @@ def run(browser: Browser, name: str, size: dict, phone: bool) -> None:
     check_spelling(page, name)
     check_written_forms(page, name)
     check_composing(page, name)
+    check_next_word(page, name, phone)
+    check_closed_list(page, name)
     check_empty_and_error(page, name)
     check(f"[{name}] 画面のエラーなし", not errors, "; ".join(errors[:3]))
     context.close()

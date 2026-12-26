@@ -9,6 +9,8 @@
  * - 地図の中心を添えて、近い町丁目から並べる（中心は打った時点の値。地図を動かしただけでは探し直さない）
  * - Enter は、打った言葉の答えの、いちばん上の行を開く（`useSelectedRow`・答えを待っているあいだの Enter は `useHeldEnter`）。
  *   矢印やマウスで選び直せばその行
+ * - 一覧は、欄に触れると出て（フォーカスが入る・打つ・押す）、Escape か、欄を離れると閉じる。駅を開いたあとも、続けて次の言葉を打てる
+ *   （2026-12-26・`docs/261001_fix_user_feedback_ui.md` §6.9.5）
  */
 
 import { useEffect, useState } from 'react'
@@ -152,19 +154,21 @@ export function PlaceSearch() {
   const { results, loading, failed } = usePlaceResults(query)
   const [selected, setSelected] = useSelectedRow(results)
 
-  const done = (): void => {
-    setQuery('')
-    setOpen(false)
+  // フォーカスが入ったときだけ開くのでは足りない：Enter で駅を開いたあとも、Escape で閉じたあとも、フォーカスは欄に残っている。
+  const openList = (): void => setOpen(true)
+  const editQuery = (text: string): void => {
+    setQuery(text)
+    openList()
   }
   const openStation = ({ grp }: StationSummary): void => {
     void setGrp(grp)
-    done()
+    setQuery('')
   }
   const openTown = (town: Town): void => {
     // 名前を先にキャッシュへ（カードの見出しが一瞬「選んだ地点」と出ないように）。
     primeTown(town)
     selectTown(town)
-    done()
+    setQuery('')
   }
   const openFirst = (): void => {
     const [station] = results.stations
@@ -194,8 +198,9 @@ export function PlaceSearch() {
           <SearchIcon />
           <CommandInput
             value={query}
-            onValueChange={setQuery}
-            onFocus={() => setOpen(true)}
+            onValueChange={editQuery}
+            onFocus={openList}
+            onClick={openList}
             onBlur={() => {
               dropEnter()
               setTimeout(() => setOpen(false), 150)

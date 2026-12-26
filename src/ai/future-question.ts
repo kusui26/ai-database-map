@@ -36,11 +36,6 @@ function tellsOnlyFuture(sentence: string): boolean {
   return marked.includes(MARK) && !OTHER_WORDS.test(marked)
 }
 
-/** これからのことを言っているか（どこかに 1 つでもあれば）。 */
-export function mentionsFuture(question: string): boolean {
-  return question.normalize('NFKC').search(FUTURE_WORDS) >= 0
-}
-
 /** これからの人口だけを聞いているか。 */
 export function asksOnlyAboutFuture(question: string): boolean {
   const sentences = question.normalize('NFKC').split(/[?!。\n]/)

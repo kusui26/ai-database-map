@@ -308,12 +308,12 @@ describe('比較・色分けの指定・半径', () => {
       areas: [{ municipality: '横浜市' }],
       colorBy: 'pop_pred',
     })
-    const colored = async (askedYear: number | null): Promise<unknown> => {
-      const { effects } = await spec.run(input, { ...CTX, viewport: null, askedYear })
+    const colored = async (askedYears: readonly number[]): Promise<unknown> => {
+      const { effects } = await spec.run(input, { ...CTX, viewport: null, askedYears })
       return mapActionsForEffect(areaEffectOf(effects))[0]
     }
-    expect(await colored(null)).toMatchObject({ metricKey: 'pop_pred_2024_2050_1km' })
-    expect(await colored(2070)).toMatchObject({ metricKey: 'pop_pred_2024_2070_1km' })
+    expect(await colored([])).toMatchObject({ metricKey: 'pop_pred_2024_2050_1km' })
+    expect(await colored([2070])).toMatchObject({ metricKey: 'pop_pred_2024_2070_1km' })
   })
 
   it('6 つ以外の半径は 1km にして言う', async () => {

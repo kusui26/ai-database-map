@@ -235,80 +235,110 @@ describe('resolveMetricKey：将来推計の人数も 2050 年を既定にする
   })
 })
 
-describe('resolveMetricKey：モデルが年を渡し忘れたら、質問に書かれた年（askedYear・260728 §10.9）', () => {
+describe('resolveMetricKey：モデルが年を渡し忘れたら、質問に書かれた年（askedYears・260728 §10.9）', () => {
   it('人数も増減率も、質問の年', () => {
-    expect(resolveMetricKey({ metric: 'pop_pred', askedYear: 2070 })).toEqual({
+    expect(resolveMetricKey({ metric: 'pop_pred', askedYears: [2070] })).toEqual({
       ok: true,
       key: 'pop_pred_2024_2070_1km',
       note: '2024年推計（既定）・半径1km（既定）・2070年',
     })
-    expect(resolveMetricKey({ metric: 'pop_gr_pred', askedYear: 2040 })).toEqual({
+    expect(resolveMetricKey({ metric: 'pop_gr_pred', askedYears: [2040] })).toEqual({
       ok: true,
       key: 'pop_gr_pred_2024_2040_1km',
       note: '半径1km（既定）・2020→2040年',
     })
-    expect(resolvedKey({ metric: '将来推計人口', askedYear: 2060 })).toBe('pop_pred_2024_2060_1km')
-    expect(resolvedKey({ metric: 'pop_pred_2km', askedYear: 2060 })).toBe('pop_pred_2024_2060_2km')
+    expect(resolvedKey({ metric: '将来推計人口', askedYears: [2060] })).toBe(
+      'pop_pred_2024_2060_1km',
+    )
+    expect(resolvedKey({ metric: 'pop_pred_2km', askedYears: [2060] })).toBe(
+      'pop_pred_2024_2060_2km',
+    )
+  })
+
+  it('2 つ以上なら、値のある、いちばん先の年にして、入れなかった年を言う', () => {
+    expect(resolveMetricKey({ metric: 'pop_pred', askedYears: [2030, 2040] })).toMatchObject({
+      key: 'pop_pred_2024_2040_1km',
+      note: expect.stringMatching(/・2040年（聞かれた 2030年は入っていない）$/),
+    })
+    // 値の無い年（入居の 2028 年など）は、値のある年と一緒なら言わない
+    expect(resolveMetricKey({ metric: 'pop_pred', askedYears: [2045, 2028] })).toMatchObject({
+      key: 'pop_pred_2024_2045_1km',
+      note: expect.stringMatching(/・2045年$/),
+    })
+  })
+
+  it('推計にある実績の年（2025 年）も、聞かれればその年', () => {
+    expect(resolvedKey({ metric: 'pop_pred', askedYears: [2025] })).toBe('pop_pred_2024_2025_1km')
+    expect(resolvedKey({ metric: 'pop_gr_pred', askedYears: [2025] })).toBe(
+      'pop_gr_pred_2024_2025_1km',
+    )
   })
 
   it('基準年だけを渡した回も、終点は質問の年', () => {
-    expect(resolvedKey({ metric: 'pop_gr_pred', yearBase: 2020, askedYear: 2040 })).toBe(
+    expect(resolvedKey({ metric: 'pop_gr_pred', yearBase: 2020, askedYears: [2040] })).toBe(
       'pop_gr_pred_2024_2040_1km',
     )
   })
 
   it('道具に渡された年が勝つ（引数の年・キーの中の年・キーの丸ごと）', () => {
-    expect(resolveMetricKey({ metric: 'pop_pred', year: 2050, askedYear: 2070 })).toEqual({
+    expect(resolveMetricKey({ metric: 'pop_pred', year: 2050, askedYears: [2070] })).toEqual({
       ok: true,
       key: 'pop_pred_2024_2050_1km',
       note: '2024年推計（既定）・半径1km（既定）',
     })
-    expect(resolvedKey({ metric: 'pop_pred', year: 2040, askedYear: 2070 })).toBe(
+    expect(resolvedKey({ metric: 'pop_pred', year: 2040, askedYears: [2070] })).toBe(
       'pop_pred_2024_2040_1km',
     )
-    expect(resolvedKey({ metric: 'pop_pred_2040', askedYear: 2070 })).toBe('pop_pred_2024_2040_1km')
-    // 2070 年の値はあるので、「2070年の値は無い」と注記しない
-    expect(resolveMetricKey({ metric: 'pop_pred_2050', askedYear: 2070 })).toEqual(
+    expect(resolvedKey({ metric: 'pop_pred_2040', askedYears: [2070] })).toBe(
+      'pop_pred_2024_2040_1km',
+    )
+    expect(resolveMetricKey({ metric: 'pop_pred_2050', askedYears: [2070] })).toEqual(
       resolveMetricKey({ metric: 'pop_pred_2050' }),
     )
-    expect(resolveMetricKey({ metric: 'pop_pred_2024_2040_1km', askedYear: 2070 })).toEqual({
+    expect(resolveMetricKey({ metric: 'pop_pred_2024_2040_1km', askedYears: [2070] })).toEqual({
       ok: true,
       key: 'pop_pred_2024_2040_1km',
       note: null,
     })
   })
 
-  it('その年の値が無ければ 2050 年にして、無いと言う（黙って別の年にしない）', () => {
-    expect(resolveMetricKey({ metric: 'pop_pred', askedYear: 2036 })).toEqual({
-      ok: true,
-      key: 'pop_pred_2024_2050_1km',
-      note: '2024年推計（既定）・半径1km（既定）・2050年（既定・2036年の値は無い）',
-    })
-    expect(resolveMetricKey({ metric: 'pop15_64_gr_pred', askedYear: 2035 })).toMatchObject({
-      key: 'pop15_64_gr_pred_2024_2050_1km',
-      note: expect.stringContaining('2020→2050年（既定・2035年の値は無い）'),
-    })
-    // 2050 年しか無い指標（将来の高齢化率）は、既定とは言わない
-    expect(resolveMetricKey({ metric: 'pop65_share_pred', askedYear: 2040 })).toMatchObject({
-      key: 'pop65_share_pred_2024_2050_1km',
-      note: expect.stringMatching(/2050年（2040年の値は無い）$/),
-    })
+  it('その年の値が無ければ、いちばん近い年にして、無いと言う（黙って別の年にしない）', () => {
+    const near = (metric: string, year: number): readonly (string | null)[] => {
+      const resolution = resolveMetricKey({ metric, askedYears: [year] })
+      return resolution.ok ? [resolution.key, resolution.note?.split('・').at(-1) ?? null] : []
+    }
+    expect(near('pop_pred', 2036)).toEqual(['pop_pred_2024_2035_1km', '2035年（2036年の値は無い）'])
+    expect(near('pop_pred', 2038)[0]).toBe('pop_pred_2024_2040_1km')
+    expect(near('pop_pred', 2100)[0]).toBe('pop_pred_2024_2070_1km')
+    // これからの年だけから選ぶ（2027 年に近いのは 2025 年だが、もう過ぎた年）
+    expect(near('pop_pred', 2027)[0]).toBe('pop_pred_2024_2030_1km')
+    // 同じ近さなら先の年（2030 年と 2040 年のまん中）
+    expect(near('pop15_64_gr_pred', 2035)).toEqual([
+      'pop15_64_gr_pred_2024_2040_1km',
+      '2020→2040年（2035年の値は無い）',
+    ])
+    // 2050 年しか無い指標（将来の高齢化率）
+    expect(near('pop65_share_pred', 2040)).toEqual([
+      'pop65_share_pred_2024_2050_1km',
+      '2050年（2040年の値は無い）',
+    ])
   })
 
   it.each([2040, 2026])(
     '実績の指標には効かない（%s 年の話でも、期間の決め方は変わらない）',
-    (askedYear) => {
+    (year) => {
       // 地価は 2026 年の値がある。質問の年で選ぶと、増減率が 5 年（2021→2026 年）でない組になる
-      for (const metric of ['pop', 'pop_gr', 'lp_med', 'lp_gr', 'emp_n', 'bus_n', 'rate_covid']) {
-        expect(resolveMetricKey({ metric, askedYear }), metric).toEqual(
+      const actual = ['pop', 'pop_gr', 'lp_med', 'lp_gr', 'emp_n', 'bus_n', 'rate_covid', 'pop_err']
+      for (const metric of actual) {
+        expect(resolveMetricKey({ metric, askedYears: [year] }), metric).toEqual(
           resolveMetricKey({ metric }),
         )
       }
     },
   )
 
-  it('質問に年が無ければ（null・渡さない）既定のまま', () => {
-    expect(resolveMetricKey({ metric: 'pop_pred', askedYear: null })).toEqual(
+  it('質問に年が無ければ（空・渡さない）既定のまま', () => {
+    expect(resolveMetricKey({ metric: 'pop_pred', askedYears: [] })).toEqual(
       resolveMetricKey({ metric: 'pop_pred' }),
     )
   })

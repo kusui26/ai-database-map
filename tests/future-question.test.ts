@@ -133,6 +133,8 @@ describe('asksOnlyAboutFuture', () => {
     expect(asked).toEqual([
       'detail-no-projection',
       'rank-future-2050',
+      'rank-projection-2050',
+      'rank-projection-2070',
       'rank-working-age-line',
       'scatter-age-future',
       'area-summary-line',

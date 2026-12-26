@@ -302,6 +302,20 @@ describe('比較・色分けの指定・半径', () => {
     expect(promotionsFor(effects)[0]).toMatchObject({ colorBy: 'lp_med_2026_1km' })
   })
 
+  it('将来推計の色分けは 2050 年、質問に年が書いてあればその年（2026-12-26・260728 §10.9）', async () => {
+    const spec = TOOL_SPECS.getAreaSummary
+    const input = spec.inputSchema.parse({
+      areas: [{ municipality: '横浜市' }],
+      colorBy: 'pop_pred',
+    })
+    const colored = async (askedYear: number | null): Promise<unknown> => {
+      const { effects } = await spec.run(input, { ...CTX, viewport: null, askedYear })
+      return mapActionsForEffect(areaEffectOf(effects))[0]
+    }
+    expect(await colored(null)).toMatchObject({ metricKey: 'pop_pred_2024_2050_1km' })
+    expect(await colored(2070)).toMatchObject({ metricKey: 'pop_pred_2024_2070_1km' })
+  })
+
   it('6 つ以外の半径は 1km にして言う', async () => {
     const { effects, forLlm } = await run({ areas: [{ municipality: '横浜市' }], radiusM: 3000 })
     expect(areaEffectOf(effects).response.radiusM).toBe(1000)

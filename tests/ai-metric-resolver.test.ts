@@ -6,7 +6,8 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { getEntry, isRankableKey } from '@/shared/catalog'
+import { getEntry, isRankableKey, rankableEntries } from '@/shared/catalog'
+import { RADII_M } from '@/shared/constants'
 import { FUTURE_LEAD_YEAR } from '@/domain/area-summary/totals'
 import { defaultKeyForBaseMetric, resolveMetricKey } from '@/ai/metric-resolver'
 
@@ -171,6 +172,145 @@ describe('resolveMetricKey：将来推計の増減率は 2050 年を既定にす
   it('実績の増減率は今までどおり 5 年（例外は将来推計だけ・所得は同じ 2020→2025 年のまま）', () => {
     expect(defaultKeyForBaseMetric('pop_gr')).toBe('pop_gr_2025_2020_1km')
     expect(defaultKeyForBaseMetric('inc_gr')).toBe('inc_gr_2025_2020_1km')
+  })
+})
+
+/** 将来推計（推計時点を持つ・2050 年の値がある）のファミリと、その半径。 */
+const PROJECTIONS = [
+  ...new Set(
+    rankableEntries
+      .filter(({ vintage, year }) => vintage === 2024 && year === FUTURE_LEAD_YEAR)
+      .map(({ baseMetric }) => baseMetric),
+  ),
+]
+
+describe('resolveMetricKey：将来推計の人数も 2050 年を既定にする（260728 §10.9）', () => {
+  it('年を付けないファミリ名は 2050 年（以前は、いちばん先の 2070 年だった）', () => {
+    expect(resolveMetricKey({ metric: 'pop_pred' })).toEqual({
+      ok: true,
+      key: 'pop_pred_2024_2050_1km',
+      note: '2024年推計（既定）・半径1km（既定）・2050年（既定）',
+    })
+  })
+
+  it('どの将来推計のファミリも、どの半径でも、既定は 2050 年（同じ「将来」が指標ごとに別の年を指さない）', () => {
+    expect(PROJECTIONS).toEqual(expect.arrayContaining(['pop_pred', 'pop_gr_pred']))
+    for (const metric of PROJECTIONS) {
+      for (const radiusM of RADII_M) {
+        const entry = getEntry(resolvedKey({ metric, radiusM }))
+        expect([entry?.year, entry?.radiusM], `${metric} ${radiusM}m`).toEqual([2050, radiusM])
+      }
+    }
+  })
+
+  it('半径だけを付けたキー・日本語の名前・前の版の推計でも同じ', () => {
+    expect(resolvedKey({ metric: 'pop_pred_2km' })).toBe('pop_pred_2024_2050_2km')
+    expect(resolvedKey({ metric: '将来推計人口' })).toBe('pop_pred_2024_2050_1km')
+    expect(resolvedKey({ metric: 'pop_pred', vintage: 2018 })).toBe('pop_pred_2018_2050_1km')
+  })
+
+  it('年を指定すればその年（2070 年も、起点の 2020 年も）', () => {
+    expect(resolveMetricKey({ metric: 'pop_pred', year: 2070 })).toEqual({
+      ok: true,
+      key: 'pop_pred_2024_2070_1km',
+      // 2070 年は R6 推計だけなので、どの版の推計かは既定で選んでいない
+      note: '半径1km（既定）',
+    })
+    expect(resolvedKey({ metric: 'pop_pred', year: 2020 })).toBe('pop_pred_2024_2020_1km')
+    expect(resolvedKey({ metric: 'pop_pred_2040' })).toBe('pop_pred_2024_2040_1km')
+  })
+
+  it('実績の水準は今までどおり最新年', () => {
+    expect(defaultKeyForBaseMetric('pop')).toBe('pop_2025_1km')
+    expect(defaultKeyForBaseMetric('lp_med')).toBe('lp_med_2026_1km')
+    expect(defaultKeyForBaseMetric('emp_n')).toBe('emp_n_2021_1km')
+  })
+
+  it('2050 年の無い将来推計（H30 推計の誤差）は、今までどおりある年', () => {
+    expect(resolveMetricKey({ metric: 'pop_err' })).toEqual({
+      ok: true,
+      key: 'pop_err_2020_pred_2018_1km',
+      note: '半径1km（既定）',
+    })
+  })
+})
+
+describe('resolveMetricKey：モデルが年を渡し忘れたら、質問に書かれた年（askedYear・260728 §10.9）', () => {
+  it('人数も増減率も、質問の年', () => {
+    expect(resolveMetricKey({ metric: 'pop_pred', askedYear: 2070 })).toEqual({
+      ok: true,
+      key: 'pop_pred_2024_2070_1km',
+      note: '2024年推計（既定）・半径1km（既定）・2070年',
+    })
+    expect(resolveMetricKey({ metric: 'pop_gr_pred', askedYear: 2040 })).toEqual({
+      ok: true,
+      key: 'pop_gr_pred_2024_2040_1km',
+      note: '半径1km（既定）・2020→2040年',
+    })
+    expect(resolvedKey({ metric: '将来推計人口', askedYear: 2060 })).toBe('pop_pred_2024_2060_1km')
+    expect(resolvedKey({ metric: 'pop_pred_2km', askedYear: 2060 })).toBe('pop_pred_2024_2060_2km')
+  })
+
+  it('基準年だけを渡した回も、終点は質問の年', () => {
+    expect(resolvedKey({ metric: 'pop_gr_pred', yearBase: 2020, askedYear: 2040 })).toBe(
+      'pop_gr_pred_2024_2040_1km',
+    )
+  })
+
+  it('道具に渡された年が勝つ（引数の年・キーの中の年・キーの丸ごと）', () => {
+    expect(resolveMetricKey({ metric: 'pop_pred', year: 2050, askedYear: 2070 })).toEqual({
+      ok: true,
+      key: 'pop_pred_2024_2050_1km',
+      note: '2024年推計（既定）・半径1km（既定）',
+    })
+    expect(resolvedKey({ metric: 'pop_pred', year: 2040, askedYear: 2070 })).toBe(
+      'pop_pred_2024_2040_1km',
+    )
+    expect(resolvedKey({ metric: 'pop_pred_2040', askedYear: 2070 })).toBe('pop_pred_2024_2040_1km')
+    // 2070 年の値はあるので、「2070年の値は無い」と注記しない
+    expect(resolveMetricKey({ metric: 'pop_pred_2050', askedYear: 2070 })).toEqual(
+      resolveMetricKey({ metric: 'pop_pred_2050' }),
+    )
+    expect(resolveMetricKey({ metric: 'pop_pred_2024_2040_1km', askedYear: 2070 })).toEqual({
+      ok: true,
+      key: 'pop_pred_2024_2040_1km',
+      note: null,
+    })
+  })
+
+  it('その年の値が無ければ 2050 年にして、無いと言う（黙って別の年にしない）', () => {
+    expect(resolveMetricKey({ metric: 'pop_pred', askedYear: 2036 })).toEqual({
+      ok: true,
+      key: 'pop_pred_2024_2050_1km',
+      note: '2024年推計（既定）・半径1km（既定）・2050年（既定・2036年の値は無い）',
+    })
+    expect(resolveMetricKey({ metric: 'pop15_64_gr_pred', askedYear: 2035 })).toMatchObject({
+      key: 'pop15_64_gr_pred_2024_2050_1km',
+      note: expect.stringContaining('2020→2050年（既定・2035年の値は無い）'),
+    })
+    // 2050 年しか無い指標（将来の高齢化率）は、既定とは言わない
+    expect(resolveMetricKey({ metric: 'pop65_share_pred', askedYear: 2040 })).toMatchObject({
+      key: 'pop65_share_pred_2024_2050_1km',
+      note: expect.stringMatching(/2050年（2040年の値は無い）$/),
+    })
+  })
+
+  it.each([2040, 2026])(
+    '実績の指標には効かない（%s 年の話でも、期間の決め方は変わらない）',
+    (askedYear) => {
+      // 地価は 2026 年の値がある。質問の年で選ぶと、増減率が 5 年（2021→2026 年）でない組になる
+      for (const metric of ['pop', 'pop_gr', 'lp_med', 'lp_gr', 'emp_n', 'bus_n', 'rate_covid']) {
+        expect(resolveMetricKey({ metric, askedYear }), metric).toEqual(
+          resolveMetricKey({ metric }),
+        )
+      }
+    },
+  )
+
+  it('質問に年が無ければ（null・渡さない）既定のまま', () => {
+    expect(resolveMetricKey({ metric: 'pop_pred', askedYear: null })).toEqual(
+      resolveMetricKey({ metric: 'pop_pred' }),
+    )
   })
 })
 

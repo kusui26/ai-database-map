@@ -231,11 +231,15 @@ type ColorChoice =
   | { readonly ok: true; readonly colorBy: string | undefined; readonly note: string | null }
   | { readonly ok: false; readonly error: MetricError }
 
-function colorChoiceOf(colorBy: string | undefined, radiusM: RadiusM): ColorChoice {
+function colorChoiceOf(
+  colorBy: string | undefined,
+  radiusM: RadiusM,
+  askedYear: number | null | undefined,
+): ColorChoice {
   const text = colorBy?.trim() ?? ''
   if (text === '') return { ok: true, colorBy: undefined, note: null }
   if (NO_COLORING_WORDS.includes(text)) return { ok: true, colorBy: NO_COLORING, note: null }
-  const resolved = resolveMetricKey({ metric: text, radiusM })
+  const resolved = resolveMetricKey({ metric: text, radiusM, askedYear })
   if (!resolved.ok) {
     const { error, hint, didYouMean } = resolved
     return { ok: false, error: { error, hint, didYouMean } }
@@ -301,7 +305,7 @@ export async function runAreaSummary(
     return { effects: [], forLlm: { error, hint, problems } }
   }
   const { radius, note: radiusNote } = radiusOf(input.radiusM)
-  const color = colorChoiceOf(input.colorBy, radius)
+  const color = colorChoiceOf(input.colorBy, radius, ctx.askedYear)
   if (!color.ok) return { effects: [], forLlm: color.error }
   const notes = [...areas.notes, ...(radiusNote === null ? [] : [radiusNote])]
   return summarize(areas.areas, radius, color, { notes, futureOnly: ctx.futureOnly ?? false })

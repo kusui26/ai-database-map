@@ -10,7 +10,7 @@
  * ここでは「ファミリ（baseMetric）＋半径＋年」から**サーバ側で決定的にキーを確定**する。
  * 曖昧さは既定値で埋め、埋めた事実は `note` で必ず可視化する（同 §8 の決定事項）。
  * 単一の真実はあくまでカタログで、ここは**カタログ内の候補を絞るだけ**（新しい意味を作らない）。
- * 将来推計の既定の年だけは、エリアの要約が先に言う年（`FUTURE_LEAD_YEAR`）にそろえる（同 §10.8）。
+ * 将来推計の既定の年だけは、エリアの要約が先に言う年（`FUTURE_LEAD_YEAR`）にそろえる（増減率は同 §10.8・人数は §10.9）。
  */
 
 import { getEntry, isRankableKey, rankableEntries, type CatalogEntry } from '@/shared/catalog'
@@ -56,6 +56,8 @@ export type MetricSpec = {
   readonly yearBase?: number
   /** 将来推計の推計時点（2024=R6 / 2018=H30）。 */
   readonly vintage?: number
+  /** 質問に書かれた、これからの年（`asked-year.ts`）。`year` の無い将来推計だけに効く。 */
+  readonly askedYear?: number | null
 }
 
 /** 解決結果（成功＝確定したキー＋補正の説明／失敗＝理由と候補）。 */
@@ -270,6 +272,12 @@ function startingFrom(
   return fromBase.length > 0 ? fromBase : null
 }
 
+/** 質問に書かれた年（道具に年が渡されていれば、それが勝つので null）。 */
+function askedYearOf(spec: MetricSpec, parsed: ParsedToken): number | null {
+  const given = spec.year !== undefined || parsed.years.length > 0
+  return given ? null : (spec.askedYear ?? null)
+}
+
 type Narrowed = { readonly entries: readonly CatalogEntry[]; readonly note: string | null }
 
 /** 推計時点（vintage）を絞る（未指定なら最新の推計＝R6 を既定に）。 */
@@ -316,18 +324,19 @@ function pickRadius(entries: readonly CatalogEntry[], requested: number | null):
 }
 
 /**
- * 年の既定を決める。
- * 増減率（年ペアあり）＝**スパンが 5 年に最も近いもの**（同点なら終点が新しい方）。
- * ただし将来推計の増減率は**終点が 2050 年のもの**（`projectionLead`）。
- * 水準（年ペアなし）＝**最新年**。docs/260728_chat_scatter_plot_timeout_mitigation.md §8 の決定（§10.8 で推計だけ変更）。
+ * 年の既定を決める。docs/260728_chat_scatter_plot_timeout_mitigation.md §8 の決定（将来推計だけ §10.8・§10.9 で変更）。
+ * 将来推計＝質問に書かれた年、無ければ **2050 年**（`pickProjectionYear`）。
+ * 実績の増減率（年ペアあり）＝**スパンが 5 年に最も近いもの**（同点なら終点が新しい方）。
+ * 実績の水準（年ペアなし）＝**最新年**。
  */
-function pickYearPair(entries: readonly CatalogEntry[]): Narrowed {
+function pickYearPair(entries: readonly CatalogEntry[], askedYear: number | null): Narrowed {
+  const projection = pickProjectionYear(entries, askedYear)
+  if (projection !== null) return projection
   const spans = entries.filter((entry) => entry.year !== null && entry.yearBase !== null)
   const head = spans[0]
   if (head !== undefined) {
-    const best =
-      projectionLead(spans) ?? spans.reduce((left, right) => preferredSpan(left, right), head)
-    const note = entries.length > 1 ? `${best.yearBase}→${best.year}年（既定）` : null
+    const best = spans.reduce((left, right) => preferredSpan(left, right), head)
+    const note = entries.length > 1 ? `${yearsLabel(best)}（既定）` : null
     return { entries: [best], note }
   }
   const years = entries.flatMap((entry) => (entry.year === null ? [] : [entry.year]))
@@ -337,16 +346,37 @@ function pickYearPair(entries: readonly CatalogEntry[]): Narrowed {
   return { entries: latest, note: latest.length === entries.length ? null : `${newest}年（既定）` }
 }
 
+/** 年の言い方（増減率は「2020→2050年」）。 */
+function yearsLabel({ year, yearBase }: CatalogEntry): string {
+  return yearBase === null ? `${year}年` : `${yearBase}→${year}年`
+}
+
 /**
- * 将来推計（推計時点を持つ）の増減率の既定＝終点がエリアの要約と同じ 2050 年のもの。推計でない・2050 年が無いときは
- * undefined（5 年の規則に倒す）。年を指定されたら、その年の候補しか来ないので指定が勝つ（2040 年なら 2040 年）。
+ * 将来推計（推計時点を持つ）の年。質問に書かれた年があればその年、無ければエリアの要約と同じ 2050 年。推計でない・どちらの年も無いときは
+ * null（実績の規則に倒す）。年を指定されたら、その年の候補しか来ないので指定が勝つ（2040 年なら 2040 年）。
  *
- * 5 年の規則を推計にも当てると 2020→2025 年——推計の起点のすぐ先（もう過ぎた年）で、「将来も人口が増える駅」の
- * 答えにならない。モデルは「将来」「2050年に向けて」と聞かれても年を付けないことが多い（2026-11-14 のデモの下見で、
- * 本番が将来推計で並べた 7 回のうち 5 回が 2020→2025 年。入力を記録すると 16 回中 14 回が year なし）。
+ * 実績の規則を推計にも当てると、増減率は 2020→2025 年——推計の起点のすぐ先（もう過ぎた年）で、「将来も人口が増える駅」の答えに
+ * ならない。人数は 2070 年で、「2050年の推計人口が少ない駅は？」に 2070 年の順位を返していた。モデルは、年を聞かれても付けないことが
+ * 多い（増減率は 16 回中 14 回・人数は 2050 年の 4 回とも）。
  */
-function projectionLead(spans: readonly CatalogEntry[]): CatalogEntry | undefined {
-  return spans.find((entry) => entry.vintage !== null && entry.year === FUTURE_LEAD_YEAR)
+function pickProjectionYear(
+  entries: readonly CatalogEntry[],
+  askedYear: number | null,
+): Narrowed | null {
+  const endingAt = (year: number): CatalogEntry | undefined =>
+    entries.find((entry) => entry.vintage !== null && entry.year === year)
+  const asked = askedYear === null ? undefined : endingAt(askedYear)
+  if (asked !== undefined) return { entries: [asked], note: yearsLabel(asked) }
+  const lead = endingAt(FUTURE_LEAD_YEAR)
+  if (lead === undefined) return null
+  const reasons = [
+    ...(entries.length > 1 ? ['既定'] : []),
+    ...(askedYear === null ? [] : [`${askedYear}年の値は無い`]),
+  ]
+  return {
+    entries: [lead],
+    note: reasons.length === 0 ? null : `${yearsLabel(lead)}（${reasons.join('・')}）`,
+  }
 }
 
 /** 年ペアの優先度比較（5 年に近い方／同点なら終点が新しい方）。 */
@@ -440,7 +470,7 @@ export function resolveMetricKey(spec: MetricSpec): MetricResolution {
   }
   const vintage = pickVintage(byYear, spec.vintage)
   const radius = pickRadius(vintage.entries, normalizeRadius(spec.radiusM) ?? parsed.radiusM)
-  const pair = pickYearPair(radius.entries)
+  const pair = pickYearPair(radius.entries, askedYearOf(spec, parsed))
   const resolved = pair.entries[0]
   if (resolved === undefined || pair.entries.length > 1) {
     return failure(

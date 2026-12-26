@@ -184,7 +184,17 @@ describe('順位：モデルが年を渡さなかったとき', () => {
   it('続きの質問は、利用者が前に言った年（答えの文の年は見ない）', async () => {
     const first = '東京都で、2040年の推計人口が多い駅は？'
     expect(await rankingTitle([first, 'じゃあ、千葉県は？'])).toContain('2040年')
-    expect(await rankingTitle([first, '神奈川県で、将来の人口が多い駅は？'])).toContain('2050年')
+    expect(await rankingTitle([first, '神奈川県で、将来の人口が多い駅は？'])).toContain('2040年')
+    expect(await rankingTitle([first, '2050年じゃなくて2060年で'])).toContain('2060年')
+  })
+
+  it('「10年後」は、今年から数える（値のある、いちばん近い年）', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-26T12:00:00+09:00'), toFake: ['Date'] })
+    try {
+      expect(await rankingTitle(['10年後の人口が多い駅は？'])).toContain('2035年')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('実績の指標は、質問に将来の年があっても最新年のまま', async () => {

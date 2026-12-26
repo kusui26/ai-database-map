@@ -114,7 +114,7 @@ export type ChatToolOptions = {
    * 質問に書かれた、これからの年（`ai/asked-year.ts`・2026-12-26・`docs/260728_chat_scatter_plot_timeout_mitigation.md` §10.9）。モデルが
    * 年を渡さなかった将来推計は、この年で決める。無ければ 2050 年。道具の説明と型は変えない。
    */
-  readonly askedYear?: number | null
+  readonly askedYears?: readonly number[]
 }
 
 /** ランキングの範囲と近い順の引数（見せない回は型から外す）。 */
@@ -201,8 +201,8 @@ export function createTools(
   const s = TOOL_SPECS
   const selectedPoint = options.selectedPoint ?? null
   const futureOnly = options.futureOnly === true
-  const askedYear = options.askedYear ?? null
-  const ctx: ToolRunContext = { origin, viewport, selectedPoint, futureOnly, askedYear }
+  const askedYears = options.askedYears ?? []
+  const ctx: ToolRunContext = { origin, viewport, selectedPoint, futureOnly, askedYears }
   // 「この区」の回は、地図の範囲で絞る選択肢そのものを見せない（言葉で止めきれない取り違えは型から外す）。
   const hideMapView = options.hideMapView === true
   // 住所らしい問いの回は、値を返す道具の結果に断り方を添える（カタログと案内は値を返さないので添えない）。

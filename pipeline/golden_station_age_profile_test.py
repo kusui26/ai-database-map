@@ -7,7 +7,8 @@
 1. 全駅に 1 行・表の大きさ（計画は約 8MB）
 2. 関数の出力（全駅 × 48 行＝445,104 行）が `station_age_profiles.csv` と 1 セル残らず一致する（整数なので許容誤差なし）。
    わざと 1 セル壊すと、違いが 1 つだけ見つかる（照合が空振りしていない）
-3. 4 区分の和 ＝ 既存の総数の列（2015・2020 は `pop_<年>_*`、2025〜2050 は `pop_pred_2024_<年>_*`）・全駅・全半径・全年
+3. 4 区分の和 ＝ 既存の総数の列（2015・2020 は `pop_<年>_*`、2025〜2050 は `pop_pred_2024_<年>_*`）・全駅・全半径・全年。総数の行が無いのは、
+   推計の無い駅の推計の年だけ（2026-12-26）
 4. 2020 年の 15〜64 歳 ＝ 第 1 段の `pop15_64_2020_*`（グラフとチップが同じ人数になる）
 5. 守り：RLS が有効・anon は SELECT だけ・関数は SECURITY INVOKER で search_path は空・anon が実行できる
 6. PostgREST（anon・名前つき引数）からも同じ 48 行・知らない駅は 0 行・anon は書き込めない・1 駅が速い
@@ -127,6 +128,14 @@ def csv_checks(expected: pd.DataFrame, actual: pd.DataFrame, projected: pd.Serie
     ]
 
 
+def without_projection(frame: pd.DataFrame) -> pd.Index:
+    """推計の無い組：もとの 2020 年に人がいない駅 × 半径の、推計の年。"""
+    census = frame[frame["year"] == max(CENSUS_YEARS)]
+    nobody = set(census.loc[census["total"] == 0, ["grp", "radius_m"]].itertuples(index=False, name=None))
+    projected = ~frame["year"].isin(CENSUS_YEARS)
+    return frame.index[projected & [pair in nobody for pair in zip(frame["grp"], frame["radius_m"])]]
+
+
 def total_checks(cur: psycopg.Cursor, actual: pd.DataFrame, entries: list[dict]) -> list[Check]:
     """3〜4. 4 区分の和 ＝ 既存の総数の列（全駅・全半径・全年）／2020 年の 15〜64 歳 ＝ 第 1 段の列。"""
     value_type = value_column_type(cur)
@@ -139,13 +148,16 @@ def total_checks(cur: psycopg.Cursor, actual: pd.DataFrame, entries: list[dict])
     frame["total_key"] = [totals.get((r, y)) for r, y in zip(frame["radius_m"], frame["year"])]
     frame["working_key"] = [working.get((r, y)) for r, y in zip(frame["radius_m"], frame["year"])]
     total_db = values.reindex(pd.MultiIndex.from_arrays([frame["grp"], frame["total_key"]]))
-    total_bad = int((stored(frame["total"].astype("float64"), value_type) != stored(total_db, value_type)).sum())
+    has_total = total_db.notna().to_numpy()
+    total_bad = int((stored(frame["total"].astype("float64"), value_type) != stored(total_db, value_type))[has_total].sum())
     picked = frame[frame["working_key"].notna()]
     working_db = values.reindex(pd.MultiIndex.from_arrays([picked["grp"], picked["working_key"]]))
     working_bad = int((stored(picked["age15_64"].astype("float64"), value_type) != stored(working_db, value_type)).sum())
     return [
         (len(totals) == len(PROFILE_YEARS) * 6, "総数の列をカタログから引けた（8 年 × 6 半径）", f"{len(totals)}"),
-        (total_bad == 0, f"4 区分の和 ＝ 総数の列（全駅・全半径・全年の {len(frame):,} 組）", f"違う {total_bad:,} 組"),
+        (total_bad == 0, f"4 区分の和 ＝ 総数の列（総数のある {int(has_total.sum()):,} 組）", f"違う {total_bad:,} 組"),
+        (list(frame.index[~has_total]) == list(without_projection(frame)),
+         f"総数が無いのは、推計の無い駅（もとの 2020 年が 0 人）の推計の年だけ（{int((~has_total).sum()):,} 組・`projection_rules.py`）", ""),
         (working_bad == 0, f"2020 年の 15〜64 歳 ＝ pop15_64_2020_*（{len(picked):,} 組）", f"違う {working_bad:,} 組"),
     ]
 

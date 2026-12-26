@@ -2,8 +2,8 @@
  * もとの国勢調査の年に人のいなかった駅の、将来推計と年齢別の人口（`src/domain/stations/projection-base.ts`・2026-12-24・
  * `docs/261222_PLAN_population_2025_update.md` §20）。
  *
- * DB の 0 は 2 通りの意味を持つ：もとの年に人がいなければ「推計が無い」、人がいれば「0 人になる」という本物の推計。前者を「0 人」と
- * 言わず、後者は消さないことを、実際の 4 駅の値で見る。推計は版（R6・H30）ごとにもとの年が違う（2020 年・2015 年）。
+ * もとの年に人がいなければ「推計が無い」、人がいて 0 人になるなら本物の推計。前者を「0 人」と言わず、後者は消さないことを、実際の 4 駅の値で見る。
+ * 推計は版（R6・H30）ごとにもとの年が違う（2020 年・2015 年）。推計の無い駅の行は、2026-12-26 に DB から消した（前は 0 で入っていた・§21）。
  */
 
 import { describe, expect, it } from 'vitest'
@@ -29,6 +29,7 @@ import {
   OSHIKADO_1KM,
   SAKAISUJI_1KM,
   SHIBUYA_1KM,
+  storedAsZero,
   type StationSample,
 } from './fixtures/no-base-population'
 
@@ -85,6 +86,15 @@ describe('2020 年に人のいなかった駅（双葉・1km圏）', () => {
     expect(detail.series.map(({ baseMetric }) => baseMetric)).not.toContain('pop_pred')
     expect(detail.ageStructure).toBeNull()
     expect(() => stationDetailSchema.parse(detail)).not.toThrow()
+  })
+})
+
+describe('推計の行が無くても、0 で入っていても、駅の詳細は同じ（DB とアプリのどちらを先に出してもよい・§21）', () => {
+  it.each([FUTABA_1KM, NAMIE_10KM, OSHIKADO_1KM])('$station.label', (sample) => {
+    const zeros = storedAsZero(sample)
+    expect(zeros.values.size).toBeGreaterThan(sample.values.size)
+    expect(detailOf(sample)).toEqual(detailOf(zeros))
+    expect(panelsOf(sample)).toEqual(panelsOf(zeros))
   })
 })
 
@@ -224,7 +234,7 @@ describe('半径ごとに見る', () => {
   })
 
   it('外すのは、その版の人数と誤差だけ（同じ版・半径の、ほかの指標は残す）', () => {
-    const seriesOf = (baseMetric: string, value: number): MetricSeries => ({
+    const seriesOf = (baseMetric: string, value: number | null): MetricSeries => ({
       baseMetric,
       labelJa: baseMetric,
       unit: '人',
@@ -244,8 +254,10 @@ describe('半径ごとに見る', () => {
         },
       ],
     })
-    const all = ['pop_pred', 'pop_err', 'pop15_64_gr_pred'].map((metric) => seriesOf(metric, 0))
-    expect(seriesWithBase(all).map(({ baseMetric }) => baseMetric)).toEqual(['pop15_64_gr_pred'])
+    for (const missing of [null, 0]) {
+      const all = ['pop_pred', 'pop_err', 'pop15_64_gr_pred'].map((name) => seriesOf(name, missing))
+      expect(seriesWithBase(all).map(({ baseMetric }) => baseMetric)).toEqual(['pop15_64_gr_pred'])
+    }
   })
 
   it('2020 年の人数が分からない駅（値が無い）では、推計が「無い」と言い切らない', () => {

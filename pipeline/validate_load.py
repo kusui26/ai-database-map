@@ -1,7 +1,8 @@
 """P2b — 投入の全数検証（独立照合・監査レポート生成）。
 
 CSV を独立に読み、DB（Supabase）の投入結果と照合する：
-  (a) station_values 件数 = CSV 非NaN セル数（数値列）− フラグ列の 0
+  (a) station_values 件数 = CSV 非NaN セル数（数値列）− フラグ列の 0（推計の無い駅の将来推計も、CSV の 0 を空とみなして数えない・
+      `projection_rules.py`）
   (b) 列ごとの件数一致（列数は CSV から導出）
   (c) 無作為 300 セルの値一致
   (d) 全国計（sum）一致：代表列
@@ -28,9 +29,11 @@ import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from station_columns import read_dataset_frame  # noqa: E402  （station_dataset.csv ＋ 年齢の列・2026-11-24）
+from projection_rules import blank_missing_projections  # noqa: E402
 from load_to_supabase import (  # noqa: E402
     PAX_DESC,
     db_params,
+    read_catalog,
     round_to_stored,
     value_column_type,
 )
@@ -65,7 +68,7 @@ def flag_keys() -> set[str]:
 
 
 def main() -> int:
-    df = read_dataset_frame(low_memory=False)
+    df = blank_missing_projections(read_dataset_frame(low_memory=False), read_catalog())
     n = len(df)
     checks: list[tuple[bool, str, str]] = []
     facts: dict[str, str] = {}

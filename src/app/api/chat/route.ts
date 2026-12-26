@@ -69,6 +69,7 @@ import { hidesMapViewOption } from '@/ai/area/ward-question'
 import { addressLikeStationNames, asksAboutAddress } from '@/ai/address-question'
 import { asksAboutApp } from '@/ai/guide/app-question'
 import { asksAboutCondo } from '@/ai/condo-question'
+import { askedFutureYears } from '@/ai/asked-year'
 import { asksOnlyAboutFuture } from '@/ai/future-question'
 import { asksAboutOrigin, asksAboutTravelTime } from '@/ai/origin-question'
 import { isTooWideForArea } from '@/domain/map/view-scale'
@@ -525,6 +526,11 @@ export async function POST(request: Request): Promise<Response> {
     selectionSubject: selectionSubjectFor(mapContext, mapPointContext),
     // これからの人口だけを聞く回は、2025 年の人口の断りの添え方を渡さない（将来の答えに断りだけが付いた・261222 §19.3）。
     futureOnly: asksOnlyAboutFuture(lastUser.text),
+    // 質問に書かれた、これからの年（モデルは年を渡し忘れることが多い・260728 §10.9）。続きの質問のために、前の質問も見る。
+    askedYears: askedFutureYears(
+      conversation.filter(({ role }) => role === 'user').map(({ text }) => text),
+      new Date(startedAt).getFullYear(),
+    ),
   }
   // 案内の道具は、アプリそのものについての問いの回だけモデルに見せる（2026-12・261128 §6.4）。ほかの問いに
   // 見える道具は main と同じ（見せるだけで、関係の無い問いの道具の選び方が変わった）。

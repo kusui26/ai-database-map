@@ -324,9 +324,9 @@ describe('scoreCase: 指標のファミリ（metricFamilies・2026-11-24）', ()
 })
 
 describe('EVAL_CASES', () => {
-  it('112 問・id 一意・全問に期待あり', () => {
-    expect(EVAL_CASES.length).toBe(112)
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(112)
+  it('114 問・id 一意・全問に期待あり', () => {
+    expect(EVAL_CASES.length).toBe(114)
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(114)
     for (const testCase of EVAL_CASES) {
       expect(testCase.query.length).toBeGreaterThan(0)
       expect(Object.keys(testCase.expect).length).toBeGreaterThan(0)

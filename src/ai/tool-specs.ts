@@ -241,12 +241,15 @@ const DISTANCE_NOTE_JA =
  * 「選んだ地点」（`getAreaSummary` の `areas[].here`）は、この地点から円を描く（2026-12-09・`docs/261208_PLAN_point_area.md` §7.1）。
  * `futureOnly`＝質問がこれからの人口だけを聞いているか（アプリのチャットだけ・MCP は質問を受け取らない）。真の回は、駅の詳細とエリアの
  * 要約に、2025 年の人口の断りの添え方を載せない（2026-12-24・`future-question.ts`）。
+ * `askedYears`＝質問に書かれた、これからの年（アプリのチャットだけ・MCP は質問を受け取らない）。モデルが年を渡さなかった将来推計（順位・
+ * 散布・色分け）は、この年で決める（無ければ 2050 年・2026-12-26・`asked-year.ts`）。
  */
 export type ToolRunContext = {
   readonly origin: string
   readonly viewport?: Viewport | null
   readonly selectedPoint?: SelectedPoint | null
   readonly futureOnly?: boolean
+  readonly askedYears?: readonly number[]
 }
 
 /** `run` の返り値：副産物（順序どおり）と、LLM に見せる要約。 */
@@ -1984,7 +1987,8 @@ export const TOOL_SPECS = {
       // 名前を先に解く（resolveFigureFilters の注記）。
       const filters = await resolveFigureFilters(input, ctx.viewport ?? null)
       if (!filters.ok) return pure(filters.forLlm)
-      const resolved = resolveMetricKey({ metric, radiusM, year, yearBase })
+      const { askedYears } = ctx
+      const resolved = resolveMetricKey({ metric, radiusM, year, yearBase, askedYears })
       if (!resolved.ok) return pure(metricError(resolved))
       // 値の範囲と近い順（2026-12-12・PR-5）。誤り（下限＞上限・起点の無い近い順・円のままの数）は集計せずに直し方を返す。
       const range = rankRangeOf(input, requireEntry(resolved.key), filters.area.near !== null)
@@ -2068,9 +2072,10 @@ export const TOOL_SPECS = {
       // 名前を先に解く（resolveFigureFilters の注記）。
       const filters = await resolveFigureFilters(input, ctx.viewport ?? null)
       if (!filters.ok) return pure(filters.forLlm)
-      const xResolved = resolveMetricKey({ metric: x, radiusM })
+      const { askedYears } = ctx
+      const xResolved = resolveMetricKey({ metric: x, radiusM, askedYears })
       if (!xResolved.ok) return pure(metricError(xResolved))
-      const yResolved = resolveMetricKey({ metric: y, radiusM })
+      const yResolved = resolveMetricKey({ metric: y, radiusM, askedYears })
       if (!yResolved.ok) return pure(metricError(yResolved))
       const exclude = excludeLowN ?? false
       // 信頼性フラグは除外するときだけ引く（引かなければ DB 側の集計も軽い）。

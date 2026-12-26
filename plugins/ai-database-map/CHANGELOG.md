@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.32 — 2026-12-26
+
+- **将来推計の人数（`pop_pred`）を年なしで渡すと、2050 年で集計する**（サーバ側）：以前は、値のあるいちばん先の 2070 年だった。増減率
+  （`pop_gr_pred`・0.8.16）と `get_area_summary` が先に言う年と同じになる。年を渡せばその年（2070 年まで）。`rank_stations`・
+  `compare_growth`・`build_dataset`・`get_area_summary` の `colorBy`・`get_metrics_catalog` の `defaultKey` に効く
+- `station-analysis` の指標の規約に、この既定を書いた
+
 ## 0.8.31 — 2026-12-25
 
 - **起点の駅が、対象の都道府県・市区町村の外でもよい**（サーバ側）：「横浜市の駅を、東京駅から 40km 以内で」（`municipality` と `near`）が、

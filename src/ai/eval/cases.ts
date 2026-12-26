@@ -394,6 +394,33 @@ export const EVAL_CASES: readonly EvalCase[] = [
     },
   },
   {
+    // 2026-12-26 の本番で、2070 年の順位を返していた問（2 問とも）。モデルは年を付けずに呼ぶ（2050 年を聞いた 4 回とも）。将来推計の人数の
+    // 既定も 2050 年にした（260728 §10.9）。
+    id: 'rank-projection-2050',
+    category: 'ランキング',
+    query: '千葉県で、2050年の推計人口が多い駅は？',
+    expect: {
+      toolCalls: [{ name: 'rankStations', inputIncludes: { prefectures: ['千葉県'] } }],
+      panels: ['rankingTable'],
+      metricFamilies: { rankStations: ['pop_pred'] },
+      contains: ['将来推計人口（2050年・R6推計'],
+      noEmptyFigures: true,
+    },
+  },
+  {
+    // 質問に書かれた年は、既定の 2050 年に勝つ。モデルは 2070 年も落とす（2 回とも）ので、サーバが質問から読む（`asked-year.ts`）。
+    id: 'rank-projection-2070',
+    category: 'ランキング',
+    query: '2070年の将来人口が少ない駅を教えて',
+    expect: {
+      toolCalls: [{ name: 'rankStations', inputIncludes: { order: 'asc' } }],
+      panels: ['rankingTable'],
+      metricFamilies: { rankStations: ['pop_pred'] },
+      contains: ['将来推計人口（2070年・R6推計'],
+      noEmptyFigures: true,
+    },
+  },
+  {
     // 郊外の駅で判定する（都心の竹橋は全国の順位でも 1 位がたまたま 5km の中にある・§6.1.1）。
     // 以前は 6 回呼んでも答えが出なかった。都心の駅（新宿三丁目・銀座）が出たら 5km で絞れていない。
     id: 'rank-near-suburb',

@@ -14,6 +14,7 @@
 import { type CatalogEntry, entries } from '@/shared/catalog'
 import { type AgeRadius, type MetricSeries, type StationDetail } from '@/shared/api'
 import { ACCURACY_YEAR, FUTURE_LEAD_YEAR, futureBaseNoteJa } from '@/domain/area-summary/totals'
+import { vintageLabel } from '@/domain/metrics'
 import { seriesAt, valueInYear } from './series'
 
 /** 答えと図に使う推計の版（R6 推計・2024 年）と、そのもとの国勢調査の年。 */
@@ -71,10 +72,20 @@ const BASE_ENTRIES: ReadonlyMap<string, CatalogEntry> = entries
     return isOlder ? map.set(editionOf(entry), entry) : map
   }, new Map<string, CatalogEntry>())
 
-/** その列の推計のもとの年の列（将来推計人口と、その誤差だけ。ほかの指標は null）。値の無い駅には、推計が無い。 */
+/** その指標の推計の版の、もとの年の人数の列（増減率や高齢化率の推計も。推計でなければ null）。値の無い駅には、推計が無い。 */
+export function editionBaseEntryOf(entry: CatalogEntry): CatalogEntry | null {
+  return entry.vintage === null ? null : (BASE_ENTRIES.get(editionOf(entry)) ?? null)
+}
+
+/** 推計の無い理由（`base` は、もとの年の人数の列）。「R6推計のもとになる2020年の人口が 0 人」。 */
+export function noProjectionReasonJa({ vintage, year }: CatalogEntry): string {
+  const editionJa = vintage === null ? '推計' : vintageLabel(vintage)
+  return `${editionJa}のもとになる${year}年の人口が 0 人`
+}
+
+/** その列の推計のもとの年の列（将来推計人口と、その誤差だけ。ほかの指標は null）。 */
 export function projectionBaseEntryOf(entry: CatalogEntry): CatalogEntry | null {
-  if (!BASED_METRICS.includes(entry.baseMetric)) return null
-  return BASE_ENTRIES.get(editionOf(entry)) ?? null
+  return BASED_METRICS.includes(entry.baseMetric) ? editionBaseEntryOf(entry) : null
 }
 
 /** 駅の将来の人口を読むのに要る人数：国勢調査の 2020・2025 年と、R6 推計の 2020・2050 年（2025 年だけは無いことがある）。 */

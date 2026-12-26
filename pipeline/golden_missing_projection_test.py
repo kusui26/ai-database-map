@@ -27,7 +27,7 @@ import psycopg
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from golden_station_filter_test import Checks, rest  # noqa: E402
 from load_to_supabase import ROOT, db_params  # noqa: E402
-from restore_missing_projections import restore  # noqa: E402
+from restore_missing_projections import DROPPED_ROWS, restore  # noqa: E402
 from station_columns import JOIN_KEY, STATION_DATASET_CSV  # noqa: E402
 
 MIGRATION = ROOT / "supabase" / "migrations" / "20261226140000_drop_missing_projections.sql"
@@ -38,8 +38,6 @@ ERROR_COLUMN = re.compile(r"pop_err_2020_pred_(\d{4})_(\w+)")
 RADII = ("500m", "1km", "2km", "5km", "10km", "20km")
 #: 推計の無い駅の数（版 → 半径ごと）。アプリの駅の画面が「将来推計人口は無い」と言う駅と同じ。
 MISSING_STATIONS = {"2024": (77, 43, 22, 0, 0, 0), "2018": (61, 35, 17, 5, 2, 0)}
-#: 消した行の数。
-DROPPED_ROWS = 2_555
 #: 2050 年に 0 人になる推計の駅の数（推計のある駅のうち・500m・1km・2km）。
 PROJECTED_ZERO = {"500m": 64, "1km": 45, "2km": 23}
 KEY = "pop_pred_2024_2050_1km"

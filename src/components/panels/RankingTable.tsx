@@ -92,7 +92,9 @@ export function RankingTable({
       <NoticeNote panel={panel} rows={rows} />
 
       {rows.length === 0 ? (
-        <p className="py-8 text-center text-sm text-slate-400">該当する駅がありません</p>
+        <p className="py-8 text-center text-sm text-slate-400">
+          この条件で、値のある駅がありません
+        </p>
       ) : (
         <ol className="mt-2 divide-y divide-slate-100">
           {rows.map((row) => (

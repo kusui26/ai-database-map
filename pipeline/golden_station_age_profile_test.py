@@ -131,9 +131,9 @@ def csv_checks(expected: pd.DataFrame, actual: pd.DataFrame, projected: pd.Serie
 def without_projection(frame: pd.DataFrame) -> pd.Index:
     """推計の無い組：もとの 2020 年に人がいない駅 × 半径の、推計の年。"""
     census = frame[frame["year"] == max(CENSUS_YEARS)]
-    nobody = set(census.loc[census["total"] == 0, ["grp", "radius_m"]].itertuples(index=False, name=None))
-    projected = ~frame["year"].isin(CENSUS_YEARS)
-    return frame.index[projected & [pair in nobody for pair in zip(frame["grp"], frame["radius_m"])]]
+    nobody = pd.MultiIndex.from_frame(census.loc[census["total"] == 0, ["grp", "radius_m"]])
+    projected = ~frame["year"].isin(CENSUS_YEARS).to_numpy()
+    return frame.index[projected & pd.MultiIndex.from_frame(frame[["grp", "radius_m"]]).isin(nobody)]
 
 
 def total_checks(cur: psycopg.Cursor, actual: pd.DataFrame, entries: list[dict]) -> list[Check]:

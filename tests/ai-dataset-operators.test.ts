@@ -224,7 +224,7 @@ describe('将来推計の無い駅の注意（2026-12-24）：道具の応答と
   const PRED = 'pop_pred_2024_2050_1km'
   const BASE = 'pop_pred_2024_2020_1km'
   const QUERY: DatasetQuery = { grps: ['中目黒#0', '祐天寺#0'], keys: [PRED], shape: 'wide' }
-  const NOTE = `${PRED}：祐天寺 には推計が無い（R6推計の2020年が 0 人）ので空欄。「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`
+  const NOTE = `${PRED}：祐天寺 には推計が無い（R6推計のもとになる2020年の人口が 0 人）ので、値は入っていない。「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。`
   const metaSchema = z.object({
     columns: z.array(z.object({ key: z.string() })),
     notes: z.array(z.string()),

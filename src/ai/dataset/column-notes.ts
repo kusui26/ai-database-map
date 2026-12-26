@@ -10,8 +10,7 @@
 
 import { type StationListItem } from '@/shared/api'
 import { getEntry, type CatalogEntry } from '@/shared/catalog'
-import { vintageLabel } from '@/domain/metrics'
-import { projectionBaseEntryOf } from '@/domain/stations/projection-base'
+import { noProjectionReasonJa, projectionBaseEntryOf } from '@/domain/stations/projection-base'
 import { type DatasetColumn } from './columns'
 import { type DatasetShape, type DatasetValues } from './csv'
 
@@ -77,10 +76,10 @@ export function noProjectionNotes(
 ): readonly string[] {
   return projectionGroups(columns).flatMap(({ base, keys }) => {
     const without = stations.filter(({ grp }) => (values[grp]?.[base.key] ?? 0) === 0)
-    if (without.length === 0 || base.vintage === null) return []
+    if (without.length === 0) return []
     const namesJa = without.map(({ label }) => label).join('・')
     return [
-      `${listedKeysJa(keys)}：${namesJa} には推計が無い（${vintageLabel(base.vintage)}の${base.year}年が 0 人）ので空欄。` +
+      `${listedKeysJa(keys)}：${namesJa} には推計が無い（${noProjectionReasonJa(base)}）ので、値は入っていない。` +
         '「0 人になる」という推計ではない。ほかの駅の 0 は推計の値。',
     ]
   })

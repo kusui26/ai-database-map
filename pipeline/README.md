@@ -541,21 +541,30 @@ python3 pipeline/load_readers_test.py --dsn "host=127.0.0.1 port=5546 dbname=tri
 `load_mesh_cells.py`・`load_area_values.py` も、表を空にする（`truncate`）のをやめて行を消す（`delete`）ようにした。`truncate` は確定まで読み手を待たせ、
 3 秒で打ち切られて失敗する。`load_readers_test.py` は、投入を流しながらアプリと同じ役割・同じ上限で読み続け、1 回でも失敗するか、途中の中身が見えたら落とす。
 
-## 駅名の検索 — 人がふつうに書く形から駅を見つける（261225）
+## 駅名の検索 — 人がふつうに打つ形から駅を見つける（261225）
 
-データの投入は無い（migration `20261225090000_search_stations_fold_ke.sql` と `20261225122000_search_stations_as_written.sql` だけ）。駅名は原典の
-書き方のまま持つ（霞ヶ関・虎ノ門・新宿三丁目・西11丁目）。以前の検索は打った言葉をそのまま比べていたので、「霞が関」「東京駅」「虎の門」「新宿３丁目」では
-1 駅も出なかった（`docs/261001_fix_user_feedback_ui.md` §6.9.2・§6.9.3）。比べるための鍵（`stations` の `name_key`・`name_core`・`search_key`）は
-DB のトリガーが入れるので、駅を入れ直しても、ここでやることは無い。
+駅名は原典の書き方のまま持つ（霞ヶ関・虎ノ門・新宿三丁目・獨協大学前）。以前の検索は打った言葉をそのまま比べていたので、「霞が関」「東京駅」
+「新宿３丁目」「独協大学前」「しんじゅく」では 1 駅も出なかった（`docs/261001_fix_user_feedback_ui.md` §6.9.2〜§6.9.4）。比べるための鍵
+（`stations` の `name_key`・`name_core`・`search_key`・`kanji_key`・`kanji_core`・`reading_key`）は DB のトリガーが入れるので、駅を入れ直しても、
+鍵のためにやることは無い。
+
+**読み**（`stations.reading`・ひらがな）だけは、データとして入れる。駅データ.jp の有料版にだけある「駅名称(カナ)」を加工したもの
+（原典 `data/駅データjp/` はリポジトリに入れない）。全量投入（`load_to_supabase.py`）からも呼び、読みが欠ければ止まる。
 
 ```bash
-python3 pipeline/golden_search_test.py --trial   # 当てる前：駅の表の写しに当てて確かめ、ロールバック（本物の表はロックしない）
-python3 pipeline/golden_search_test.py           # 当てたあと：本物の DB と REST（anon）で確かめる（全 PASS で exit 0）
+python3 pipeline/build_station_readings.py       # 読みの表を作る（路線の取り込み build_lines.py のあと）
+python3 pipeline/golden_search_test.py --trial   # 当てる前：駅の表の写しに migration と読みを当てて確かめ、ロールバック（本物の表はロックしない）
+python3 pipeline/load_station_readings.py        # migration を当てたあと：読みを入れる（数秒・読み取りは止まらない・何度流してもよい）
+python3 pipeline/golden_search_test.py --quick   # 入れたあと：本物の DB と REST（anon）で確かめる（全 PASS で exit 0・7 分ほど）
 ```
 
 | ファイル | 役割 |
 |---|---|
-| `golden_search_test.py` | 打つ言葉の例（人が 1 つずつ答えを決めたもの）で、先頭が人の思う駅・全 9,273 駅を、名前どおり・「駅」つき・書き方を替えた形（約 22,000 通り）で探して、その駅が先頭の「同じ名前の駅」に出る（頭に会社名や地名の付いた、よく使われる 1 駅だけは、その前にあってよい）・打っている途中の形も入れた約 2,300 の言葉で、表から Python で数えた答えと駅も並びも一致・一覧の文字を貼り付けるとその駅が先頭・前に出ていた駅が前と同じ順で残る（--trial）・数の書き替え・列の鍵とトリガー・引数と返り値と権限は以前のまま・REST（anon） |
+| `build_station_readings.py` | 駅ごとに読みを 1 つ決めて `data/derived/station_readings.csv` を作る。直しの表 → 路線の取り込みで結びつけた駅レコード → 廃止のレコードの順。1 駅でも決まらない・形が違う・知っている読みと違う・要らない直しがあれば止まる |
+| `station_reading_fixes.csv` | 人が確かめた読み（理由と出典つき）：原典の誤り（大池遊園・西線11条）・原典では別の駅名（宝町 → スタジアムシティサウス）・原典に無い駅（ケーブルカー・黒部峡谷・ディズニーリゾートライン）・会社で読みの違う駅（木幡：JR は「こはた」・京阪は「こわた」） |
+| `load_station_readings.py` | 読みを `stations.reading` に入れる（変わる駅だけ・全駅に付かなければ失敗） |
+| `golden_search_test.py` | 打つ言葉の例（人が 1 つずつ答えを決めたもの）で、先頭が人の思う駅・全 9,273 駅を、書き方を替えた形・読み・その駅の会社の中から探して、先頭の「同じ名前（読み）の駅」に出る・打ち進めても候補が消えない（「えき」の途中・濁点を付ける前・数字の混ざったかな）・打っている途中の形も入れた言葉で、別に計算した答えと駅も並びも一致・同じとみる字を 1 字ずつ・前に出ていた駅が前と同じ順で残る（--trial）・列の鍵とトリガー・引数と返り値と権限・アプリの会社の言い方の表（`src/ai/routes/aliases.ts`）が指す会社が全部データにある・REST（anon）。全駅は 35 分ほど（`--quick` は駅を抜いて減らす） |
+| `golden_search_model.py` | 検索の決まりを、SQL とは別に Python で書いたもの（黄金テストが、SQL の答えと比べる相手） |
 
 ## 独立検証（260812）
 

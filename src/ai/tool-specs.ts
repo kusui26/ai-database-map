@@ -37,6 +37,7 @@ import {
   rankSortSchema,
   type StationListItem,
   type StationProfile,
+  type StationSummary,
 } from '@/shared/api'
 import { type Viewport } from '@/shared/viewport'
 import { type SelectedPoint } from './selected-point'
@@ -93,7 +94,6 @@ import { evacuationDisasterKeySchema, EVACUATION_DISASTERS } from '@/shared/evac
 import {
   datasetRows,
   listStations,
-  searchStations,
   stationByGrp,
   stationHazardSummaries,
   scatterPoints,
@@ -146,6 +146,7 @@ import { areaEcho, areaFilter, type NearArea, type ResolvedArea } from '@/domain
 import { displayOperators, placeLabel } from '@/domain/scope'
 import { routeNameDeps } from './routes/catalog'
 import { resolveNameFilters, type NameResolution } from './routes/resolve'
+import { findStations, type Outsiders } from './routes/station-search'
 import { areaDeps } from './area/catalog'
 import { nearestListedJa, nearestPlottedJa, nearestRankedJa } from './area/nearest-match'
 import { resolveAreaInput, type AreaInput, type AreaInputResolution } from './area/resolve'
@@ -485,6 +486,19 @@ function areaError(resolution: Extract<AreaInputResolution, { ok: false }>): Are
 /** 名前をどう読んだか（無ければ返却に載せない）。 */
 function nameNotesOf(notes: readonly string[]): { nameNotes?: readonly string[] } {
   return notes.length > 0 ? { nameNotes: notes } : {}
+}
+
+/** 候補のうち、書かれた会社の駅ではないもの（「JR武生」の武生・「近鉄なんば」の難波）。無ければ空。 */
+function outsiderNotesJa(
+  outsiders: Outsiders | null,
+  shown: readonly StationSummary[],
+): readonly string[] {
+  const stations = (outsiders?.stations ?? []).filter(({ grp }) =>
+    shown.some((station) => station.grp === grp),
+  )
+  if (outsiders === null || stations.length === 0) return []
+  const names = stations.map((station) => station.searchLabel ?? station.label).join('、')
+  return [`次の駅は「${outsiders.company}」の駅ではなく、同じ名前の、ほかの会社の駅です：${names}`]
 }
 
 /**
@@ -1474,16 +1488,18 @@ export const TOOL_SPECS = {
     }),
     errorFallbackJa: '検索に失敗しました',
     run: async ({ query }) => {
-      const results = await searchStations(query)
+      const { stations, outsiders } = await findStations(query)
+      const candidates = stations.slice(0, 8)
       // LLM は grp を選ぶだけ（座標・詳細は getStationDetail 側で取得）＝返却は最小限に。
       return pure({
-        count: results.length,
-        candidates: results.slice(0, 8).map((station) => ({
+        count: stations.length,
+        candidates: candidates.map((station) => ({
           grp: station.grp,
           name: station.searchLabel ?? station.label,
           prefecture: station.prefecture,
           paxLatest: station.paxLatest,
         })),
+        ...nameNotesOf(outsiderNotesJa(outsiders, candidates)),
       })
     },
   }),

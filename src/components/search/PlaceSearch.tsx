@@ -26,7 +26,7 @@ import { primeTown } from '@/components/point/useTown'
 import { useMapStore } from '@/stores/mapStore'
 import { fetchPlaces } from './placeQuery'
 import { firstRow, NO_ROWS, type PlaceRows, stationRow, townRow } from './placeRows'
-import { useHeldEnter } from './useHeldEnter'
+import { isListKey, useHeldEnter } from './useHeldEnter'
 
 const DEBOUNCE_MS = 250
 
@@ -202,7 +202,7 @@ export function PlaceSearch() {
             }}
             onKeyDown={(e) => {
               holdEnter(e)
-              if (e.key !== 'Escape') return
+              if (!isListKey('Escape', e)) return
               dropEnter()
               setOpen(false)
             }}

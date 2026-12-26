@@ -17,7 +17,10 @@
 
 import { JR_OPERATORS, OPERATOR_ALIASES } from './aliases'
 
-/** 照合の鍵。全角・空白・中黒・波ダッシュ・「の／ノ」「ヶ／ケ」・大文字小文字の違いを吸収する。 */
+/**
+ * 照合の鍵。全角・空白・中黒・波ダッシュ・「の／ノ」「ヶ／ケ」「鐵／鉄」・大文字小文字の違いを吸収する
+ * （「大井川鐵道」「小湊鐵道」…は、会社の名前が旧字。人は「大井川鉄道」とも書く）。
+ */
 export function nameKey(text: string): string {
   return text
     .normalize('NFKC')
@@ -25,6 +28,7 @@ export function nameKey(text: string): string {
     .replace(/〜/gu, '~')
     .replace(/の/gu, 'ノ')
     .replace(/ヶ/gu, 'ケ')
+    .replace(/鐵/gu, '鉄')
     .toLowerCase()
 }
 

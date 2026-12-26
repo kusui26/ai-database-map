@@ -311,12 +311,20 @@ function suggestOperators(key: string, index: NameIndex): string[] {
   return nearest(key, options)
 }
 
-/** 会社の名前を S12 の会社名へ（「東急」「東京急行電鉄」→ 東急電鉄・「JR」→ JR 各社・「東急線」も会社）。 */
+/** 会社の言い方の鍵 → S12 の会社名（「東急線」「阪急電車」も会社。会社の言い方でなければ undefined）。 */
+export function operatorsOfKey(
+  key: string,
+  index: Pick<NameIndex, 'operatorKeys'>,
+): readonly string[] | undefined {
+  return index.operatorKeys.get(key) ?? index.operatorKeys.get(key.replace(/(?:線|電車)$/u, ''))
+}
+
+/** 会社の名前を S12 の会社名へ（「東急」「東京急行電鉄」→ 東急電鉄・「JR」→ JR 各社・「東急線」「阪急電車」も会社）。 */
 export function matchOperator(input: string, index: NameIndex): OperatorMatch {
   const key = nameKey(input)
   const hint = categoryHint(key)
   if (hint !== null) return { kind: 'category', hint }
-  const found = index.operatorKeys.get(key) ?? index.operatorKeys.get(key.replace(/線$/u, ''))
+  const found = operatorsOfKey(key, index)
   if (found !== undefined) return { kind: 'operators', operators: found }
   return { kind: 'unknown', didYouMean: suggestOperators(key, index) }
 }

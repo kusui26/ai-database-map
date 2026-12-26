@@ -35,9 +35,12 @@ type PressedKey = {
   readonly nativeEvent: { readonly isComposing: boolean }
 }
 
-/** 一覧の行を開く Enter か（変換の確定ではない）。 */
-export function isPlainEnter({ key, keyCode, nativeEvent }: PressedKey): boolean {
-  return key === 'Enter' && !nativeEvent.isComposing && keyCode !== COMPOSING_KEY_CODE
+/** 一覧を操作するキーか（かな漢字変換の確定の Enter・取り消しの Escape ではない）。 */
+export function isListKey(
+  name: 'Enter' | 'Escape',
+  { key, keyCode, nativeEvent }: PressedKey,
+): boolean {
+  return key === name && !nativeEvent.isComposing && keyCode !== COMPOSING_KEY_CODE
 }
 
 export function useHeldEnter({ query, waiting, rowChosen, openFirst }: HeldEnterInput) {
@@ -50,7 +53,7 @@ export function useHeldEnter({ query, waiting, rowChosen, openFirst }: HeldEnter
   }, [held, waiting, openFirst])
 
   const holdEnter = (event: KeyboardEvent): void => {
-    if (!isPlainEnter(event) || !waiting || rowChosen) return
+    if (!isListKey('Enter', event) || !waiting || rowChosen) return
     event.preventDefault() // cmdk に、いまの一覧の行を開かせない
     setHeld(true)
   }

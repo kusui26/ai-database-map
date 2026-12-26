@@ -21,7 +21,7 @@ import { db, DbError } from './client'
 
 async function rpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
   const { data, error } = await db().rpc(fn, args)
-  if (error) throw new DbError(error.message)
+  if (error) throw new DbError(error.message, error.code)
   return data
 }
 
@@ -284,8 +284,50 @@ export async function stationHazardSummaries(grps: readonly string[]): Promise<S
   return out
 }
 
+/** 駅名の検索（打ったとおりの言葉）。会社名の読み分けは呼び手（`ai/routes/station-search.ts`）がする。 */
 export async function searchStations(q: string): Promise<StationSummary[]> {
   return (await rpcRows('search_stations', { q }, summaryRowSchema)).map(toSummary)
+}
+
+/** 会社の駅の中から探した結果の 1 駅。 */
+export type CompanyStation = {
+  readonly station: StationSummary
+  /** 同じ名前の駅か（false＝名前に含む駅・県の名前だけで当たった駅）。 */
+  readonly sameName: boolean
+  /** その会社の駅か（false＝その会社には無く、同じ名前のほかの会社の駅）。 */
+  readonly ofCompany: boolean
+}
+
+const companyStationRowSchema = summaryRowSchema.extend({
+  same_name: z.boolean(),
+  of_company: z.boolean(),
+})
+
+/** 関数が無いときの、PostgREST の誤りの番号。 */
+const FUNCTION_NOT_FOUND = 'PGRST202'
+
+/**
+ * 駅名の検索を、会社（S12 の会社名のどれか）の駅の中でする（並べ方・書き方の違いの扱いは `searchStations` と同じ）。
+ * `spoken` は、その会社の呼び名の読み（「けいせい」）：駅名の頭に会社名が入っている駅を、かなで打った残り（「うえの」）からも探す。
+ * 関数がまだ無い（アプリが migration 20261225200200 より先に出た）ときだけは、空を返す＝会社名つきの言葉は、以前と同じく見つからない。
+ */
+export async function searchCompanyStations(
+  q: string,
+  companies: readonly string[],
+  spoken: readonly string[],
+): Promise<CompanyStation[]> {
+  const args = { q, companies, spoken }
+  try {
+    const rows = await rpcRows('search_company_stations', args, companyStationRowSchema)
+    return rows.map((row) => ({
+      station: toSummary(row),
+      sameName: row.same_name,
+      ofCompany: row.of_company,
+    }))
+  } catch (error) {
+    if (error instanceof DbError && error.code === FUNCTION_NOT_FOUND) return []
+    throw error
+  }
 }
 
 export async function stationsInBbox(

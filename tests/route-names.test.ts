@@ -64,6 +64,16 @@ describe('nameKey・splitQualifier（照合の鍵）', () => {
     expect(nameKey('JR東海道本線(東京〜熱海)')).toBe(nameKey('JR東海道本線（東京～熱海）'))
   })
 
+  it('会社名の「鐵」は、「鉄」と書いても同じ（大井川鐵道・小湊鐵道・和歌山電鐵…）', () => {
+    expect(nameKey('大井川鉄道')).toBe(nameKey('大井川鐵道'))
+    const index = operatorNameIndex({
+      lines: [],
+      operators: [{ name: '大井川鐵道', stationCount: 39, prefectures: ['静岡県'] }],
+      legalRoutes: [],
+    })
+    expect(index.get(nameKey('大井川鉄道'))).toEqual(['大井川鐵道'])
+  })
+
   it.each([
     ['jr中央線(快速)', 'jr中央線', '快速'],
     ['jr東海道本線(東京~熱海)', 'jr東海道本線', '東京~熱海'],
@@ -316,6 +326,35 @@ describe('matchLine：決めない言い方', () => {
       didYouMean: ['東武伊勢崎線', '東武野田線', '東武宇都宮線'],
     })
     expect(matchLine('存在しない線', INDEX, null)).toEqual({ kind: 'unknown', didYouMean: [] })
+  })
+
+  it('駅の検索だけで使う会社の言い方（「札幌市営」）は、路線の名前の頭から外さない（「地下鉄東西線」）', () => {
+    // 外すと「札幌市営地下鉄東西線」が「地下鉄東西線」とも読まれ、東京の問いに「東京都に駅がありません」と答える
+    const match = matchLine('地下鉄東西線', INDEX, null)
+    expect(match.kind).toBe('unknown')
+    expect(match).toMatchObject({ didYouMean: expect.arrayContaining(['東京メトロ東西線']) })
+  })
+
+  it('「箱根登山」も外さない（「ケーブルカー」が、黙って箱根登山ケーブルカーになる）', () => {
+    const hakone: CatalogLine = {
+      lineCd: 99344,
+      name: '箱根登山ケーブルカー',
+      formalName: '箱根登山鉄道鋼索線',
+      companyName: '小田急箱根',
+      companyShort: '小田急箱根',
+      operator: '小田急箱根',
+      stationCount: 6,
+      prefectures: ['神奈川県'],
+    }
+    const index = buildNameIndex({
+      lines: [...LINES, hakone],
+      operators: [...OPERATORS, { name: '小田急箱根', stationCount: 17, prefectures: [] }],
+      legalRoutes: LEGAL_ROUTES,
+    })
+    expect(matchLine('ケーブルカー', index, null)).toMatchObject({ kind: 'unknown' })
+    expect(strongOf(matchLine('箱根登山ケーブルカー', index, null))).toEqual([
+      '箱根登山ケーブルカー',
+    ])
   })
 })
 

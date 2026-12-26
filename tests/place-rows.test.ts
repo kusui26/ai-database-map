@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { firstRow, NO_ROWS, stationRow, townRow } from '@/components/search/placeRows'
-import { isPlainEnter } from '@/components/search/useHeldEnter'
+import { isListKey } from '@/components/search/useHeldEnter'
 import { type StationSummary } from '@/shared/api'
 import { type Town } from '@/shared/town'
 
@@ -36,14 +36,19 @@ const FUNABASHI = station('船橋#0')
 const NISHI_FUNABASHI = station('西船橋#0')
 const HONCHO = town('122040010001')
 
-describe('一覧の行を開く Enter', () => {
+describe('一覧を操作するキー（行を開く Enter・閉じる Escape）', () => {
   const ENTER = { key: 'Enter', keyCode: 13, nativeEvent: { isComposing: false } }
+  const ESCAPE = { key: 'Escape', keyCode: 27, nativeEvent: { isComposing: false } }
 
-  it('ふつうの Enter だけ。かな漢字変換の確定（どちらの知らせ方でも）と、ほかのキーは違う', () => {
-    expect(isPlainEnter(ENTER)).toBe(true)
-    expect(isPlainEnter({ ...ENTER, nativeEvent: { isComposing: true } })).toBe(false)
-    expect(isPlainEnter({ ...ENTER, keyCode: 229 })).toBe(false)
-    expect(isPlainEnter({ ...ENTER, key: 'a', keyCode: 65 })).toBe(false)
+  it('ふつうに押したキーだけ。かな漢字変換の確定・取り消し（どちらの知らせ方でも）と、ほかのキーは違う', () => {
+    expect(isListKey('Enter', ENTER)).toBe(true)
+    expect(isListKey('Escape', ESCAPE)).toBe(true)
+    expect(isListKey('Enter', { ...ENTER, nativeEvent: { isComposing: true } })).toBe(false)
+    expect(isListKey('Escape', { ...ESCAPE, nativeEvent: { isComposing: true } })).toBe(false)
+    expect(isListKey('Enter', { ...ENTER, keyCode: 229 })).toBe(false)
+    expect(isListKey('Escape', { ...ESCAPE, keyCode: 229 })).toBe(false)
+    expect(isListKey('Enter', ESCAPE)).toBe(false)
+    expect(isListKey('Enter', { ...ENTER, key: 'a', keyCode: 65 })).toBe(false)
   })
 })
 

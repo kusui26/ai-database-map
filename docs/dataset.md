@@ -69,6 +69,14 @@ N03 2026 年版・政令市は市名＋区名、最近傍フォールバック�
 | `municipality` | str | 市区町村名（例「横浜市西区」「大磯町」。「横浜市で」は前方一致で束ねる）|
 | `municipality_code` | str | JIS 市区町村コード（N03_007・5 桁）|
 
+駅名の読みも同じ作り（2026-12-25）。`data/derived/station_readings.csv` から `pipeline/load_station_readings.py` が結合する。駅名の検索だけで使い、
+画面にも API にも出していない。
+
+| 列 | 型 | 説明 |
+|---|---|---|
+| `reading` | str | 駅名の読み（ひらがな。例「しんじゅく」「ひろしまこう(うじな)」）。駅データ.jp の「駅名称(カナ)」を加工し、誤りと足りない駅を人が直したもの（`pipeline/build_station_readings.py`・`station_reading_fixes.csv`）|
+| `reading_key` | str | 読みを比べるための鍵（DB のトリガーが入れる）|
+
 ### 2.2 乗降客数（S12・19列）→ `docs/passenger_aggregation.md`
 | 列パターン | 数 | 型 | 説明 |
 |---|---|---|---|

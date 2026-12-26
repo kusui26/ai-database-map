@@ -68,7 +68,7 @@ def same_name(a: str, b: str) -> bool:
 def name_key(name: str) -> str:
     """駅名の照合の鍵。全角・括弧書き・空白・中黒・「の／ノ」「ヶ／ケ」・末尾の「駅」の違いを吸収する。
 
-    B1 の `src/ai/routes/names.ts` の nameKey と同じ吸収に、括弧書き（「空港第２ビル（第２旅客ターミナル）」）と
+    `src/ai/routes/names.ts` の nameKey の吸収（「鐵／鉄」は、駅名に出ないので見ない）に、括弧書き（「空港第２ビル（第２旅客ターミナル）」）と
     末尾の「駅」（S12 の「富山駅」は路面電車の停留場）を足したもの。末尾の「駅」で別の駅と重なりうるので、
     候補が複数あるときは会社名と `same_name` の完全一致で選ぶ（build_lines.Matcher.choose）。
     """

@@ -52,6 +52,7 @@ from load_lines import copy_lines
 from load_station_age import copy_station_age_profiles
 from load_station_routes import ROUTES_CSV, copy_station_routes
 from load_municipality import MUNI_CSV, apply_municipality
+from load_station_readings import apply_station_readings
 from station_columns import read_dataset_frame
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -300,6 +301,12 @@ def main() -> int:
             t0 = time.time()
             muni_rows = apply_municipality(cur, MUNI_CSV)
             print(f"  municipality ({muni_rows:,} 行) applied in {time.time() - t0:.1f}s")
+
+            # --- 駅名の読み（別 CSV・駅名の検索用・261001 §6.9.4）も同じトランザクションで入れ直す ---
+            # stations の truncate で消える。**無ければ失敗**させる（市区町村と同じ。欠けると、かなの検索が黙って効かなくなる）。
+            t0 = time.time()
+            reading_rows = apply_station_readings(cur)
+            print(f"  station readings ({reading_rows:,} 駅) applied in {time.time() - t0:.1f}s")
 
             # --- 数値メトリクスを melt（NaN・フラグの 0 をスキップ）→ station_values を COPY ---
             t0 = time.time()

@@ -27,7 +27,10 @@
    人がふつうに書く形（「東京駅」「虎の門」「新宿３丁目」「四谷駅」「お茶の水」「上本町」）でも目当ての駅が先頭に出て、「津」と
    打って Enter で津が開く。**2 回に分けて打っても**（「船」の一覧が出てから「橋」）、強調しているのは先頭の行で、Enter でそれが開く。
    **答えを待たずに Enter を押しても**、前の一覧の行ではなく、打った言葉の答えの先頭が開く
-   （同 §6.9.3。migration 20261225122000 を当てる前は出ない）
+   （同 §6.9.3。migration 20261225122000 を当てる前は出ない）。
+   会社名つき（「JR東京」「阪急梅田」「尼崎（阪神）」）・旧字の違い（「独協大学前」）・かな（「しんじゅく」）でも出る。かなは、**漢字に
+   変換している途中**から候補が出て（「しんj」「しんじゅくえk」のような打ちかけでも消えない）、変換の確定の Enter では開かず、取り消しの
+   Escape でも一覧は閉じない。確定したあとの Enter で先頭の駅が開く（同 §6.9.4。migration 20261225200200 と、駅の読みを入れる前は出ない）
 6. 見つからない言葉は「該当する駅・町丁目がありません」、探せなかった（サーバの誤り）は「検索できませんでした」
 7. 候補の一覧は画面の幅に収まる（横にはみ出さない）。画面のエラーなし
 """
@@ -278,10 +281,18 @@ WRITTEN = {
     "四谷駅": "四ツ谷（東京都）",
     "お茶の水": "御茶ノ水（東京都）",
     "上本町": "大阪上本町（大阪府）",
+    # 会社名つき・旧字の違い・かな（同 §6.9.4）
+    "JR東京": "東京（東京都）",
+    "阪急梅田駅": "大阪梅田（大阪府）",
+    "尼崎（阪神）": "尼崎（阪神電気鉄道・兵庫県）",
+    "独協大学前": "獨協大学前（埼玉県）",
+    "しんじゅく": "新宿（東京都）",
 }
 #: 打って Enter で開く駅。2 つに分けたものは、前半の一覧が出てから後半を打つ（cmdk に任せると、前の一覧の行を選んだままで、「船橋」は
 #: 先頭の船橋ではなく西船橋が開き、「天王寺」は選んでいた行が消えて何も開かない）。
-OPENED_BY_ENTER = {("津",): "津#0", ("船", "橋"): "船橋#0", ("天王", "寺"): "天王寺#0", ("東京", "駅"): "東京#0"}
+OPENED_BY_ENTER = {
+    ("津",): "津#0", ("船", "橋"): "船橋#0", ("天王", "寺"): "天王寺#0", ("東京", "駅"): "東京#0", ("JR小", "岩"): "小岩#0", ("しん", "じゅく"): "新宿#0",
+}
 
 #: 前半の一覧が出ているうちに、後半を打って、答えを待たずに Enter（預からないと、前の一覧の先頭——秋田県の天王・長野県の飯田——が開く）。
 ENTER_AT_ONCE = (("天王", "寺", "天王寺#0"), ("飯田", "橋", "飯田橋#0"))
@@ -325,6 +336,42 @@ def check_written_forms(page: Page, name: str) -> None:
         page.keyboard.press("Enter")
         opened = wait_until(page, lambda: "grp" in params(page), 10)
         check(f"[{name}] 「{head}」の一覧のうちに「{tail}」と打ってすぐ Enter でも、打った言葉の駅が開く", opened and params(page).get("grp") == grp, href(page))
+
+
+def press_while_composing(cdp, key: str) -> None:
+    """変換の途中に押すキー（ブラウザには、変換中〔isComposing〕・キーコード 229 で届く）。"""
+    for kind in ("rawKeyDown", "keyUp"):
+        cdp.send("Input.dispatchKeyEvent", {"type": kind, "key": key, "code": key, "windowsVirtualKeyCode": 229})
+
+
+def check_composing(page: Page, name: str) -> None:
+    """かな漢字変換の途中：変換を決める前の字（「しんj」のような打ちかけの字も）で候補が出る。変換のためのキーは、一覧に効かない。"""
+    typed_stations(page, "綱島")
+    type_query(page, "")
+    cdp = page.context.new_cdp_session(page)
+    shown = {}
+    for text in ("し", "しんj", "しんじゅ", "しんじゅくえk", "しんじゅく"):
+        before = station_texts(page)
+        cdp.send("Input.imeSetComposition", {"text": text, "selectionStart": len(text), "selectionEnd": len(text)})
+        wait_until(page, lambda before=before: station_texts(page) not in ([], before), 5)
+        page.wait_for_timeout(600)
+        shown[text] = station_texts(page)[:1]
+    shinjuku = ["新宿（東京都）"]
+    expected = {"し": ["渋谷（東京都）"], "しんj": shinjuku, "しんじゅ": shinjuku, "しんじゅくえk": shinjuku, "しんじゅく": shinjuku}
+    check(f"[{name}] 変換の途中から、候補が出る（「えき」の打ちかけでも消えない）", shown == expected, str(shown))
+    press_while_composing(cdp, "Escape")
+    page.wait_for_timeout(300)
+    check(f"[{name}] 変換を取り消す Escape では、一覧は閉じない", station_texts(page)[:1] == ["新宿（東京都）"], str(station_texts(page)[:1]))
+    press_while_composing(cdp, "ArrowDown")
+    press_while_composing(cdp, "Enter")
+    page.wait_for_timeout(600)
+    check(f"[{name}] 変換の候補を選ぶ ↓ と、確定の Enter では、行も動かず、駅も開かない", chosen_rows(page) == [0] and "grp" not in params(page), f"{chosen_rows(page)} {href(page)}")
+    cdp.send("Input.insertText", {"text": "しんじゅく"})  # 確定
+    wait_until(page, lambda: station_texts(page)[:1] == ["新宿（東京都）"], 5)
+    page.keyboard.press("Enter")
+    opened = wait_until(page, lambda: params(page).get("grp") == "新宿#0", 10)
+    check(f"[{name}] 確定したあとの Enter で、先頭の駅が開く（?grp=新宿#0）", opened, href(page))
+    cdp.detach()
 
 
 def check_empty_and_error(page: Page, name: str) -> None:
@@ -379,6 +426,7 @@ def run(browser: Browser, name: str, size: dict, phone: bool) -> None:
     check_station(page, name)
     check_spelling(page, name)
     check_written_forms(page, name)
+    check_composing(page, name)
     check_empty_and_error(page, name)
     check(f"[{name}] 画面のエラーなし", not errors, "; ".join(errors[:3]))
     context.close()

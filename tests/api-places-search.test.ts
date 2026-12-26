@@ -17,6 +17,9 @@ import { placeSearchResponseSchema } from '@/shared/town'
 
 const db = vi.hoisted(() => ({
   searchStations: vi.fn(),
+  lineNames: vi.fn(),
+  operatorNames: vi.fn(),
+  routeNames: vi.fn(),
   searchTowns: vi.fn(),
   townMunicipalities: vi.fn(),
 }))
@@ -28,6 +31,7 @@ vi.mock('@/db/queries', async (importOriginal) => {
 
 const route = await import('@/app/api/places/search/route')
 const { clearTownCache } = await import('@/domain/towns/search')
+const { clearRouteNameCache } = await import('@/ai/routes/catalog')
 
 /** 住所の言葉（購入予定の場所の例）。記録に出ないことを、この文字列で見る。 */
 const ADDRESS = '横浜市港北区日吉本町3-1-1'
@@ -73,6 +77,8 @@ function spyConsole() {
 beforeEach(() => {
   resetRateLimitStore()
   clearTownCache()
+  clearRouteNameCache()
+  ;[db.lineNames, db.operatorNames, db.routeNames].forEach((names) => names.mockResolvedValue([]))
   db.searchStations.mockReset()
   db.searchStations.mockResolvedValue([station(1)])
   db.searchTowns.mockReset()
@@ -153,6 +159,26 @@ describe('町丁目を引けなくても、駅は返す（前からの駅名の�
   it('駅名の検索の失敗は、前と同じく 502', async () => {
     db.searchStations.mockRejectedValue(new DbError('関数が見つからない'))
     expect((await post({ q: '日吉' })).status).toBe(502)
+  })
+})
+
+describe('会社名の読み分けだけができないとき（会社の一覧が読めない）', () => {
+  beforeEach(() => {
+    db.searchStations.mockResolvedValue([])
+    db.lineNames.mockRejectedValue(new DbError('時間切れ'))
+  })
+
+  it('町丁目が見つかっていれば、住所の検索を止めない（200 で町丁目だけ）', async () => {
+    const response = await post({ q: ADDRESS })
+    expect(response.status).toBe(200)
+    const body = placeSearchResponseSchema.parse(await response.json())
+    expect(body.stations).toEqual([])
+    expect(body.towns.map((each) => each.nameJa)).toEqual(['日吉本町三丁目'])
+  })
+
+  it('町丁目も無ければ 502（「JR東京」を「該当なし」と言わない）', async () => {
+    db.searchTowns.mockResolvedValue([])
+    expect((await post({ q: 'JR東京' })).status).toBe(502)
   })
 })
 

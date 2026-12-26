@@ -1,7 +1,8 @@
 import { lineCdsQuerySchema, type StationSummary, stationsQuerySchema } from '@/shared/api'
 import { areaFilter, resolveArea } from '@/domain/area'
 import { resolveLineCodes } from '@/domain/lines'
-import { listStations, nearestStations, searchStations, stationsInBbox } from '@/db/queries'
+import { listStations, nearestStations, stationsInBbox } from '@/db/queries'
+import { findStations } from '@/ai/routes/station-search'
 import { BadRequestError, CACHE, handle, json } from '@/lib/http'
 
 export const runtime = 'nodejs'
@@ -99,9 +100,9 @@ export function GET(request: Request): Promise<Response> {
       return json(stations, CACHE.short)
     }
 
-    let results: StationSummary[]
+    let results: readonly StationSummary[]
     if (query.q !== undefined) {
-      results = await searchStations(query.q)
+      results = (await findStations(query.q)).stations
     } else if (query.bbox !== undefined) {
       const [w, s, e, n] = parseNums(query.bbox, 4)
       results = await stationsInBbox(w ?? 0, s ?? 0, e ?? 0, n ?? 0)

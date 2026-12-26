@@ -31,9 +31,12 @@ export function db(): SupabaseClient {
   return cached
 }
 
-/** DB 由来のエラー（Route Handler が 500 封筒に変換）。 */
+/** DB 由来のエラー（Route Handler が 502 の封筒に変換）。`code` は PostgREST・PostgreSQL の誤りの番号（分かるときだけ）。 */
 export class DbError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
     super(message)
     this.name = 'DbError'
   }

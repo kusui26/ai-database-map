@@ -1,0 +1,176 @@
+key,kind,operator,url,page,license,credit_url,needs_token,checked_on,note
+seibu,odpt,西武バス,https://api.odpt.org/api/v4/files/SeibuBus/data/SeibuBus-GTFS.zip,https://ckan.odpt.org/dataset/seibu_bus__b-bus_gtfs,ODPT基本,,1,2026-12-27,ODPT の一覧（API）に出てこず、カタログにだけ載っている
+toei,odpt,東京都交通局（都営バス）,https://api-public.odpt.org/api/v4/files/Toei/data/ToeiBus-GTFS.zip,https://ckan.odpt.org/dataset/b_bus_gtfs_jp-toei,CC BY 4.0,,,2026-12-27,ODPT の一覧（API）に出てこず、カタログにだけ載っている
+mitoyo,odpt,三豊市,https://api-public.odpt.org/api/v4/files/MitoyoCity/data/data-1.zip,https://ckan.odpt.org/dataset/b_bus_gtfs_jp-city_mitoyo_kagawa,CC BY 4.0,,,2026-12-27,ODPT の一覧（API）に出てこず、カタログにだけ載っている
+shodoshima,odpt,小豆島町,https://api-public.odpt.org/api/v4/files/ShodoshimaTown/data/data-1.zip,https://ckan.odpt.org/dataset/b_bus_gtfs_jp-town_shodoshima_kagawa,CC BY 4.0,,,2026-12-27,ODPT の一覧（API）に出てこず、カタログにだけ載っている
+sakata_ferry,odpt,酒田市定期航路事業所,https://api.odpt.org/api/v4/files/SakataFerryOffice/data/output-3.zip,https://ckan.odpt.org/dataset/f_ferry_gtfs-sakataferryoffice,ODPT基本,,1,2026-12-27,ODPT の一覧（API）に出てこず、カタログにだけ載っている
+haboro_ferry,odpt,羽幌沿海フェリー,https://api.odpt.org/api/v4/files/HaboroEnkaiFerry/data/GTFS.zip,https://ckan.odpt.org/dataset/f_ferry_gtfs-haboroenkaiferry,ODPT基本,,1,2026-12-27,ODPT の一覧（API）に出てこず、カタログにだけ載っている
+nippo_kisen,odpt,日豊汽船,https://api.odpt.org/api/v4/files/NippoKisen/data/Nippou_Kisen.zip,https://ckan.odpt.org/dataset/f_ferry_gtfs-nippokisen,ODPT基本,,1,2026-12-27,ODPT の一覧（API）に出てこず、カタログにだけ載っている
+saga,gtfs,佐賀県のバス各社,http://opendata.sagabus.info/saga-current.zip,http://opendata.sagabus.info/,CC BY 4.0,,,2026-12-27,https では配っていない
+hiroshima_hiroden,gtfs,広島電鉄,https://ajt-mobusta-gtfs.mcapps.jp/static/8/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_hiroshimabus,gtfs,広島バス,https://ajt-mobusta-gtfs.mcapps.jp/static/9/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_hiroko,gtfs,広島交通・広交観光・井原線,https://ajt-mobusta-gtfs.mcapps.jp/static/10/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_geiyo,gtfs,芸陽バス,https://ajt-mobusta-gtfs.mcapps.jp/static/11/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_bihoku,gtfs,備北交通,https://ajt-mobusta-gtfs.mcapps.jp/static/12/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_hdnishihiroshima,gtfs,エイチ・ディー西広島,https://ajt-mobusta-gtfs.mcapps.jp/static/13/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_foble,gtfs,フォーブル,https://ajt-mobusta-gtfs.mcapps.jp/static/14/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_chugokujr,gtfs,JRバス中国,https://ajt-mobusta-gtfs.mcapps.jp/static/15/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_sasaki,gtfs,ささき観光（おおのハートバス）,https://ajt-mobusta-gtfs.mcapps.jp/static/17/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_kure,gtfs,呉市生活バス,https://ajt-mobusta-gtfs.mcapps.jp/static/18/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_hatsukaichi,gtfs,廿日市市自主運行バス,https://ajt-mobusta-gtfs.mcapps.jp/static/19/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_onomichi,gtfs,おのみちバス,https://ajt-mobusta-gtfs.mcapps.jp/static/53/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_asahi,gtfs,朝日交通（阿戸線）,https://ajt-mobusta-gtfs.mcapps.jp/static/54/current_data.zip,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+hiroshima_etajima,gtfs,江田島バス,https://gtfs-st.busit.jp/api/etajimabus,https://www.bus-kyo.or.jp/gtfs-open-data,CC0,,,2026-12-27,
+fukuyama_chugoku,gtfs,中国バス,https://bus-vision.jp/gtfs_v2/chugokubus/gtfsFeed,https://bus-vision.jp/fukuyama/view/opendataFukuyama.html,CC BY 4.0,https://www.chugokubus.jp/routebus/,,2026-12-27,広島県バス協会のページでは CC0。きびしいほうに合わせる
+fukuyama_ikasa,gtfs,井笠バスカンパニー,https://bus-vision.jp/gtfs_v2/ikasabus/gtfsFeed,https://bus-vision.jp/fukuyama/view/opendataFukuyama.html,CC BY 4.0,https://www.ikasabusco.jp/routebus/,,2026-12-27,広島県バス協会のページでは CC0。きびしいほうに合わせる
+fukuyama_tomotetsu,gtfs,鞆鉄道,https://bus-vision.jp/gtfs_v2/tomotetsubus/gtfsFeed,https://bus-vision.jp/fukuyama/view/opendataFukuyama.html,CC BY 4.0,https://www.tomotetsu.co.jp/?page_id=799,,2026-12-27,広島県バス協会のページでは CC0。きびしいほうに合わせる
+okayama_ryobi,gtfs,両備バス,https://loc.bus-vision.jp/gtfs/ryobi/gtfsFeed,https://loc.bus-vision.jp/ryobi/view/opendata.html,CC BY 4.0,https://www.ryobi-holdings.jp/bus/,,2026-12-27,
+okayama_okaden,gtfs,岡電バス,https://loc.bus-vision.jp/gtfs/okaden/gtfsFeed,https://loc.bus-vision.jp/ryobi/view/opendata.html,CC BY 4.0,https://www.okayama-kido.co.jp/bus/,,2026-12-27,
+okayama_chutetsu,gtfs,中鉄バス,https://loc.bus-vision.jp/gtfs_v2/chutetsu/gtfsFeed,https://loc.bus-vision.jp/ryobi/view/opendata.html,CC BY 4.0,http://www.chutetsu-bus.co.jp/,,2026-12-27,
+okayama_hakkou,gtfs,八晃運輸,https://loc.bus-vision.jp/gtfs_v2/hakkou/gtfsFeed,https://loc.bus-vision.jp/ryobi/view/opendata.html,CC BY 4.0,https://megurin-okayama.com/,,2026-12-27,
+okayama_kibichuo,gtfs,吉備中央町,https://loc.bus-vision.jp/gtfs_v2/kibichuo/gtfsFeed,https://loc.bus-vision.jp/kibichuo/view/opendataKibichuo.html,CC BY 4.0,https://www.town.kibichuo.lg.jp/,,2026-12-27,
+wakayama_bus,gtfs,和歌山バス,https://loc.bus-vision.jp/gtfs/wakayama/gtfsFeed,https://loc.bus-vision.jp/wakayama/view/opendataWaka.html,CC BY 4.0,https://www.wakayamabus.co.jp/,,2026-12-27,
+wakayama_naga,gtfs,和歌山バス那賀,https://loc.bus-vision.jp/gtfs_v2/wakayamabusnaga/gtfsFeed,https://loc.bus-vision.jp/wakayama/view/opendataWaka.html,CC BY 4.0,https://wakayamabusnaga.com/,,2026-12-27,
+iwate_nishiwaga,gtfs,西和賀町,https://mc.bus-vision.jp/gtfs/nishiwaga/gtfsFeed,https://mc.bus-vision.jp/nishiwaga/view/opendataNishiwaga.html,CC BY 4.0,https://www.town.nishiwaga.lg.jp/kurashi_tetsuzuki/doro_kotsu/2/3381.html,,2026-12-27,
+oita_oitabus,gtfs,大分バス,https://data.bodik.jp/dataset/6b8c3167-971c-4c3c-ab84-4eae561be553/resource/9c3c2dbb-493a-40be-991d-44923919908c/download,https://data.bodik.jp/dataset/440001_gtfs01_oitabus,CC BY 4.0,,,2026-12-27,
+oita_onotaketa,gtfs,大野竹田バス,https://data.bodik.jp/dataset/82f8e394-562d-4ccf-b279-cf31e2454d13/resource/c9321261-fa35-434a-8a6a-ad0c992b1194/download,https://data.bodik.jp/dataset/440001_gtfs02_oonotaketabus,CC BY 4.0,,,2026-12-27,
+oita_kyushin,gtfs,臼津交通,https://data.bodik.jp/dataset/af52f355-1e78-405c-9d89-9df309bbb30f/resource/76e548c5-617e-4273-81f7-23499ec3aafe/download,https://data.bodik.jp/dataset/440001_gtfs03_kyushinkotsu,CC BY 4.0,,,2026-12-27,
+oita_oitakotsu,gtfs,大分交通,https://data.bodik.jp/dataset/09f3116a-418d-42be-9bd5-4d395c7b3467/resource/899d5ccc-75ee-48a8-bc96-e241a6a0c0cd/download,https://data.bodik.jp/dataset/440001_gtfs04_oitakotsu,CC BY 4.0,,,2026-12-27,
+oita_kunisaki,gtfs,国東観光バス,https://data.bodik.jp/dataset/53ed44a0-0507-4002-aa9e-c4421d290dd4/resource/5469eca7-e04b-4fba-8cdd-208a4538a7e9/download,https://data.bodik.jp/dataset/440001_gtfs05_kunisakikanko,CC BY 4.0,,,2026-12-27,
+oita_kusu,gtfs,玖珠観光バス,https://data.bodik.jp/dataset/b90a15f4-9680-4b7c-bcf9-d510d426e210/resource/d99bc99a-4358-4eab-af68-b140c12477a0/download,https://data.bodik.jp/dataset/440001_gtfs06_kusukanko,CC BY 4.0,,,2026-12-27,
+oita_daikohokubu,gtfs,大交北部バス,https://data.bodik.jp/dataset/1e5193a5-c771-419a-9e7a-903d45ced2f3/resource/dd886eca-3abb-4244-a866-a62f676ccb83/download,https://data.bodik.jp/dataset/440001_gtfs07_daikohokubu,CC BY 4.0,,,2026-12-27,
+oita_kamenoi,gtfs,亀の井バス,https://data.bodik.jp/dataset/b9319381-3841-4a1c-a796-33e7953b193a/resource/8d18cbd7-eef0-48c6-9fa3-eae936d56f40/download,https://data.bodik.jp/dataset/440001_gtfs08_kamenoibus,CC BY 4.0,,,2026-12-27,
+oita_hita,gtfs,日田バス,https://data.bodik.jp/dataset/2dcbcc0d-6fbb-4c6b-9790-2f54ed41bf4f/resource/e37c6f56-ed8b-4032-a91f-4fc24639a18e/download,https://data.bodik.jp/dataset/440001_gtfs09_hitabus,CC BY 4.0,,,2026-12-27,
+oita_usuki,gtfs,臼杵市コミュニティバス,https://data.bodik.jp/dataset/bf767ad7-4651-42f8-a9b1-78874542e046/resource/95513da5-7317-4b97-911a-5df29d387900/download,https://data.bodik.jp/dataset/440001_gtfs11_communitybus,CC BY 4.0,,,2026-12-27,
+oita_taketa,gtfs,竹田市コミュニティバス,https://data.bodik.jp/dataset/bf767ad7-4651-42f8-a9b1-78874542e046/resource/0f39370a-d524-43f1-998b-d59c87c4e9ae/download,https://data.bodik.jp/dataset/440001_gtfs11_communitybus,CC BY 4.0,,,2026-12-27,
+oita_yufu,gtfs,由布市コミュニティバス,https://data.bodik.jp/dataset/bf767ad7-4651-42f8-a9b1-78874542e046/resource/9b537213-f309-4116-9952-53050ea768ba/download,https://data.bodik.jp/dataset/440001_gtfs11_communitybus,CC BY 4.0,,,2026-12-27,
+kagoshima_city,gtfs,鹿児島市交通局,https://data.bodik.jp/dataset/a8d9d4cd-ee6d-4d79-98fe-6d37f046c537/resource/7e52d8fb-9a25-44ca-ad88-1f32bfb3d8b6/download,https://data.bodik.jp/dataset/462012_bus-kagoshimacity-kagoshima-jp,CC BY 4.0,https://www.city.kagoshima.lg.jp/ict/opendata.html,,2026-12-27,加工して使うときの出典の書き方が決まっている（市の利用規約）
+tottori_nihonkotsu,gtfs,日本交通,https://odp-pref-tottori.tori-info.co.jp/bus_data/1.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_hinomaru,gtfs,日ノ丸自動車,https://odp-pref-tottori.tori-info.co.jp/bus_data/2.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_tottori,gtfs,鳥取市,https://odp-pref-tottori.tori-info.co.jp/bus_data/3.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_iwami,gtfs,岩美町,https://odp-pref-tottori.tori-info.co.jp/bus_data/4.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_wakasa,gtfs,若桜町,https://odp-pref-tottori.tori-info.co.jp/bus_data/5.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_yazu,gtfs,八頭町,https://odp-pref-tottori.tori-info.co.jp/bus_data/6.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_misasa,gtfs,三朝町,https://odp-pref-tottori.tori-info.co.jp/bus_data/7.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_kotoura,gtfs,琴浦町,https://odp-pref-tottori.tori-info.co.jp/bus_data/8.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_yonago,gtfs,米子市,https://odp-pref-tottori.tori-info.co.jp/bus_data/9.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_nanbu,gtfs,南部町,https://odp-pref-tottori.tori-info.co.jp/bus_data/11.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_nichinan,gtfs,日南町,https://odp-pref-tottori.tori-info.co.jp/bus_data/12.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_hino,gtfs,日野町,https://odp-pref-tottori.tori-info.co.jp/bus_data/13.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+tottori_kofu,gtfs,江府町,https://odp-pref-tottori.tori-info.co.jp/bus_data/14.zip,https://odp-pref-tottori.tori-info.co.jp/bus.html,CC BY 2.1 JP,,,2026-12-27,
+kotoden_bus,gtfs,ことでんバス,https://www.kotoden.co.jp/publichtm/gtfs/gtfsdata/latest/gtfs_kb.zip,https://www.kotoden.co.jp/publichtm/gtfs/index.html,CC BY 4.0,,,2026-12-27,
+ottop_izena,gtfs,伊是名村,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5000020473600,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_iheya,gtfs,伊平屋村,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/9000020473596,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_kume_shosen,gtfs,久米商船（株）,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/4360001000835,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_henza,gtfs,平安座総合開発（株）,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/1360001007585,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_kamiya,gtfs,（有）神谷観光,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/6360002013009,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_chuo_kotsu,gtfs,中央交通（株）,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/7360001012745,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_azuma_bus,gtfs,東バス,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/9360001013023,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_iriomote,gtfs,西表島交通（株）,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/2360001013046,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_anei,gtfs,（有）安栄観光,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/4360002020964,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_yaeyama_ferry,gtfs,八重山観光フェリー（株）,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/6360001013190,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_okinawa_bus,gtfs,沖縄バス（株）,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/2360001000457,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_urauchigawa,gtfs,（資）浦内川観光,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/1360003005018,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_minna,gtfs,水納海運,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/8360003004772,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_kudaka,gtfs,久高海運,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/2360003002575,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_miyako_kyoei,gtfs,宮古協栄バス（資）,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/7360003005301,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_kyowa_bus,gtfs,（資）共和バス,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/9360003005217,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_fukuyama,gtfs,福山海運,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5360003005096,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_ogami,gtfs,合名会社大神海運,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/6360003005178,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_tarama_kaiun,gtfs,多良間海運,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/2360003005256,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_funauki,gtfs,船浮海運,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/1360002020959,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_toyo_bus,gtfs,東陽バス（株）,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/2360001015810,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_yachiyo,gtfs,（株）八千代バス・タクシー,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5360001014132,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_yonaguni,gtfs,与那国町,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/7000020473821,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_tarama,gtfs,多良間村,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/4000020473758,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_curry,gtfs,有限会社カリー観光,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/3360002008754,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_taketomi,gtfs,（有）竹富島交通,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/4360002021665,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_yomitan,gtfs,読谷村,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/7000020473243,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_nanjo,gtfs,南城市,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/3000020472158,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_okinawa_city,gtfs,沖縄市,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5000020472115,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_kunigami,gtfs,国頭村役場,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5000020473014,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_zamami,gtfs,座間味村役場,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/2000020473545,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_kumejima,gtfs,久米島町,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/4000020473618,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_tokashiki,gtfs,渡嘉敷村,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/2000020473537,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_iejima_bus,gtfs,伊江島観光バス（株）,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/7360001012407,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_nakagusuku,gtfs,中城村,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5000020473286,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_higashi,gtfs,東村,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/4000020473031,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_ie,gtfs,伊江村,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5000020473154,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_aguni,gtfs,粟国村,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/2000020473553,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_tokashiki_bus,gtfs,とかしき観光バス合同会社,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/1360003002626,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_itoman,gtfs,糸満市,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5000020472107,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_marix,gtfs,マリックスライン株式会社,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/9340001004024,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_a_line,gtfs,マルエーフェリー株式会社,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5340001010554,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_daiichi_marine,gtfs,第一マリンサービス,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5290801024676,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_tokyo_bus,gtfs,東京バス株式会社,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/7011501003070,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_uruma,gtfs,うるま市,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/5000020472131,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+ottop_nago,gtfs,名護市,https://api3.ottop.org/download/gtfs/ooXuXei4op7y/1000020472093,https://www.ottop.org/gtfs-opendata,CC BY 4.0,,,2026-12-27,
+fukui_tsuruga,gtfs,敦賀市,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/tsuruga_bus.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_ono,gtfs,大野市,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/onoshiei_bus.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_katsuyama,gtfs,勝山市,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/gtfs_katsuyamashi.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_sabae,gtfs,鯖江市,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/gtfs_sabae.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_echizen,gtfs,越前市,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/echizensi_bus.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_sakai,gtfs,坂井市,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/sakaisi_bus.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_ikeda,gtfs,池田町（福井県）,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/gtfs_fukui_ikedacho_com.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_echizencho,gtfs,越前町,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/gtfs_echizenchou_com.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_eiheiji,gtfs,永平寺町,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/eiheiji_bus.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_mihama,gtfs,美浜町（福井県）,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/mihama_bus.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_wakasa,gtfs,若狭町,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/wakasa_bus.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+fukui_fukutetu,gtfs,福井鉄道（福鉄バス）,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp_d/fil/gtfs_fukutetu.zip,https://www.pref.fukui.lg.jp/doc/dx-suishin/opendata/gtfs_jp.html,CC BY 4.0,,,2026-12-27,
+akita_chuokotsu,gtfs,秋田中央交通,https://ajt-mobusta-gtfs.mcapps.jp/static/52/latest.zip,https://www.akita-bus.or.jp/pages/38/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_ugo,gtfs,羽後交通,https://www.akita-bus.or.jp/~akita-gtfs/ugo-bus-jp_20261001.zip,https://www.akita-bus.or.jp/pages/40/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_shuhoku,gtfs,秋北バス,https://www.akita-bus.or.jp/~akita-gtfs/bus-shuhokubus.zip,https://www.akita-bus.or.jp/pages/41/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_kazuno,gtfs,鹿角市,https://www.akita-bus.or.jp/~akita-gtfs/gtfs-kazunoshi20261001.zip,https://www.akita-bus.or.jp/pages/44/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_oga,gtfs,男鹿市,https://www.city.oga.akita.jp/material/files/group/2/bus-ogacity-2.zip,https://www.akita-bus.or.jp/pages/53/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_katagami,gtfs,潟上市,https://www.akita-bus.or.jp/~akita-gtfs/bus-katagamicity.zip,https://www.akita-bus.or.jp/pages/54/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_yurihonjo,gtfs,由利本荘市,https://www.akita-bus.or.jp/~akita-gtfs/bus-yurihonjyocity.zip,https://www.akita-bus.or.jp/pages/59/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_daisen3,gtfs,大仙市,https://www.akita-bus.or.jp/~akita-gtfs/bus-daisencity-03.zip,https://www.akita-bus.or.jp/pages/61/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_yuzawa1,gtfs,湯沢市,https://www.akita-bus.or.jp/~akita-gtfs/bus-city-yuzawa01.zip,https://www.akita-bus.or.jp/pages/65/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_yuzawa2,gtfs,湯沢市,https://www.akita-bus.or.jp/~akita-gtfs/bus-city-yuzawa02.zip,https://www.akita-bus.or.jp/pages/65/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_yuzawa_shinsei,gtfs,湯沢市（新生タクシー）,https://www.akita-bus.or.jp/~akita-gtfs/ShinseiTaxi_Noriai.zip,https://www.akita-bus.or.jp/pages/65/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_yuzawa_senshu,gtfs,湯沢市（千秋タクシー）,https://www.akita-bus.or.jp/~akita-gtfs/SenshuTaxi_Noriai.zip,https://www.akita-bus.or.jp/pages/65/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_yuzawa_yuzawa,gtfs,湯沢市（湯沢タクシー）,https://www.akita-bus.or.jp/~akita-gtfs/YuzawaTaxi_Noriai.zip,https://www.akita-bus.or.jp/pages/65/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+akita_yuzawa_daimon,gtfs,湯沢市（大門線）,https://www.akita-bus.or.jp/~akita-gtfs/YuzawaCity_Bus(DaimonLine).zip,https://www.akita-bus.or.jp/pages/65/,CC BY 4.0,,,2026-12-27,許諾は、協会のページの CC BY の印と「クリエイティブ・コモンズ 4.0」
+toyotetsu,gtfs,豊鉄バス,https://loc.bus-vision.jp/gtfs/toyotetsu/gtfsFeed,https://loc.bus-vision.jp/toyotetsu/view/opendataToyotetsu.html,CC BY 4.0,https://www.toyotetsu.jp/,,2026-12-27,
+toyohashi_tetsudo,gtfs,豊橋鉄道（市内線）,https://loc.bus-vision.jp/gtfs_v2/toyohashitetsudo/gtfsFeed,https://loc.bus-vision.jp/toyotetsu/view/opendataToyotetsu.html,CC BY 4.0,https://www.toyotetsu.com/,,2026-12-27,
+toyohashi,gtfs,豊橋市,https://loc.bus-vision.jp/gtfs_v2/toyohashishi/gtfsFeed,https://loc.bus-vision.jp/toyotetsu/view/opendataToyotetsu.html,CC BY 4.0,http://www.city.toyohashi.lg.jp/10273.htm,,2026-12-27,
+nagaoka,gtfs,越後交通（長岡地区）,https://bus-vision.jp/gtfs_v2/nagaoka/gtfsFeed,https://bus-vision.jp/nagaoka/view/opendataNagaoka.html,CC BY 4.0,http://www.echigo-kotsu.co.jp/,,2026-12-27,
+isesaki,gtfs,伊勢崎市,https://www.city.isesaki.lg.jp/material/files/group/30/aozoraGTFS1120.zip,https://www.city.isesaki.lg.jp/kurashi_tetsuzuki/doro_kotsu/kokyokotsu/communitybus_aozora/19488.html,CC BY 4.0,,,2026-12-27,
+fujioka,gtfs,藤岡市,https://www.city.fujioka.gunma.jp/material/files/group/9/rosenbus_gtfsdata_20261001.zip,https://www.city.fujioka.gunma.jp/soshiki/kikakubu/gyokaku_dijitalsuishin/3/1/7372.html,CC BY 4.0,,,2026-12-27,
+fukuroi,gtfs,袋井市,https://www.city.fukuroi.shizuoka.jp/material/files/group/8/20260313_GTFSJP3.zip,https://www.city.fukuroi.shizuoka.jp/soshiki/2/2/bus/1553644434284.html,CC-BY,,,2026-12-27,市のページに「CC BY」（版は書いていない）
+osaki,gtfs,大崎市,https://www.city.osaki.miyagi.jp/material/files/group/11/20250327_gtfs.zip,https://www.city.osaki.miyagi.jp/material/files/group/2/opendata_riyokiyaku050331.pdf,CC BY 4.0,,,2026-12-27,鳴子線・高倉線・松山鹿島台線は入っていない
+akan,gtfs,阿寒バス,http://www.akanbus.co.jp/gtfs/GTFS-JP-akanbus.zip,http://www.akanbus.co.jp/gtfs/,CC BY 4.0,,,2026-12-27,https では配っていない
+shikokukotsu,gtfs,四国交通,https://yonkoh.co.jp/wp/gtfs/gtfs.zip,https://opendata.pref.tokushima.lg.jp/dataset/2651.html,CC BY 4.0,,,2026-12-27,
+ikoma,gtfs,生駒市,https://data.bodik.jp/dataset/f305e5a9-a0ee-4d71-8313-2cf7e25bc483/resource/bb299b6f-5560-417d-b183-6d11c0a55726/download/ikoma20260314.zip,https://data.bodik.jp/dataset/292095_1714108666,CC BY 4.0,,,2026-12-27,
+tsuno,gtfs,都農町,https://data.bodik.jp/dataset/130b7f5f-d6e0-493d-a6cf-dae8184a65e5/resource/1a6ce57f-2a61-4a15-aae4-06264ea58128/download/gtfs_r81013.zip,https://data.bodik.jp/dataset/454061_,CC BY 4.0,,,2026-12-27,
+hyuga,gtfs,日向市,https://data.bodik.jp/dataset/07c454f3-9594-4dd6-b7e0-a9b49107464a/resource/81c1400e-a72b-4abd-a702-28cb1eae1f87/download/452068_community_bus.zip,https://data.bodik.jp/dataset/452068_sougou2211_001_bus,CC BY 4.0,,,2026-12-27,
+nobeoka,gtfs,延岡市,https://data.bodik.jp/dataset/6089397a-8bb5-409b-94e2-f579450207ac/resource/2bcef726-46d5-4721-852f-01d95db04bf5/download/gtfs_20261001.zip,https://data.bodik.jp/dataset/20221024_bus-taxi,CC BY 4.0,,,2026-12-27,
+moka,gtfs,真岡市,https://data.bodik.jp/dataset/639ef804-6982-40f1-af28-665cd0b1729c/resource/c926df44-f6fe-44f4-a305-5638c499a303/download/gtfs_2026040120270331.zip,https://data.bodik.jp/dataset/092096_26307,CC BY 2.1 JP,,,2026-12-27,
+kainan,gtfs,海南市,https://data.bodik.jp/dataset/df665d8e-8071-482c-9e5f-31920e9c5788/resource/d3745ebf-0543-4d39-a8e2-aa2be2ed4466/download/gtfs_20261001.zip,https://data.bodik.jp/dataset/302023_community_bus_gtfs,PDL1.0,,,2026-12-27,
+daito,gtfs,大東市,https://data.bodik.jp/dataset/bcfea6b4-0e8e-4242-811f-0d43e167636c/resource/d3e6379d-3ff0-4432-8f7d-57804dc6d583/download/.zip,https://data.bodik.jp/dataset/272183__gtfs-jp,CC BY 4.0,,,2026-12-27,
+kashihara,gtfs,橿原市,https://data.bodik.jp/dataset/62293ce7-7172-430d-a76d-eb31020a9b37/resource/465866ec-f455-4528-9912-7f338d452243/download/timetable_kashihara_communitybus_20261001.zip,https://data.bodik.jp/dataset/292052_timetable_community_bus,CC BY 4.0,,,2026-12-27,
+kurume_jojima,gtfs,久留米市（城島地域）,https://data.bodik.jp/dataset/64e6655e-52f8-4bd0-9ca7-2a33085e3d42/resource/65f5ac3a-f952-4d9b-9db5-99c0890fbd00/download/jyojima_r8.10.zip,https://data.bodik.jp/dataset/402036_0001000_00004,CC BY 4.0,,,2026-12-27,
+kurume_kitano,gtfs,久留米市（北野地域）,https://data.bodik.jp/dataset/64e6655e-52f8-4bd0-9ca7-2a33085e3d42/resource/894d891e-a3d6-4b95-ad96-b27728cd7897/download/kitano_r8.10.zip,https://data.bodik.jp/dataset/402036_0001000_00004,CC BY 4.0,,,2026-12-27,
+yatsushiro,gtfs,八代市,https://data.bodik.jp/dataset/104d8203-ed5d-4a0e-97b6-5ac8724d6eeb/resource/05d4be83-77bc-4c33-ba12-7e1d44edade6/download/20260216_gtfs-jp.zip,https://data.bodik.jp/dataset/432024_noriai_taxi,CC BY 4.0,,,2026-12-27,
+okazaki,gtfs,岡崎市,https://data.bodik.jp/dataset/841d7eb3-82db-45d2-9497-7409cf7bf63d/resource/53b81773-a28b-4ab4-8253-80095f19bb5d/download/gtfsjp3.zip,https://data.bodik.jp/dataset/232025_gtfs,CC BY 4.0,,,2026-12-27,
+okagaki,gtfs,岡垣町,https://data.bodik.jp/dataset/9958a118-d383-4d00-8812-1d1efa527dc8/resource/64acdcd5-4833-4b0b-927d-83e0e21ef52f/download/gtfs-okagaki2025v1.zip,https://data.bodik.jp/dataset/403831_rosen_jikoku_r071001,CC BY 4.0,,,2026-12-27,
+iizuka_miyawaka,gtfs,飯塚市（宮若・飯塚線）,https://data.bodik.jp/dataset/341b6046-0030-4a78-a54d-87b1a1335563/resource/4e9c0b74-9967-4923-aab0-2fc6346187b9/download/miyawaka-iizuka.zip,https://data.bodik.jp/dataset/402052_27,CC BY 4.0,,,2026-12-27,
+otake_10045,gtfs,大竹市,https://hiroshima-opendata.dataeye.jp/resource_download/10045,https://hiroshima-opendata.dataeye.jp/resources/10045,PDL1.0,,,2026-12-27,
+otake_10046,gtfs,大竹市,https://hiroshima-opendata.dataeye.jp/resource_download/10046,https://hiroshima-opendata.dataeye.jp/resources/10046,PDL1.0,,,2026-12-27,
+otake_10047,gtfs,大竹市,https://hiroshima-opendata.dataeye.jp/resource_download/10047,https://hiroshima-opendata.dataeye.jp/resources/10047,PDL1.0,,,2026-12-27,
+nagoya,gtfs,名古屋市交通局,https://data.bodik.jp/dataset/c5794008-8053-42ab-99b9-ee7f6fdf9a9e/resource/125a1d12-7df6-489c-abde-911856e05d1b/download/20260328_bus-gtfs-jp.zip,https://data.bodik.jp/dataset/231002_7109030000_bus-gtfs-jp,CC BY 4.0,,,2026-12-27,
+flex_annaka,flex,安中市 AI 新交通,https://api-public.odpt.org/api/v4/files/Demand/data/annaka_gtfs.zip,https://ckan.odpt.org/dataset/monet_annaka_ai_shinkotsu,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_fukuchi,flex,福智町 ふくるバス,https://api-public.odpt.org/api/v4/files/Demand/data/fukuchi_gtfs.zip,https://ckan.odpt.org/dataset/miraishare_fukuchi_fukurubus,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_goshogawara,flex,五所川原市 ごしょくる,https://api-public.odpt.org/api/v4/files/Demand/data/goshogawara_gtfs.zip,https://ckan.odpt.org/dataset/monet_goshogawara_goshokuru,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_hakuba_day,flex,白馬村 AI オンデマンドタクシー ふれAI号,https://api-public.odpt.org/api/v4/files/Demand/data/hakuba_day_gtfs.zip,https://ckan.odpt.org/dataset/ai-hakuba-village-on-demand-taxi-fure-ai,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_hakuba_night,flex,白馬村 デマンドタクシー,https://api-public.odpt.org/api/v4/files/Demand/data/hakuba_night_gtfs.zip,https://ckan.odpt.org/dataset/swat_hakuba_demand_taxi,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_hirakawa,flex,平川市 のらっさ,https://api-public.odpt.org/api/v4/files/Demand/data/hirakawa_gtfs.zip,https://ckan.odpt.org/dataset/monet_hirakawa_norassa,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_kawagoe,flex,川越市 かわまる,https://api-public.odpt.org/api/v4/files/Demand/data/kawagoe_gtfs.zip,https://ckan.odpt.org/dataset/junpuzi_kawagoe_kawamaru,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_kinokawa,flex,紀の川市 デマンド型乗合交通,https://api-public.odpt.org/api/v4/files/Demand/data/kinokawa_gtfs.zip,https://ckan.odpt.org/dataset/kinokawa-city-demand-shared-transportation-norinori-transportation,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_maebashi,flex,前橋市 デマンド交通,https://api-public.odpt.org/api/v4/files/Demand/data/maebashi_gtfs.zip,https://ckan.odpt.org/dataset/miraishare_maebashi_demand,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_munakata,flex,宗像市 オンデマンドバス のるーと,https://api-public.odpt.org/api/v4/files/Demand/data/munakata_gtfs.zip,https://ckan.odpt.org/dataset/munakata-city-on-demand-bus-knowroute,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_sakai,flex,堺市 オンデマンド交通,https://api-public.odpt.org/api/v4/files/Demand/data/sakai_gtfs.zip,https://ckan.odpt.org/dataset/sakai-city-on-demand-transportation-etaku,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_showa,flex,昭和村 AI オンデマンドバス,https://api-public.odpt.org/api/v4/files/Demand/data/showa_gtfs.zip,https://ckan.odpt.org/dataset/ai-showa-village-ai-on-demand-bus-veggie-bus,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_tamamura,flex,玉村町 オンデマンドタクシー たまGO,https://api-public.odpt.org/api/v4/files/Demand/data/tamamura_gtfs.zip,https://ckan.odpt.org/dataset/go-tamamura-town-on-demand-taxi-tama-go,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_tomioka,flex,富岡市 愛タク,https://api-public.odpt.org/api/v4/files/Demand/data/tomioka_gtfs.zip,https://ckan.odpt.org/dataset/monet_tomioka_ai_taku,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）
+flex_umi,flex,宇美町 のるーと,https://api-public.odpt.org/api/v4/files/Demand/data/umi_gtfs.zip,https://ckan.odpt.org/dataset/nextmobility_umi_knowroute,CC BY 4.0,,,2026-12-27,期間を限った公開（終わると取れなくなる）

@@ -7,8 +7,8 @@ backtest_transit.py・validate_transit.py が読む。
 
 1. いま列車の来る駅が 1km 以内（`rail`）
 2. 駅は遠く、500m 以内に来る定時のバスが 2 路線以上（`many`）
-3. 駅は遠く、500m 以内に来る定時のバスが **1 路線だけ**（`one`）
-4. 定時のバスは 1 路線か 0 で、1km 以内に予約制の交通の乗り場か船の港がある（`booked`）
+3. 駅は遠く、定時のバスは 1 路線か 0 で、1km 以内に予約制の交通の乗り場か船の港がある（`booked`）
+4. 駅は遠く、500m 以内に来る定時のバスが **1 路線だけ**（`one`。予約制の乗り場や船の港が近くにあると、公開データで分かる所は除く）
 5. どれも見つからない（`none`）
 
 路線の名前は、時刻表（GTFS）があれば時刻表から、無ければ国のバス停データ（国土数値情報 P11・2022 年度）から取る。
@@ -17,7 +17,7 @@ backtest_transit.py・validate_transit.py が読む。
 
 - **フィード**（feed）：GTFS の zip 1 つ。**行**（row）：停留所 × 路線
 - **路線**（line）：事業者 × 路線名。事業者が書いた親路線（`jp_parent_route_id`）があれば、それでまとめる。名前が違っても、同じ事業者で、止まる
-  停留所がほとんど同じか、向き・区間・時期の書き方だけが違えば、1 つと数える（右回りと左回り・上りと下り・「（駅前発）」・深夜便など）
+  停留所がほとんど同じか、向き・区間・経由・時期の書き方だけが違えば、1 つと数える（右回りと左回り・上りと下り・「（駅前発）」・「（病院前経由）」・深夜便など）
 - **国の停留所**（national stop）：P11 の停留所
 """
 
@@ -92,7 +92,7 @@ ALLOWED_LICENSES: dict[str, License] = {
     "PDL1.0": License("公共データ利用規約（第1.0版）", "https://www.digital.go.jp/resources/open_data/public_data_license_v1.0", True, True),
     "ODPT基本": License(ODPT_BASIC, "https://developer.odpt.org/terms/data_basic_license.html", True, False),
 }
-#: 2 つの置き場に無く、県・協会・会社のサイトで配っているフィードと、予約制の交通（GTFS-Flex）。許諾は 1 件ずつ、公式のページで確かめて書く。
+#: 2 つの置き場に無く、市町村・県・協会・会社のサイトで配っているフィードと、予約制の交通（GTFS-Flex）。許諾は 1 件ずつ、公式のページで確かめて書く。
 SITE_FEEDS_CSV = Path(__file__).resolve().parent / "transit_site_feeds.csv"
 #: 一覧にあっても使わないデータ（理由つき）：同じものの別の版と、乗れる人が限られるもの。
 SKIPPED_DATASETS: dict[str, str] = {
@@ -130,14 +130,29 @@ BUS_ROUTE_TYPES: frozenset[str] = frozenset({"0", "3", "11", "1501"})
 FERRY_ROUTE_TYPE = "4"
 #: 親路線の欄に、路線ではなく行き先の向き（「小千谷・十日町方面」）を書いている事業者がある。その印。
 DIRECTION_ENDING = "方面"
+#: 親路線の欄に、別々の路線をまとめて書いているもの：（フィード, 親路線）→ 路線名のうち、1 つの路線を表す所。
+#: 合志市のコミュニティバス（「北ルート　辻久保→…」）と、八代市の循環バス（「R1：…右回」と「L1：…左回」で 1 路線）。
+BROAD_PARENTS: dict[tuple[str, str], re.Pattern[str]] = {
+    ("repo__kumamotodentetsu__kumamotodentetsu-bus", "合志市コミュニティ"): re.compile(r"^(\S+ルート)"),
+    ("repo__sankobus__sankobus", "118"): re.compile(r"^[RL](\d)"),
+}
+#: 1 つの路線を、向きや区間ごとに分けて路線名の欄に書いているフィード → 路線名のうち、1 つの路線を表す所。
+#: 一宮市（「160 i-バス 尾西南コース 尾西庁舎行」）・菊川市（「倉沢・富田1」〜「倉沢・富田4」）・名取市（「愛島１０ 愛島線」）・佐野市（「田沼葛生線[4041]」）・
+#: 豊川市（「御津線：国府駅方面：あかね児童館～御津支所」）。
+LINE_PARTS: dict[str, re.Pattern[str]] = {
+    "site__ichinomiya": re.compile(r"^(\d+ i-バス \S+?コース)"),
+    "site__kikugawa": re.compile(r"^(\D+)"),
+    "site__natori": re.compile(r" (\S+線)$"),
+    "site__sano": re.compile(r"^([^\[]+)"),
+    "site__toyokawa": re.compile(r"^([^：]+)"),
+}
 #: 予約制の印：`pickup_type`＝2（電話で予約）か、予約の決まりの番号があり、その割合がこれを超える停留所 × 路線。
 BOOKED_PICKUP_TYPE = "2"
 BOOKED_SHARE = 0.5
 #: 乗れない停留所（降車専用）。
 NO_PICKUP_TYPE = "1"
-#: 路線名で予約制と分かる言葉（時刻表／国のデータ）。国のデータの「乗合タクシー」は、予約制かどうかが分からないので、定時の路線とみる。
-BOOKED_WORDS = re.compile("デマンド|おでかけ号|予約")
-NATIONAL_BOOKED_WORDS = re.compile("デマンド|予約")
+#: 路線名で予約制と分かる言葉。国のデータの「乗合タクシー」は、予約制かどうかが分からないので、定時の路線とみる。
+BOOKED_WORDS = re.compile("デマンド|予約")
 
 
 @dataclass(frozen=True)
@@ -196,8 +211,8 @@ ALIKE_SHARE = 0.5
 STOPS_SHARE, OTHER_SHARE = 0.7, 0.5
 #: 同じ会社の似た名前の路線が、短くなった・経路が変わったとみるとき、2 つのフィードの路線が同じバスとみるときに要る、同じ停留所の数。
 FEW_SAME_STOPS = 3
-#: 2 つのフィードの路線で、便の少ないほうの発車（停留所と時刻）のこの割合以上が、もう片方にもあれば、同じバスが両方に載っているとみなす
-#: （同じ停留所は `FEW_SAME_STOPS` 以上）。同じバスは 0.62 以上、別のバスは 0.48 以下に分かれた（2026-12-27 の時刻表）。
+#: 2 つのフィードの路線で、両方が止まる停留所での発車（停留所と時刻）が、少ないほうのこの割合以上そろえば、同じバスが両方に載っているとみなす
+#: （同じ停留所は `FEW_SAME_STOPS` 以上で、短いほうの `OTHER_SHARE` 以上）。同じバスは 0.6 以上、別のバスは 0.48 以下に分かれた（2026-12-27）。
 SAME_TRIPS_SHARE = 0.5
 
 #: 1 つの会社の同じ名前の路線でも、停留所がこれより離れた集まりに分かれていれば、別の路線とする（路線の表の本数と人が混ざらないように）。
@@ -263,9 +278,9 @@ def elderly_column(year: int) -> str:
 
 
 #: セルの分け方（並びは優先の順）。
-CLASSES: tuple[str, ...] = ("rail", "many", "one", "booked", "none")
+CLASSES: tuple[str, ...] = ("rail", "many", "booked", "one", "none")
 CLASS_LABELS_JA: dict[str, str] = {
-    "rail": "駅の近く", "many": "2 路線以上", "one": "1 路線だけ", "booked": "予約制か船がある", "none": "見つからない",
+    "rail": "駅の近く", "many": "2 路線以上", "booked": "予約制か船がある", "one": "1 路線だけ", "none": "見つからない",
 }
 #: 1 路線だけの場所に住む人が 0 人のまちのうち、この割合以上の人が駅か 2 路線以上のバスまで歩けるまちは「良い知らせ」とする。
 ZERO_TOWN_SERVED_SHARE = 0.9

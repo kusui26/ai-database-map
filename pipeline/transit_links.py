@@ -9,7 +9,7 @@
 
 名前では分からないので、**止まる停留所**で見る。数字の決まりは `transit_rules.py`：
 
-1. **1 つの会社の中**：2 つの路線の停留所が、ほとんど同じか、名前の違いが向き・区間・時期だけ（「（広島駅発）」「深夜」）で、短いほうの停留所の
+1. **1 つの会社の中**：2 つの路線の停留所が、ほとんど同じか、名前の違いが向き・区間・経由・時期だけ（「（広島駅発）」「深夜」）で、短いほうの停留所の
    7 割以上が長いほうに入る（`same_stops`。時刻表では `gtfs_counts.py` が使う）。国の路線と時刻表では、名前が似ていて停留所が重なる（`named_lines`）
 2. **市町村と会社の、同じ路線**：国の路線の停留所の半分以上に、似た名前の路線が止まる。名前が似ていなければ、停留所の 7 割以上が同じで、相手の
    路線の停留所の半分以上を占める
@@ -105,7 +105,7 @@ def common_share(a: frozenset[str], b: frozenset[str]) -> float:
 
 
 def is_variant(line: str, stops: frozenset[str], head: str, head_stops: frozenset[str]) -> bool:
-    """同じ路線の、向きや区間の違いか：止まる停留所がほとんど同じか、向き・区間・時期の書き方だけが違う名前で、短いほうの停留所の多くが長いほうに入る。"""
+    """同じ路線の、向きや区間の違いか：止まる停留所がほとんど同じか、向き・区間・経由・時期の書き方だけが違う名前で、短いほうの停留所の多くが長いほうに入る。"""
     if common_share(stops, head_stops) >= SAME_STOPS_SHARE:
         return True
     if len(stops & head_stops) < STOPS_SHARE * max(min(len(stops), len(head_stops)), 1):
@@ -332,9 +332,15 @@ def pairs_of_feeds(calls: pd.DataFrame) -> set[tuple[int, int]]:
 
 
 def is_same_bus(ours: frozenset[tuple[str, str]], theirs: frozenset[tuple[str, str]]) -> bool:
-    """同じバスか：便の少ないほうの発車（停留所と時刻）の半分以上が、もう片方にもある。"""
-    same = ours & theirs
-    return len({stop for stop, _ in same}) >= FEW_SAME_STOPS and len(same) >= SAME_TRIPS_SHARE * min(len(ours), len(theirs))
+    """同じバスか：短いほうの停留所の半分以上を分け合い、両方が止まる停留所での発車（停留所と時刻）が、少ないほうの半分以上そろう。
+
+    路線の全部の発車で割ると、片方だけが先まで走る路線を見落とす。分け合う停留所が少ない組は、ターミナルでたまたま同じ時刻に出るものがある。
+    """
+    stops = [{stop for stop, _ in leaves} for leaves in (ours, theirs)]
+    same, both = ours & theirs, stops[0] & stops[1]
+    if len({stop for stop, _ in same}) < FEW_SAME_STOPS or len(both) < OTHER_SHARE * min(map(len, stops)):
+        return False
+    return len(same) >= SAME_TRIPS_SHARE * min(sum(stop in both for stop, _ in leaves) for leaves in (ours, theirs))
 
 
 def listed_twice(rows: pd.DataFrame) -> dict[tuple[str, str], tuple[str, str]]:

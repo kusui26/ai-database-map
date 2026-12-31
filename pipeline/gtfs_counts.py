@@ -39,7 +39,9 @@ from transit_rules import (
     BOOKED_PICKUP_TYPE,
     BOOKED_SHARE,
     BOOKED_WORDS,
+    BROAD_PARENTS,
     DIRECTION_ENDING,
+    LINE_PARTS,
     LONG_HAUL_GAP_M,
     LONG_HAUL_WORDS,
     LONG_LEG_M,
@@ -111,7 +113,21 @@ def line_names(archive: zipfile.ZipFile, routes: pd.DataFrame) -> list[str]:
     return [name or bound.get(route, "") or route for name, route in zip(names, routes["route_id"], strict=True)]
 
 
-def read_lines(archive: zipfile.ZipFile) -> pd.DataFrame:
+def line_part(feed: str, name: str) -> str:
+    """路線名のうち、1 つの路線を表す所（`LINE_PARTS`）。書き分けていないフィードと、形の合わない名前は、全部。"""
+    found = LINE_PARTS[feed].search(name) if feed in LINE_PARTS else None
+    return found.group(1).strip() if found else name
+
+
+def line_id_of(feed: str, parent: str, name: str) -> str:
+    """路線の鍵：親路線があればそれ、無ければ路線名。別々の路線をまとめた親路線（`BROAD_PARENTS`）には、路線名の中の、1 つの路線を表す所を足す。"""
+    if not parent:
+        return squash(name)
+    part = BROAD_PARENTS[feed, parent].search(name) if (feed, parent) in BROAD_PARENTS else None
+    return f"{PARENT_PREFIX}{parent}・{part.group(1)}" if part else f"{PARENT_PREFIX}{parent}"
+
+
+def read_lines(archive: zipfile.ZipFile, feed: str) -> pd.DataFrame:
     """route_id → 事業者・路線（親路線か、路線名でまとめたもの）・表に出す名前・種別。"""
     columns = ["route_id", "agency_id", "route_short_name", "route_long_name", "route_type"]
     routes = read_table(archive, "routes.txt", columns)
@@ -119,12 +135,12 @@ def read_lines(archive: zipfile.ZipFile) -> pd.DataFrame:
         raise FeedError("表が無い: routes.txt")
     routes = routes.drop_duplicates("route_id")
     names, fallback = agency_names(archive)
-    parents, label = parent_ids(archive), line_names(archive, routes)
+    parents, label = parent_ids(archive), [line_part(feed, name) for name in line_names(archive, routes)]
     parent = [parents.get(route, "") for route in routes["route_id"]]
     return pd.DataFrame({
         "route_id": routes["route_id"],
         "agency": [names.get(agency, fallback) for agency in routes["agency_id"]],
-        "line_id": [f"{PARENT_PREFIX}{own}" if own else squash(name) for own, name in zip(parent, label, strict=True)],
+        "line_id": [line_id_of(feed, own, name) for own, name in zip(parent, label, strict=True)],
         "line": label,
         "route_type": routes["route_type"],
     })
@@ -152,13 +168,13 @@ def departures_by_trip(archive: zipfile.ZipFile) -> dict[str, int]:
 
 
 def read_trips(archive: zipfile.ZipFile) -> pd.DataFrame:
-    """便（trip_id・route_id・service_id・発車の回数）。"""
+    """便（trip_id・route_id・service_id・発車の回数・「10 分おき」で書いてあるか）。"""
     trips = read_table(archive, "trips.txt", ["trip_id", "route_id", "service_id"])
     if trips is None or trips.empty:
         raise FeedError("表が無い: trips.txt")
     repeats = departures_by_trip(archive)
     trips = trips.drop_duplicates("trip_id")
-    return trips.assign(repeat=trips["trip_id"].map(repeats).fillna(1).astype(int))
+    return trips.assign(repeat=trips["trip_id"].map(repeats).fillna(1).astype(int), template=trips["trip_id"].isin(repeats.keys()))
 
 
 def with_slots(trips: pd.DataFrame, calendar: Calendar, days: TypicalDays) -> pd.DataFrame:
@@ -371,9 +387,11 @@ def merge_variants(trips: pd.DataFrame, lines: pd.DataFrame, calls: pd.DataFrame
 def without_doubles(trips: pd.DataFrame, calls: pd.DataFrame) -> pd.DataFrame:
     """同じ路線の、停留所の 9 割以上を同じ時刻に出る便は、1 本と数える：停留所の少ないほうの便から、もう片方も走る日を除く。
 
-    同じ便を 2 度載せているフィードと、その日の港や季節で行き先の変わる便を、別々に載せているフィードがある。
+    同じ便を 2 度載せているフィードと、その日の港や季節で行き先の変わる便を、別々に載せているフィードがある。「10 分おき」で書いた便の時刻は
+    ひな形なので、比べない。
     """
-    leaves = calls.loc[calls["boards"] & (calls["departure_time"] != ""), ["trip_id", "stop_id", "departs"]].merge(trips[["trip_id", "line_no"]], on="trip_id")
+    own = trips.loc[~trips["template"], ["trip_id", "line_no"]]
+    leaves = calls.loc[calls["boards"] & (calls["departure_time"] != ""), ["trip_id", "stop_id", "departs"]].merge(own, on="trip_id")
     place, size = ["line_no", "stop_id", "departs"], leaves.groupby("trip_id").size()
     same = leaves[leaves.duplicated(place, keep=False)]
     pairs = same.merge(same, on=place, suffixes=("", "_other")).groupby(["trip_id", "trip_id_other"]).size().rename("hits").reset_index()
@@ -451,7 +469,7 @@ def count_feed(path: Path, window: tuple[date, date]) -> FeedCounts:
     with open_archive(path) as archive:
         calendar, trips = Calendar.read(archive), read_trips(archive)
         days = pick_days(calendar, trips.groupby("service_id")["repeat"].sum().to_dict(), window)
-        running = with_slots(trips, calendar, days).merge(read_lines(archive), on="route_id", how="inner")
+        running = with_slots(trips, calendar, days).merge(read_lines(archive, path.stem), on="route_id", how="inner")
         if running.empty:
             raise FeedError("路線の分かる便が無い")
         stops = read_stops(archive)

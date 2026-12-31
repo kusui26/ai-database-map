@@ -121,7 +121,7 @@ def classify(cells: pd.DataFrame, network: Network, pairs: pd.DataFrame) -> pd.D
     single[regular["cell"].to_numpy()] = regular["line_no"].to_numpy()
     rail = cells["station_m"].to_numpy() <= STATION_WALK_M
     booked = within(cells, network.booked, BOOKED_WALK_M) | within(cells, network.ports, FERRY_WALK_M)
-    kinds = [rail, count >= 2, (count == 1) & ~booked, booked]
+    kinds = [rail, count >= 2, booked, count == 1]
     kind = np.select(kinds, list(CLASSES[:4]), CLASSES[4])
     return cells.assign(lines=count, kind=kind, only=np.where(kind == "one", single, -1), booked=booked)
 

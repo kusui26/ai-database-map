@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import math
+import ssl
 import sys
 import tempfile
 import zipfile
@@ -113,8 +114,10 @@ def check_line_names(checks: Checks) -> None:
     checks.equal((names.similar_lines("1", "12"), names.similar_lines("南", "南北")), (False, False), "1 文字の名前は、含むだけでは似ているとしない")
     checks.equal((names.similar_lines("12", "112"), names.similar_lines("12", "12西条"), names.similar_lines("千代", "12千代")), (False, True, True), "番号は、数字の途中では切らない")
     for text, wanted in (("親:山本線（春日野－広島駅・旧（深夜））", "親:山本線"), ("み04深夜", "み04"), ("循環線(右回り)", "循環線"), ("市民バス（東コース）", "市民バス(東コース)"),
-                         ("0循環線右まわり", "0循環線"), ("島村線休日(土・日・祝)", "島村線"), ("島村線平日", "島村線"), ("尾瀬線:冬期", "尾瀬線"), ("ひまわり号", "ひまわり号")):
-        checks.equal(names.line_base(text), wanted, f"向き・区間・時期を取った名前: {text}")
+                         ("0循環線右まわり", "0循環線"), ("島村線休日(土・日・祝)", "島村線"), ("島村線平日", "島村線"), ("尾瀬線:冬期", "尾瀬線"), ("ひまわり号", "ひまわり号"),
+                         ("名護東線（平敷屋経由）", "名護東線"), ("名護東線（本線）", "名護東線"), ("本線", "本線"), ("団地線（八太郎まわり）", "団地線"), ("南ルート（登校便）", "南ルート"),
+                         ("中学校線 二井山経由", "中学校線"), ("病院〜金山線：公園経由", "病院〜金山線"), ("東線・西線経由", "東線・西線経由"), ("市役所経由", "市役所経由")):
+        checks.equal(names.line_base(text), wanted, f"向き・区間・経由・時期を取った名前: {text}")
     for a, b, wanted in (("30宮田本郷発一宮駅(西浅井経由)", "31一宮駅発宮田本郷(丹羽経由)", True), ("親:鶴岡⇒羽黒⇒記念館前", "親:記念館前⇒鶴岡", True), ("駅〜病院〜駅", "駅〜病院〜駅", False),
                          ("A駅〜B町", "A駅〜C町", False), ("東線", "西線", False), ("新発田〜A駅", "A駅〜新発田", True)):
         checks.equal(names.is_return(a, b), wanted, f"行きと帰りの名前か: {a}・{b}")
@@ -211,6 +214,10 @@ def check_fetch(checks: Checks) -> None:
     checks.equal(fetch.reason(http), "HTTP 403", "失敗の理由に URL を出さない（HTTP の誤り）")
     checks.equal(fetch.reason(requests.ConnectionError(f"?{secret}")), "ConnectionError", "失敗の理由に URL を出さない（つながらない）")
     checks.add(fetch.TOKEN_LINE.match(f"export {ODPT_TOKEN_NAME}='abc' # 控え") is not None, ".env の書き方のゆれを読む")
+    with fetch.opened_session() as session:
+        adapters = [isinstance(session.get_adapter(url), fetch.OldCiphers) for url in (f"{fetch.OLD_CIPHER_SITES[0]}ckan/x.zip", "https://example.invalid/x.zip")]
+        context = session.get_adapter(fetch.OLD_CIPHER_SITES[0]).poolmanager.connection_pool_kw["ssl_context"]
+    checks.equal((adapters, context.verify_mode, context.check_hostname), ([True, False], ssl.CERT_REQUIRED, True), "古い暗号でつなぐのは決めたサイトだけで、証明書はふつうに確かめる")
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         original = fetch.download
@@ -420,6 +427,9 @@ def check_direction(checks: Checks) -> None:
 def check_trips(checks: Checks) -> None:
     often = make_feed([("1", "本線", "3")], [("t", "1", "ABC")], frequencies=[("t", "6:00:00", "8:00:00", 600), ("t", "8:00:00", "9:00:00", 1800), ("t", "9:00:00", "9:25:00", 600)])
     checks.equal(weekday_at(counted(often).rows, "A"), 17.0, "「10 分おき」の書き方を、回数に直す（割り切れなければ切り上げ）")
+    shapes = make_feed([("1", "本線", "3")], [("t1", "1", "ABC"), ("t2", "1", "ABC")], frequencies=[("t1", "6:00:00", "8:00:00", 600), ("t2", "8:00:00", "9:00:00", 600)])
+    shapes["stop_times.txt"] = table("trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type", [row for trip in ("t1", "t2") for row in trip_calls(trip, "ABC")])
+    checks.equal(weekday_at(counted(shapes).rows, "A"), 18.0, "「10 分おき」の便の時刻はひな形なので、同じ時刻でも「同じ便が 2 度」とはみない")
     weekly = [("all", 1, 0, 1, 0, 0, 0, 0, "20261001", "20270331")]
     some = counted(make_feed([("1", "本線", "3")], [("t", "1", "ABC")], weekly=weekly)).rows
     checks.equal((weekday_at(some, "A"), int(some["days"].max())), (0.4, 2), "週に 2 日だけの便は、5 日の平均にする")
@@ -433,6 +443,19 @@ def check_trips(checks: Checks) -> None:
     toward = {"routes_jp.txt": table("route_id,jp_parent_route_id", [("1", "十日町方面"), ("2", "十日町方面")])}
     apart = counted({**make_feed([("1", "小千谷線", "3"), ("2", "免許センター線", "3")], [("t1", "1", "ABC"), ("t2", "2", "AXY")]), **toward}).rows
     checks.equal(sorted(apart["line"].unique()), ["免許センター線", "小千谷線"], "親路線の欄に行き先の向き（方面）が書いてあれば、まとめない")
+    shown = [counts.line_id_of("repo__sankobus__sankobus", "118", name) for name in ("R1：産交→右回→産交", "L1：産交→左回→産交", "R2：産交→右回→産交")]
+    checks.equal((shown, counts.line_id_of("repo__other", "118", "R1：産交")), (["親:118・1", "親:118・1", "親:118・2"], "親:118"), "別々の路線をまとめた親路線は、路線名の番号で分ける（そのフィードだけ）")
+    heads = {"site__ichinomiya": ("170 i-バス 木曽川・北方コース市民病院行", "170 i-バス 木曽川・北方コース"), "site__toyokawa": ("御津線：国府駅方面：駅～支所", "御津線"), "site__kikugawa": ("倉沢・富田3-1", "倉沢・富田"),
+             "site__sano": ("田沼葛生線[4041]", "田沼葛生線"), "site__natori": ("愛島１０ 愛島線", "愛島線"), "site__other": ("御津線：国府駅方面：駅～支所", "御津線：国府駅方面：駅～支所")}
+    checks.equal({feed: counts.line_part(feed, name) for feed, (name, _) in heads.items()}, {feed: head for feed, (_, head) in heads.items()}, "向きや区間ごとに分けて書いた路線名は、1 つの路線を表す所だけにする（そのフィードだけ）")
+    checks.equal(counts.line_part("site__kikugawa", "3号"), "3号", "形の合わない路線名は、そのまま")
+    pieces = [("1", "御津線：国府駅方面：港～支所", "3"), ("2", "御津線：港方面：国府駅～支所", "3")]
+    joined = [counted(make_feed(pieces, [("t1", "1", "AB"), ("t2", "2", "XY")]), name=name).rows["line"].unique().tolist() for name in ("site__toyokawa", "site__other")]
+    checks.equal(joined, [["御津線"], [name for _, name, _ in pieces]], "停留所の重ならない区間も、1 つの路線を表す所が同じなら 1 路線")
+    city = {"routes_jp.txt": table("route_id,jp_parent_route_id", [(route, "合志市コミュニティ") for route in "123"])}
+    routes = [("1", "北ルート　辻久保→光の森駅", "3"), ("2", "北ルート　光の森駅→辻久保", "3"), ("3", "南ルート　御代志→光の森駅", "3")]
+    split = counted(make_feed(routes, [("t1", "1", "ABC"), ("t2", "2", "CBA"), ("t3", "3", "AXY")], extra=city), name="repo__kumamotodentetsu__kumamotodentetsu-bus").rows
+    checks.equal(sorted(split["line"].unique()), ["合志市コミュニティ・北ルート", "合志市コミュニティ・南ルート"], "親路線に書いてある 2 つのルートを、別の路線と数える")
 
 
 def check_doubles(checks: Checks) -> None:
@@ -444,6 +467,15 @@ def check_doubles(checks: Checks) -> None:
     checks.equal((float(rows.loc["A", "weekday"]), float(rows.loc["P", "weekday"])), (2.0, 1.0), "停留所の 9 割以上を同じ時刻に出る便は 1 本と数える。途中で分かれる便は、同じ時刻でも別の 1 本")
     checks.equal(float(rows.loc["A", "saturday"]), 1.0, "もう片方の走らない日は、その便を数える")
 
+    def pair(one: str, other: str) -> pd.DataFrame:
+        """同じ時刻に始発を出る 2 つの便の、停留所ごとの本数。"""
+        feed = make_feed([("1", "本線", "3")], [("t1", "1", one), ("t2", "1", other)])
+        feed["stop_times.txt"] = table("trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type", [*trip_calls("t1", one), *trip_calls("t2", other)])
+        return counted(feed).rows.set_index("stop_id")["weekday"]
+
+    checks.equal((pair("ABCDEFGHIJK", "ABCDEFGHIYZ")["A"], pair("ABCDEFGHIJK", "ABCDEFGHXYZ")["A"]), (1.0, 2.0), "同じ時刻に出る停留所が、ちょうど 9 割なら同じ便。8 割なら別の便")
+    checks.equal(pair("ABCDEFGHIJK", "ABCDEFGHIJKL")["K"], 1.0, "同じ便が 2 度載っていれば、停留所の多いほうを残す（先の停留所の本数が消えない）")
+
 
 def check_stop_names(checks: Checks) -> None:
     content = make_feed([("1", "里の線", "3"), ("2", "町の線", "3")], [("u", "1", ("a1", "b1", "c1", "d1")), ("d", "2", ("d2", "c2", "b2", "a2"))])
@@ -452,6 +484,7 @@ def check_stop_names(checks: Checks) -> None:
     unnamed = make_feed([("1", "", "3"), ("2", "", "3")], [("t1", "1", "ABC"), ("t2", "1", "CBA"), ("t3", "2", "AXY")])
     unnamed["trips.txt"] = table("route_id,service_id,trip_id,trip_headsign", [("1", "all", "t1", "山荘"), ("1", "all", "t2", "駅前"), ("2", "all", "t3", "役場")])
     checks.equal(sorted(counted(unnamed).rows["line"].unique()), ["山荘／駅前", "役場"], "名前の欄が空の路線は、便の行き先を並べて名前にする")
+    checks.equal([names.stop_key(name) for name in ("１番　草加市立病院", "10番 栄中学校前", "1番街", "６番通り")], ["草加市立病院", "栄中学校", "1番街", "6番通り"], "停留所の名前の頭の、止まる順の番号は取る（後ろに空白のあるものだけ）")
 
 
 def check_booked(checks: Checks) -> None:
@@ -469,6 +502,9 @@ def check_booked(checks: Checks) -> None:
     flexible["location_group_stops.txt"] = table("location_group_id,stop_id", [("町", stop) for stop in "ABC"])
     grouped = counted(flexible).rows
     checks.equal((sorted(grouped["stop_id"]), bool(grouped["booked"].all())), (["A", "B", "C"], True), "停留所の代わりに乗り場の集まりが書いてあれば、予約制の乗り場に広げる")
+    unmarked = {**make_feed([("1", "里の線", "3")], [("t", "1", "ABC")]), "location_group_stops.txt": flexible["location_group_stops.txt"],
+                "stop_times.txt": table("trip_id,departure_time,stop_id,location_group_id,stop_sequence,pickup_type", [("t", "", "", "町", 1, ""), ("t", "", "", "町", 2, "")])}
+    checks.add(bool(counted(unmarked).rows["booked"].all()), "乗り場の集まりで書いてある便は、予約の印が無くても予約制とみる")
     named = counted(make_feed([("1", "デマンド交通", "3")], [("t1", "1", "ABC")])).rows
     checks.add(bool(named["booked"].all()), "名前で予約制と分かる路線")
 
@@ -494,11 +530,19 @@ def check_variants(checks: Checks) -> None:
     ways = {"30宮田発駅(東経由)": frozenset(ten), "31駅発宮田(西経由)": frozenset([*ten[:7], "x", "y", "z"]), "32駅発市場": frozenset([*ten[:7], "p", "q", "r"])}
     checks.equal(links.same_stops(ways), {"30宮田発駅(東経由)": "30宮田発駅(東経由)", "31駅発宮田(西経由)": "30宮田発駅(東経由)", "32駅発市場": "32駅発市場"}, "両端が逆の名前は、行きと帰り。停留所の 7 割が入れば同じ路線")
     checks.equal(links.common_share(frozenset(), frozenset()), 0.0, "停留所が無ければ重ならない")
+    thirty = frozenset([*ten, *(f"t{k}" for k in range(20))])
+    checks.equal([links.is_variant("本線(急行)", frozenset([*ten[:hits], *(f"z{k}" for k in range(10 - hits))]), "本線", thirty) for hits in (7, 6)], [True, False],
+                 "区間だけが違う短い路線は、短いほうの停留所の 7 割で見る（長いほうの 7 割ではない）")
+    checks.equal(names.line_base("4やまびこ公園線<冬季>"), "4やまびこ公園線", "山かっこの中の時期も、同じ路線の書き方の違いとみる")
     lines = {"山本線(春日野-広島駅)": frozenset(ten), "山本線(春日野-祇園)": frozenset([*ten[:7], "x", "y", "z"]), "山本線(八丁堀)": frozenset(ten[:7]), "山本線(可部-三段峡)": frozenset([*ten[:6], "p", "q", "r"])}
     checks.equal(links.same_stops(lines), {name: "山本線(春日野-広島駅)" if name in list(lines)[:2] else name for name in lines},
                  "区間の書き方だけが違う名前で、短いほうの停留所の 7 割が入れば同じ路線。6 割台や、ほかのかっこ書きなら別")
     content = make_feed([("1", "本線", "3"), ("2", "本線（予約）", "3"), ("3", "1・2系統", "3")], [("t1", "1", "ABC"), ("t2", "2", "ABC"), ("t3", "3", "ABC")])
     checks.equal(sorted(counted(content).rows["line"].unique()), ["1・2系統／本線", "本線（予約）"], "予約制の路線は、ほかとまとめない。まとめた名前の路線も、時刻表では 1 つの路線")
+    swapped = [counted(make_feed(routes, [("t1", "1", "ABC"), ("t2", "2", "ABC")])).rows["line"].unique().tolist() for routes in ([("1", "右回り", "3"), ("2", "左回り", "3")], [("1", "左回り", "3"), ("2", "右回り", "3")])]
+    checks.equal(swapped[0], swapped[1], "1 つにまとめた路線の名前は、フィードの中の並びによらない")
+    airport = counted(make_feed([("1", "本線", "3"), ("2", "空港リムジン", "3")], [("t1", "1", "ABC"), ("t2", "2", "ABC")])).rows
+    checks.equal(airport.groupby("line")["long_haul"].all().to_dict(), {"本線": False, "空港リムジン": True}, "名前で分かる高速バスは、停留所が同じでもほかの路線とまとめない")
 
 
 # --- 5. 同じバス ----------------------------------------------------------------------------------------------
@@ -597,6 +641,18 @@ def check_listed_twice(checks: Checks) -> None:
     short = timetable([("甲市", "西コース", five[:3], spots(3))], feed="town", times="15:00 16:00")
     checks.equal(keys(town, short, company), ["乙バス｜K5"], "会社の路線 1 つが、市町村の時刻表で 2 つに分かれていても 1 つ")
 
+    def beyond(count: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """4 つの停留所を分け合い、そのほかに `count` ずつ、もう片方に無い停留所がある 2 つの路線。"""
+        own = timetable([("甲市", "東コース", [f"奥{k}" for k in range(count)], spots(count, y=-5e3))], feed="town", times="07:40 09:40 11:40")
+        far = timetable([("乙バス", "K5", [f"先{k}" for k in range(count)], spots(count, y=5e3))], feed="company", times="08:20 10:20 15:20 16:20")
+        return pd.concat([town, own]), pd.concat([company[company["stop_name"].isin(five[:4])], far])
+
+    checks.equal((keys(*beyond(3)), keys(*beyond(20))), (["乙バス｜K5"], ["乙バス｜K5", "甲市｜東コース"]),
+                 "どちらにも、もう片方に無い区間があっても、停留所の半分以上を分け合い、そこの発車がそろえば同じバス。分け合う停留所が少なければ別")
+    both = pd.concat([town, company], ignore_index=True)
+    timed = match.build_network(both, decided(national([("丁交通", "北線", five, spots(5, y=9e5))]), both), rail_bus([("代行バス", 7e5)])).timetable_keys
+    checks.equal((timed.index.tolist(), set(timed)), (both.index.tolist(), {"乙バス｜K5"}), "時刻表の行ごとに、まとめた先の路線の鍵が付く")
+
 
 def merged(rows: pd.DataFrame) -> dict[tuple[str, str], tuple[str, str]]:
     each = rows.explode("lines").rename(columns={"lines": "line"}).reset_index(drop=True)
@@ -625,6 +681,11 @@ CHECKED_ON = "2026-12-27"
 def findings(verdict: str, *lines: tuple[str, str]) -> dict[tuple[str, str], national_data.Finding]:
     """調べた路線（会社, 路線名）が、どれも同じ結果の表。"""
     return {line: national_data.Finding(verdict, CHECKED_ON) for line in lines}
+
+
+def now_run(*now: national_data.Now) -> national_data.Finding:
+    """名前か停留所が変わって、いまも走っている路線の結果。"""
+    return national_data.Finding(national_data.RUNNING, CHECKED_ON, now)
 
 
 def decided(
@@ -691,6 +752,8 @@ def check_decisions(checks: Checks) -> None:
         checks.equal(set(joint["reason"]), {national_data.OTHER_NAME}, f"違う会社の名前で時刻表にあれば、時刻表を使う（取り直したら公開されていた、など・{verdict}）")
     gone = findings(national_data.GONE, ("乙バス", "北線"), ("甲バス", "旧名の線"))
     checks.equal([reasons(decided(stops, rows, checked=gone))[line] for line in ("北線", "旧名の線")], [[national_data.CHECKED]] * 2, "無くなっていたと確かめた路線は使わない")
+    listed = findings(national_data.LISTED, ("乙バス", "北線"))
+    checks.equal(reasons(decided(stops, rows, checked=listed))["北線"], [national_data.OTHER_NAME], "別の会社や名前で載っていると確かめた路線は使わない")
 
 
 def check_checked_days(checks: Checks) -> None:
@@ -702,12 +765,24 @@ def check_checked_days(checks: Checks) -> None:
     bus = rail_bus([("代行バス", 7e5)]).assign(checked_on="2026-12-26")
     lines = match.build_network(rows, table, bus).lines.set_index("key")["checked_on"].to_dict()
     checks.equal(lines, {"甲バス｜海岸線": "", "乙市｜北線（国）": CHECKED_ON, "東鉄道｜代行バス": "2026-12-26"}, "路線の表：時刻表の路線は空、国のデータと代わりのバスには確かめた日（停留所が同じ 2 つの路線は、片方でも調べてあればその日）")
+    later = decided(stops, rows, checked=findings(national_data.RUNNING, ("乙市", "東線")))
+    checks.equal(match.build_network(rows, later, bus).lines.set_index("key")["checked_on"]["乙市｜北線（国）"], CHECKED_ON, "調べてあるのが、あとの並びの路線でも同じ")
     halves = national([("乙市", "北回り", four, spots(4)), ("乙市", "南回り", [*four[:2], "別1", "別2", "別3"], [*spots(2), *spots(3, y=5e3)]), ("丙市", "北回り", four, spots(4, y=9e4))])
-    renamed = {("乙市", line): national_data.Finding(national_data.RUNNING, CHECKED_ON, "循環線") for line in ("北回り", "南回り")}
+    renamed = {("乙市", line): now_run(national_data.Now("循環線")) for line in ("北回り", "南回り")}
     joined = match.build_network(rows, decided(halves, rows, checked=renamed), bus).lines
     checks.equal(sorted(joined.loc[joined["source"] == match.NATIONAL, "key"]), ["丙市｜北回り（国）", "乙市｜循環線（国）"], "名前が変わった路線は、いまの名前で数える。1 つにまとまった 2 つの路線は 1 路線")
-    handed = decided(national([("旧バス", "1系統", four, spots(4))]), rows, checked={("旧バス", "1系統"): national_data.Finding(national_data.RUNNING, CHECKED_ON, "海線", "乙市")})
+    handed = decided(national([("旧バス", "1系統", four, spots(4))]), rows, checked={("旧バス", "1系統"): now_run(national_data.Now("海線", "乙市"))})
     checks.equal(handed[["owner", "line", "public"]].drop_duplicates().values.tolist(), [["乙市", "海線", True]], "ほかの会社や市町村が引き継いだ路線は、いまの会社の名前にする")
+    partly = {("乙市", "北線"): now_run(national_data.Now("新線", stops=frozenset(four[:3])))}
+    kept = decided(stops, rows, checked=partly)
+    checks.equal(kept.loc[kept["owner"] == "乙市", ["line", "reason"]].value_counts().to_dict(), {("新線", national_data.USED): 3, ("東線", national_data.USED): 4, ("北線", national_data.CHECKED): 1},
+                 "一部の停留所だけに残っている路線は、もう来ない停留所を使わない")
+    split = {("乙市", "北線"): now_run(national_data.Now("東新線", stops=frozenset(four[:2])), national_data.Now("西新線", "丁バス", frozenset(four[1:3])))}
+    parts = decided(stops, rows, checked=split)
+    checks.equal({key: sorted(part) for key, part in parts[parts["name"].isin(four) & (parts["line"] != "東線") & (parts["owner"] != "丙市")].groupby(["owner", "line", "reason"])["name"]},
+                 {("乙市", "東新線", national_data.USED): four[:2], ("丁バス", "西新線", national_data.USED): four[1:3], ("乙市", "北線", national_data.CHECKED): four[3:]},
+                 "いくつかに分かれた路線は、停留所ごとに、いま来る路線の数だけ数える。どの路線も来ない停留所は使わない")
+    checks.equal((parts.index.is_unique, parts.groupby("line")["public"].first().to_dict()), (True, {"東新線": True, "西新線": False, "北線": True, "東線": True, "西線": True}), "分かれた先の会社が市町村かどうかも、いまの会社で見る")
 
 
 def check_stopped(checks: Checks) -> None:
@@ -745,18 +820,27 @@ def check_audit(checks: Checks) -> None:
 def check_checked_lines(checks: Checks) -> None:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "checked.csv"
-        header = "company,line,verdict,now,basis,checked_on,note\n"
-        path.write_text(f"{header}甲バス,南線_1,gone,,https://example.invalid,2026-12-27,\n甲バス,北線,running,新北線,https://example.invalid,2026-12-27,\n甲バス,西線,running,乙市｜西回り,https://example.invalid,2026-12-27,\n", encoding="utf-8")
-        checks.equal(national_data.read_checked(path), {**findings(national_data.GONE, ("甲バス", "南線")), ("甲バス", "北線"): national_data.Finding(national_data.RUNNING, CHECKED_ON, "新北線"),
-                                                          ("甲バス", "西線"): national_data.Finding(national_data.RUNNING, CHECKED_ON, "西回り", "乙市")},
-                     "調べた路線の表を読む（枝番は取る。会社が変わっていれば「会社｜路線名」）")
-        for row, name in (("甲バス,南線,gone,,,2026-12-27,", "確かめた所"), ("甲バス,南線,gone,,https://example.invalid,,", "調べた日"), ("甲バス,南線,maybe,,https://example.invalid,2026-12-27,", "結果")):
+        header = "company,line,verdict,now,stops,basis,checked_on,note\n"
+        path.write_text(f"{header}甲バス,南線_1,gone,,,https://example.invalid,2026-12-27,\n甲バス,北線,running,新北線,,https://example.invalid,2026-12-27,\n甲バス,西線,running,乙市｜西回り,駅前／港・市場,https://example.invalid,2026-12-27,\n", encoding="utf-8")
+        checks.equal(national_data.read_checked(path), {**findings(national_data.GONE, ("甲バス", "南線")), ("甲バス", "北線"): now_run(national_data.Now("新北線")),
+                                                          ("甲バス", "西線"): now_run(national_data.Now("西回り", "乙市", frozenset({"駅", "港・市場"})))},
+                     "調べた路線の表を読む（枝番は取る。会社が変わっていれば「会社｜路線名」。いまも来る停留所は「／」で並べる）")
+        for row, name in (("甲バス,南線,gone,,,,2026-12-27,", "確かめた所"), ("甲バス,南線,gone,,,https://example.invalid,,", "調べた日"), ("甲バス,南線,maybe,,,https://example.invalid,2026-12-27,", "結果")):
             path.write_text(f"{header}{row}\n", encoding="utf-8")
             checks.add("南線" in raises(lambda: national_data.read_checked(path), ValueError), f"{name}の無い（知らない）行があれば止まる")
-        path.write_text(f"{header}甲バス,南線_1,gone,,https://example.invalid,2026-12-27,\n甲バス,南線_2,running,,https://example.invalid,2026-12-27,\n", encoding="utf-8")
-        checks.add("南線" in raises(lambda: national_data.read_checked(path), ValueError), "同じ路線の行が 2 つあれば止まる")
+        half = "甲バス,南線,running,東新線,駅前,https://example.invalid,2026-12-27,\n"
+        path.write_text(f"{header}{half}甲バス,南線,running,乙市｜西新線,港／駅,https://example.invalid,2026-12-27,\n", encoding="utf-8")
+        checks.equal(national_data.read_checked(path), {("甲バス", "南線"): now_run(national_data.Now("東新線", stops=frozenset({"駅"})), national_data.Now("西新線", "乙市", frozenset({"港", "駅"})))},
+                     "いくつかの路線に分かれたものは、分かれた先ごとに 1 行")
+        for row, name in (("running,,", "いまの名前も停留所も無い"), ("running,西新線,", "停留所の無い"), ("running,,港", "いまの名前の無い"), ("running,東新線,港", "いまの名前が同じ"), ("gone,西新線,港", "結果の違う")):
+            path.write_text(f"{header}{half}甲バス,南線_1,{row},https://example.invalid,2026-12-27,\n", encoding="utf-8")
+            checks.add("南線" in raises(lambda: national_data.read_checked(path), ValueError), f"同じ路線の行が 2 つあり、{name}行がまざれば止まる")
+        path.write_text(f"{header}{half}甲バス,南線,running,西新線,港,https://example.invalid,2026-12-28,\n", encoding="utf-8")
+        checks.add("南線" in raises(lambda: national_data.read_checked(path), ValueError), "同じ路線の行の、調べた日が違えば止まる")
+        path.write_text(header + "".join(f"甲バス,南線,gone,{now},駅前,https://example.invalid,2026-12-27,\n" for now in ("東新線", "西新線")), encoding="utf-8")
+        checks.add("南線" in raises(lambda: national_data.read_checked(path), ValueError), "無くなった路線を、分かれた先に分けて書けば止まる")
     known = national_data.read_checked(CHECKED_LINES_CSV)
-    checks.equal([bool(national_data.lines_with(known, verdict)) for verdict in (national_data.GONE, national_data.RUNNING, national_data.UNPUBLISHED)], [True] * 3, "本物の表：3 つの結果がどれもある")
+    checks.equal([bool(national_data.lines_with(known, verdict)) for verdict in (national_data.GONE, national_data.LISTED, national_data.RUNNING, national_data.UNPUBLISHED)], [True] * 4, "本物の表：4 つの結果がどれもある")
 
 
 # --- 7. 合わせ方と駅 ----------------------------------------------------------------------------------------------
@@ -848,7 +932,7 @@ def check_classes(checks: Checks) -> None:
     points = pd.DataFrame([(0, 0, 0, 5.0, 0.0, 0.0), (10_500, 0, 0, 5.0, 2.0, 0.0), (10_501, 0, 1, 5.0, 0, 0), (20_100, 0, 0, 5.0, 0, 0), (20_100, 0, 1, np.nan, np.nan, np.nan),
                            (30_000, 0, 0, 5.0, 0, 0), (60_000, 0, 2, np.nan, np.nan, np.nan), (70_000, 0, 3, 0.0, 1.0, 1.0)], columns=list(match.POINT_COLUMNS))
     network = match.Network(points, line_rows(["timetable", "national", "national", "timetable"], [False, False, True, False]), np.array([[31_000.0, 0.0]]), np.array([[40_999.0, 0.0]]),
-                            pd.Series(dtype=object))
+                            pd.Series(dtype=object), pd.Series(dtype=object))
     pairs = tcells.cell_lines(cells, points)
     kinds = tcells.classify(cells, network, pairs)
     checks.equal(kinds["kind"].tolist(), ["rail", "one", "many", "booked", "booked", "none", "many", "none"],

@@ -42,12 +42,13 @@ POINT_COLUMNS: tuple[str, ...] = ("x", "y", "line_no", "weekday", "saturday", "s
 @dataclass(frozen=True)
 class Network:
     """数えるもとになる点。`points`＝定時のバス（停留所 × 路線）、`lines`＝路線、`booked`＝予約制の乗り場、`ports`＝船の港、
-    `national_keys`＝国のデータの使った行（`transit_national.decide` の行）→ 路線の鍵。"""
+    `timetable_keys`・`national_keys`＝時刻表の定時のバスの行と、国のデータの使った行（`transit_national.decide` の行）→ 路線の鍵。"""
 
     points: pd.DataFrame
     lines: pd.DataFrame
     booked: np.ndarray
     ports: np.ndarray
+    timetable_keys: pd.Series
     national_keys: pd.Series
 
 
@@ -106,7 +107,7 @@ def timetable_companies(rows: pd.DataFrame, publishers: Mapping[str, str]) -> di
 
 def timetable_points(rows: pd.DataFrame) -> pd.DataFrame:
     """時刻表の、定時のバスの停留所 × 路線。土日だけ走る路線も入る（`weekday` が 0）。"""
-    bus = rows[rows["route_type"].isin(BUS_ROUTE_TYPES) & ~rows["booked"] & ~rows["long_haul"]].reset_index(drop=True)
+    bus = rows[rows["route_type"].isin(BUS_ROUTE_TYPES) & ~rows["booked"] & ~rows["long_haul"]]
     twice = listed_twice(bus)
     keys = ["｜".join(twice.get(pair, pair)) for pair in zip(bus["operator"], bus["line_id"], strict=True)]
     return bus.assign(source=TIMETABLE, key=keys, bundled=False, checked_on="")
@@ -176,11 +177,13 @@ def build_network(rows: pd.DataFrame, decided: pd.DataFrame, rail_buses: pd.Data
     timetable, national = timetable_points(rows), national_points(decided)
     points = pd.concat([timetable, national, rail_buses.assign(source=RAIL_BUS, bundled=False, feed=RAIL_BUS)], ignore_index=True)
     points["key"] = apart(points)
-    keys = pd.Series(points["key"].to_numpy()[len(timetable):len(timetable) + len(national)], index=national.index, dtype=object)
+    ends = len(timetable), len(timetable) + len(national)
+    timed, used = (pd.Series(points["key"].to_numpy()[part], index=table.index, dtype=object)
+                   for part, table in ((slice(ends[0]), timetable), (slice(*ends), national)))
     points["line_no"] = pd.factorize(points["key"])[0]
     same_place = ["feed", "stop_id", "line_no", "x", "y"]
     summed = points.groupby(same_place, dropna=False, as_index=False, sort=False)[["weekday", "saturday", "sunday"]].sum(min_count=1)
     national_booked = xy_of(decided[decided["reason"] == BOOKED].drop_duplicates(["x", "y"]))
     booked = np.vstack([xy_of(rows[rows["booked"] & ~rows["long_haul"] & (rows["weekday"] > 0)]), national_booked])
     ports = xy_of(rows[rows["route_type"] == FERRY_ROUTE_TYPE])
-    return Network(summed[list(POINT_COLUMNS)], line_table(points), booked, ports, keys)
+    return Network(summed[list(POINT_COLUMNS)], line_table(points), booked, ports, timed, used)

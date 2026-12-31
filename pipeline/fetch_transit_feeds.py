@@ -2,7 +2,7 @@
 
 | 何を | どこから | 数・大きさ（2026-12-27） |
 |---|---|---|
-| feeds：いまの時刻表 | ODPT・GTFS データリポジトリ・県や協会や会社のサイト・予約制の交通 | zip 約 750・約 200MB |
+| feeds：いまの時刻表 | ODPT・GTFS データリポジトリ・市町村や県、協会、会社のサイト・予約制の交通 | zip 約 930・約 240MB |
 | past：4 年前の時刻表（いま無い停留所が、無くなったのかを見分ける・昔と比べる） | GTFS データリポジトリに残っている過去の版 | zip 約 190・約 20MB |
 | national：国のバスルート（2011 年度・曜日ごとの本数。昔と比べる） | 国土数値情報 N07 | zip 1・約 320MB |
 
@@ -29,6 +29,7 @@ import argparse
 import hashlib
 import json
 import re
+import ssl
 import sys
 import time
 from collections import Counter
@@ -40,6 +41,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests
+from requests.adapters import HTTPAdapter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gtfs_counts import read_lines  # noqa: E402
@@ -73,6 +75,8 @@ RETRY_WAIT_S = 4.0
 INTERVAL_S = 0.8
 HOSTS_IN_PARALLEL = 4
 PROGRESS_EVERY = 100
+#: Python の既定より古い暗号でしかつながらないサイト（山口県のデータカタログ）。証明書は、ほかと同じに確かめる。
+OLD_CIPHER_SITES: tuple[str, ...] = ("https://yamaguchi-opendata.jp/",)
 #: 「消えた路線」を知らせる、フィードごとの行の上限と、作者のメモを出す長さ。
 SHOW_LOST, SHOW_NOTE = 6, 120
 #: 作者のメモにこの言葉があれば、予約制や、乗れる人の限られるバスかもしれない（`transit_rules.BOOKED_FEEDS`・`SKIPPED_DATASETS` に書くかを人が見る）。
@@ -114,11 +118,28 @@ def reason(error: BaseException) -> str:
     return str(error) if isinstance(error, FeedError) else type(error).__name__
 
 
+class OldCiphers(HTTPAdapter):
+    """OpenSSL のふつうの暗号の一覧でつなぐ（Python の既定は、それより狭い）。"""
+
+    def init_poolmanager(self, *args: object, **options: object) -> None:
+        context = ssl.create_default_context()
+        context.set_ciphers("DEFAULT")
+        super().init_poolmanager(*args, ssl_context=context, **options)
+
+
+def opened_session() -> requests.Session:
+    session = requests.Session()
+    for site in OLD_CIPHER_SITES:
+        session.mount(site, OldCiphers())
+    return session
+
+
 def download(url: str, params: dict[str, str] | None = None) -> bytes:
     """1 つ取る。つながらないとき・相手の都合（5xx）のときだけ、間を空けてやり直す。"""
     for attempt in range(1, RETRIES + 1):
         try:
-            response = requests.get(url, params=params, headers=HEADERS, timeout=TIMEOUT_S)
+            with opened_session() as session:
+                response = session.get(url, params=params, headers=HEADERS, timeout=TIMEOUT_S)
             response.raise_for_status()
             return response.content
         except requests.HTTPError as error:
@@ -257,7 +278,7 @@ def feed_lines(folder: Path, key: str) -> set[tuple[str, str]]:
     """フィードの、事業者 × 路線。読めなければ空。"""
     try:
         with open_archive(folder / "feeds" / f"{key}.zip") as archive:
-            lines = read_lines(archive)
+            lines = read_lines(archive, key)
     except (FeedError, FileNotFoundError):
         return set()
     return set(zip(lines["agency"], lines["line"], strict=True))

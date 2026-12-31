@@ -340,7 +340,7 @@ def build(folder: Path, allow_missing: bool = False) -> Built:
     say(f"セル {len(cells):,}・まち {len(towns):,}")
     feeds = feed_table(times.manifest, times.counted, times.repeated, times.every)
     result = meta(folder, feeds, times.rows, decided, national_summary(cells, towns, network))
-    return Built(cells, pairs, network, towns, feeds, times.rows, decided, overlap, result)
+    return Built(cells, pairs, network, towns, feeds, times.rows.assign(key=network.timetable_keys), decided, overlap, result)
 
 
 def write_cells(out: Path, built: Built) -> None:

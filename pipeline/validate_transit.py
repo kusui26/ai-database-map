@@ -61,11 +61,11 @@ SPLIT_MARK = re.compile(r"＃\d+$")
 #: DB に入れる表。ほかの出力（`stops_internal.parquet` など）は手元だけに置く。
 PUBLIC_TABLES: tuple[str, ...] = ("towns.csv", "districts.csv", "lines.csv", "cells.parquet", "cell_lines.parquet", "feeds.csv", "meta.json")
 STOP_COLUMNS = re.compile(r"^(?:stop|stop_id|stop_name|lat|lon|x|y)$")
-CLASSES = ("rail", "many", "one", "booked", "none")
+CLASSES = ("rail", "many", "booked", "one", "none")
 #: 人の合計の、許す差（書き出すときの丸め：0.001 人 × 行の数）。
 TOLERANCE = 1.0
-#: 距離の境目の、許す差。広さを正しく写す図法（正積図法）の平面は、向きによって長さが 1% ほど違う（500m で 5m・1km で 10m）。
-MARGIN = 0.01
+#: 距離の境目の、許す差。広さを正しく写す図法（正積図法）の平面は、向きによって長さが違う（本州で 0.8% まで・沖縄本島で 1.2%・先島諸島で 1.8%）。
+MARGIN = 0.02
 #: 数え直す見本：いつも見るまち（土佐清水市・高崎市・碧南市・丸亀市・津市・横浜市港北区・笛吹市）と、くじで選ぶまちの数。
 ALWAYS: tuple[str, ...] = ("39209", "10202", "23209", "37202", "24201", "14109", "19211")
 RANDOM_TOWNS, RANDOM_FEEDS, SEED = 40, 25, 20261227
@@ -206,7 +206,7 @@ def line_stops(out: Path, stations: pd.DataFrame) -> pd.DataFrame:
     replaced = stations.assign(operator=stations["operators"].str.split("・")).explode("operator").merge(
         pd.DataFrame(buses, columns=["operator", "station_name", "key"]), on=["operator", "station_name"])
     return pd.concat([
-        rows[["lon", "lat"]].assign(key=rows["operator"] + "｜" + rows["line_id"]), places.assign(key=national["key"].to_numpy()), replaced[["lon", "lat", "key"]],
+        rows[["lon", "lat", "key"]], places.assign(key=national["key"].to_numpy()), replaced[["lon", "lat", "key"]],
     ], ignore_index=True).assign(key=lambda table: table["key"].str.replace(SPLIT_MARK, "", regex=True))
 
 

@@ -9,12 +9,15 @@
     python3 pipeline/build_transit.py                       # いちばん新しい日の時刻表で（約 2 分。4 年前の時刻表も要る：--only past）
     python3 pipeline/build_transit.py --snapshot 20261227   # 日を選ぶ
 
-出力（`data/derived/transit/`・gitignore）。**DB に入れるのは上の 5 つ**：
+出力（`data/derived/transit/`・gitignore）。**DB に入れるのは、`meta.json` まで**（`load_transit.py`）：
 
 - `towns.csv`：まち（市区町村・区）ごとの人（5 つの分け方・75 歳以上・2050 年まで）・路線の数・交通カバー率のもと
 - `districts.csv`：1 路線だけの場所の、地区 × 路線ごとの人・洪水の想定区域の人・面積・平日と土日の本数
 - `lines.csv`：路線ごとの本数・始発と終発・沿線の人・その路線しか来ない場所の人・時刻表の無い路線を確かめた日（`checked_on`）
-- `cells.parquet`：セルごとの分け方／`cell_lines.parquet`：セル × 来る路線
+- `cells.parquet`：人のいるセルごとの分け方／`cell_lines.parquet`：セル × 来る路線
+- `empty_cells.parquet`・`empty_cell_lines.parquet`：人の住んでいないセルのうち、歩いて行ける公共交通のある所の、同じもの（人は数えない。
+  地図のどこを押しても、来る路線を答えるため）
+- `closed_stations.csv`：駅の一覧のうち、いま列車の来ない駅（「いちばん近い駅」に選ばない）
 - `feeds.csv`：使った時刻表と許諾・出典（画面の `/data` に出す）／`meta.json`：全国の値と、数えた条件
 - `stops_internal.parquet`：停留所 × 路線の本数。**外に出さない**（ODPT の基本ライセンスは、元のデータの大部分を復元できる形での公開を禁じている）
 - `national_lines.parquet`：国のバス停データの停留所 × 路線を、使ったか・使わなかったわけ（`validate_transit.py` が読む）
@@ -46,7 +49,7 @@ from bus_national import read_stops_2010, read_stops_2022  # noqa: E402
 from fetch_transit_feeds import NOT_TAKEN, OK, read_manifest, snapshots  # noqa: E402
 from gtfs_counts import count_feed  # noqa: E402
 from gtfs_tables import STOPS_ONLY, FeedError, open_archive, read_table  # noqa: E402
-from transit_cells import cell_lines, classify, load_cells  # noqa: E402
+from transit_cells import cell_lines, classify, load_cells, reached_empty_cells  # noqa: E402
 from transit_links import Overlap, read_links  # noqa: E402
 from transit_match import JAPAN_LAT, Network, build_network, repeated_feeds, timetable_companies  # noqa: E402
 from transit_names import company_key  # noqa: E402
@@ -72,7 +75,7 @@ from transit_rules import (  # noqa: E402
     WINDOW,
 )
 from transit_sources import FLEX, SOURCE_ORDER  # noqa: E402
-from transit_stations import stations_now  # noqa: E402
+from transit_stations import stations_now, without_trains  # noqa: E402
 from transit_tables import (  # noqa: E402
     ELDERLY,
     ONE_PERSON,
@@ -315,6 +318,9 @@ class Built:
 
     cells: pd.DataFrame
     pairs: pd.DataFrame
+    empties: pd.DataFrame
+    empty_pairs: pd.DataFrame
+    closed: pd.DataFrame
     network: Network
     towns: pd.DataFrame
     feeds: pd.DataFrame
@@ -337,20 +343,32 @@ def build(folder: Path, allow_missing: bool = False) -> Built:
     cells = with_districts(with_trips(classify(cells, network, pairs), network, pairs))
     towns = town_table(cells, network, pairs)
     towns = towns.assign(few_stops=few_stops_towns(cells, towns["town"], read_stops_2010(NATIONAL_STOPS_2010_DIR), national, times.rows))
-    say(f"セル {len(cells):,}・まち {len(towns):,}")
+    empties, empty_pairs = reached_empty_cells(cells, stations[["x", "y"]].to_numpy(dtype=float), network)
+    say(f"セル {len(cells):,}（ほかに、人の住んでいない所 {len(empties):,}）・まち {len(towns):,}")
     feeds = feed_table(times.manifest, times.counted, times.repeated, times.every)
     result = meta(folder, feeds, times.rows, decided, national_summary(cells, towns, network))
-    return Built(cells, pairs, network, towns, feeds, times.rows.assign(key=network.timetable_keys), decided, overlap, result)
+    return Built(cells, pairs, empties, empty_pairs, without_trains(stations), network, towns, feeds, times.rows.assign(key=network.timetable_keys), decided, overlap, result)
+
+
+def only_line(cells: pd.DataFrame, codes: np.ndarray) -> np.ndarray:
+    """1 路線だけのセルの、路線の番号（ほかのセルは空）。"""
+    return np.where(cells["only"] >= 0, codes[cells["only"].to_numpy().clip(min=0)], "")
+
+
+def named_pairs(cells: pd.DataFrame, pairs: pd.DataFrame, codes: np.ndarray) -> pd.DataFrame:
+    """セル × 路線：セルの行・列、路線の番号、本数。"""
+    place = {name: cells[name].to_numpy()[pairs["cell"]] for name in ("row", "col")}
+    return pairs.assign(**place, line=codes[pairs["line_no"]])[["row", "col", "line", "weekday", "saturday", "sunday"]]
 
 
 def write_cells(out: Path, built: Built) -> None:
-    """セルの表（`line` は、1 路線だけのときの路線の番号）と、セル × 路線。"""
-    cells, codes = built.cells, built.network.lines["code"].to_numpy()
-    only = np.where(cells["only"] >= 0, codes[cells["only"].to_numpy().clip(min=0)], "")
-    kept = ["row", "col", "town", "district", "kind", "lines", "booked", "weekday", "saturday", "sunday"]
-    cells.assign(line=only)[[*kept, "line"]].to_parquet(out / "cells.parquet", index=False)
-    place = {name: cells[name].to_numpy()[built.pairs["cell"]] for name in ("row", "col")}
-    built.pairs.assign(**place, line=codes[built.pairs["line_no"]])[["row", "col", "line", "weekday", "saturday", "sunday"]].to_parquet(out / "cell_lines.parquet", index=False)
+    """人のいるセルと、人の住んでいないセルの表（`line` は、1 路線だけのときの路線の番号）と、それぞれのセル × 路線。"""
+    codes = built.network.lines["code"].to_numpy()
+    kept = ["row", "col", "town", "district", "kind", "lines", "booked", "weekday", "saturday", "sunday", "line"]
+    built.cells.assign(line=only_line(built.cells, codes))[kept].to_parquet(out / "cells.parquet", index=False)
+    named_pairs(built.cells, built.pairs, codes).to_parquet(out / "cell_lines.parquet", index=False)
+    built.empties.assign(line=only_line(built.empties, codes))[["row", "col", "kind", "lines", "booked", "line"]].to_parquet(out / "empty_cells.parquet", index=False)
+    named_pairs(built.empties, built.empty_pairs, codes).to_parquet(out / "empty_cell_lines.parquet", index=False)
 
 
 def write(out: Path, built: Built) -> None:
@@ -360,6 +378,7 @@ def write(out: Path, built: Built) -> None:
     rounded(built.towns).to_csv(out / "towns.csv", index=False)
     rounded(district_table(built.cells, built.network)).to_csv(out / "districts.csv", index=False)
     rounded(line_output(built.cells, built.network, built.pairs)).to_csv(out / "lines.csv", index=False)
+    built.closed.to_csv(out / "closed_stations.csv", index=False)
     built.feeds.to_csv(out / "feeds.csv", index=False)
     built.overlap.audit.to_csv(out / "audit_links.csv", index=False)
     unlisted_lines(built.decided).to_csv(out / "audit_lines.csv", index=False)

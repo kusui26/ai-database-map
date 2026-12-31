@@ -129,14 +129,17 @@ def few_stops_towns(cells: pd.DataFrame, towns: pd.Series, stops_2010: pd.DataFr
 
 
 def district_table(cells: pd.DataFrame, network: Network) -> pd.DataFrame:
-    """1 路線だけの場所の、地区 × 路線ごとに 1 行：人（年ごと・75 歳以上も）・洪水の想定区域の人・面積・本数。"""
+    """1 路線だけの場所の、地区 × 路線ごとに 1 行：人（年ごと・75 歳以上も）・洪水の想定区域の人・面積・本数・人がいちばん多いセル（`row`・`col`。
+    地図に地区の名前を置く所）。"""
     one = cells[cells["kind"] == "one"]
     one = one.assign(line=network.lines["code"].to_numpy()[one["only"]], flood_people=one[PEOPLE] * one["flood"], km2=one["area_m2"] / SQUARE_M_PER_KM2)
     grouped = one.groupby(["town", "district", "line"], sort=False)
     sums = {f"people_{year}": (people_column(year), "sum") for year in PEOPLE_YEARS} | {f"people75_{year}": (elderly_column(year), "sum") for year in PEOPLE_YEARS}
     table = grouped.agg(**sums, flood=("flood_people", "sum"), km2=("km2", "sum"), cells=("km2", "size"))
     trips = {day: grouped.apply(lambda part, day=day: weighted_median(part[day], part[PEOPLE]), include_groups=False) for day in ("weekday", "saturday", "sunday")}
-    return table.assign(**trips).reset_index().sort_values(["town", f"people_{BASE_YEAR}"], ascending=[True, False], kind="stable", ignore_index=True)
+    fullest = one.loc[grouped[PEOPLE].idxmax()].set_index(["town", "district", "line"])[["row", "col"]]
+    table = table.assign(**trips).join(fullest).reset_index()
+    return table.sort_values(["town", f"people_{BASE_YEAR}"], ascending=[True, False], kind="stable", ignore_index=True)
 
 
 # --- 路線 ------------------------------------------------------------------------------------------

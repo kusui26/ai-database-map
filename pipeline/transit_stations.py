@@ -56,6 +56,12 @@ def running(stations: pd.DataFrame, known: set[str], changed: pd.DataFrame) -> p
     return stations[stations["grp"].isin(kept)].reset_index(drop=True)
 
 
+def without_trains(now: pd.DataFrame) -> pd.DataFrame:
+    """駅の一覧のうち、いま列車の来ない駅（廃止された駅と、長くとまっている区間の駅）：grp・station_name。`now` はいま列車の来る駅。"""
+    stations = all_stations()
+    return stations.loc[~stations["grp"].isin(now["grp"]), ["grp", "station_name"]].reset_index(drop=True)
+
+
 def stations_now() -> tuple[pd.DataFrame, pd.DataFrame]:
     """いま列車の来る駅と、代わりのバスの乗り場（停留所 × 路線の表に足す形：x・y・name・operator・line・key・確かめた日・本数は空）。"""
     stations = all_stations()

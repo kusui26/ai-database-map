@@ -14,22 +14,26 @@ import { type TransitPlaces } from '@/shared/transit-map'
 
 /** 一覧に出すまちの数（駅と町丁目が下に隠れない数）。 */
 const LIMIT = 5
+/** 一覧の人口の単位（千人）。 */
+const PEOPLE_PER_THOUSAND = 1_000
 const NONE: readonly NamedMunicipality[] = []
 
 export function namedMunicipalities({ municipalities }: TransitPlaces): NamedMunicipality[] {
-  return Object.entries(municipalities).map(([code, [prefecture, name]]) => ({
+  return Object.entries(municipalities).map(([code, [prefecture, name, , , thousand]]) => ({
     code,
     name,
     label: `${prefecture}${name}`,
     prefecture,
+    people: thousand * PEOPLE_PER_THOUSAND,
   }))
 }
 
-/** 打った言葉に当たるまち（`active` でなければ、何も読まず、何も返さない）。 */
-export function useMunicipalities(query: string, active: boolean): readonly NamedMunicipality[] {
+/** まちの名前の一覧（`wanted` になったら読む。読めなければ、次に `query` が替わったときに読み直す）。 */
+function useAllMunicipalities(wanted: boolean, query: string): readonly NamedMunicipality[] {
   const [all, setAll] = useState(NONE)
+  const loaded = all !== NONE
   useEffect(() => {
-    if (!active) return
+    if (!wanted || loaded) return
     let stopped = false
     // ふだんの地図には要らないので、バスの画面で初めて読み込む。
     import('@/components/map/transitData')
@@ -41,7 +45,13 @@ export function useMunicipalities(query: string, active: boolean): readonly Name
     return () => {
       stopped = true
     }
-  }, [active])
+  }, [wanted, loaded, query])
+  return all
+}
+
+/** 打った言葉に当たるまち（`active` でなければ、何も読まず、何も返さない）。 */
+export function useMunicipalities(query: string, active: boolean): readonly NamedMunicipality[] {
+  const all = useAllMunicipalities(active, query)
   return useMemo(
     () => (active ? municipalitiesMatching(query, all).slice(0, LIMIT) : NONE),
     [query, active, all],

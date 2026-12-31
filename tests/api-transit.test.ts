@@ -3,7 +3,7 @@
  *
  * - 正しい入力 → 契約（`src/shared/transit.ts`）どおりの応答・1 時間キャッシュ（時刻表を取り直したら、その日のうちに替わる）
  * - 形の違う入力は 400（DB は引かない）・知らないコードと番号は 404・データが入っていなければ 404・DB の失敗は 502
- * - まちを名前で探す：近い順、同じならコードの順（人の数の順には並べない）
+ * - まちを名前で探す：近い順、同じなら大きな市から（1 路線だけの場所の人の数の順には並べない）
  * - どの応答にも、公共交通オープンデータセンターのデータを使うときの断り（提供元・取った日・正確さ・問い合わせ先）が付く
  * - 地区の一覧の CSV（2026-12-31・PR-3）
  */
@@ -48,12 +48,18 @@ const point = await import('@/app/api/transit/point/route')
 const sources = await import('@/app/api/transit/sources/route')
 const { clearMunicipalityCache, MUNICIPALITY_HITS_LIMIT } = await import('@/domain/transit/search')
 
-const listed = (code: string, prefecture: string, name: string, one = 100) => ({
+const listed = (
+  code: string,
+  prefecture: string,
+  name: string,
+  one = 100,
+  people: number = 1_000,
+) => ({
   code,
   name,
   label: `${prefecture}${name}`,
   prefecture,
-  people: 1_000,
+  people,
   one,
 })
 
@@ -248,13 +254,36 @@ describe('まちを名前で探す', () => {
     expect(await codes(q)).toEqual(expected)
   })
 
-  it('近い順（「市」などを省いてぴったり → 頭から → 途中）。同じならコードの順で、人の数の順ではない', async () => {
+  it('近い順（「市」などを省いてぴったり → 頭から → 途中）。同じ大きさならコードの順で、1 路線だけの人の数の順ではない', async () => {
     expect(await codes('府中')).toEqual(['13206', '34208', '34302'])
     expect(await codes('府中市')).toEqual(['13206', '34208'])
     expect(await codes('津市')).toEqual(['24201', '22212'])
     expect(await codes('津')).toEqual(['24201', '23208', '22212'])
     expect(await codes('北')).toEqual(['27127', '01101', '14109'])
     expect(await codes('高知')).toEqual(['39201', '39405'])
+  })
+
+  it('同じ近さなら、大きな市から。区は市の大きさで見て、区どうしはコードの順', async () => {
+    db.transitMunicipalityList.mockResolvedValue([
+      listed('02406', '青森県', '横浜町', 4_000, 4_300),
+      listed('14101', '神奈川県', '横浜市鶴見区', 0, 3_000),
+      listed('14102', '神奈川県', '横浜市神奈川区', 0, 2_000),
+      listed('13206', '東京都', '府中市', 0, 260_000),
+      listed('34208', '広島県', '府中市', 9_000, 36_000),
+      listed('34302', '広島県', '府中町', 9_000, 52_000),
+      listed('13102', '東京都', '中央区', 0, 180_000),
+      listed('01101', '北海道', '札幌市中央区', 0, 257_000),
+      listed('13117', '東京都', '北区', 0, 355_000),
+      listed('27127', '大阪府', '大阪市北区', 0, 140_000),
+      listed('14109', '神奈川県', '相模原市港北区', 0, 900_000),
+    ])
+    expect(await codes('横浜')).toEqual(['14101', '14102', '02406'])
+    expect(await codes('横浜町')).toEqual(['02406'])
+    expect(await codes('府中')).toEqual(['13206', '34302', '34208'])
+    // 名前ぴったりの中央区が、区の名前だけのものより先（人口は札幌市のほうが多い）
+    expect(await codes('中央区')).toEqual(['13102', '01101'])
+    // 区の名前ぴったりが、名前の途中に入っているだけのものより先（市の人口が少なくても）
+    expect(await codes('北区')).toEqual(['13117', '27127', '14109'])
   })
 
   it('人口と、1 路線だけの場所に住む人を添える', async () => {

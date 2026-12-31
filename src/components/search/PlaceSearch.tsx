@@ -9,7 +9,8 @@
  * - 地図の中心を添えて、近い町丁目から並べる（中心は打った時点の値。地図を動かしただけでは探し直さない）
  * - Enter は、打った言葉の答えの、いちばん上の行を開く（`useSelectedRow`・答えを待っているあいだの Enter は `useHeldEnter`）。
  *   矢印やマウスで選び直せばその行
- * - バスの画面（`/bus`）では、市区町村も探せる（押すと、そのまちのバスの地図を開く・`useMunicipalities.ts`・2026-12-31）
+ * - バスの画面（`/bus`）では、市区町村も探せる（押すと、そのまちのバスの地図を開く・`useMunicipalities.ts`・2026-12-31）。並べ方は
+ *   `placeRows.ts`
  * - 一覧は、欄に触れると出て（フォーカスが入る・打つ・押す）、Escape か、欄を離れると閉じる。駅を開いたあとも、続けて次の言葉を打てる
  *   （2026-12-26・`docs/261001_fix_user_feedback_ui.md` §6.9.5）
  */
@@ -26,17 +27,19 @@ import {
 } from '@/components/ui/command'
 import { useMapUrlState } from '@/components/map/useMapUrlState'
 import { useBusUrlState } from '@/components/transit/useBusUrlState'
+import { cn } from '@/lib/utils'
 import { primeTown } from '@/components/point/useTown'
 import { type NamedMunicipality } from '@/domain/transit/municipality-match'
 import { useMapStore } from '@/stores/mapStore'
 import { fetchPlaces } from './placeQuery'
 import {
-  firstRow,
-  municipalityRow,
+  groupsInOrder,
+  isMunicipalityValue,
   NO_ROWS,
+  type PlaceRow,
   type PlaceRows,
-  stationRow,
-  townRow,
+  rowValue,
+  settledMunicipalities,
 } from './placeRows'
 import { isListKey, useHeldEnter } from './useHeldEnter'
 import { useMunicipalities } from './useMunicipalities'
@@ -48,12 +51,9 @@ export const PLACE_SEARCH_LABEL_JA = '駅名・住所で検索'
 export const PLACE_SEARCH_PLACEHOLDER_JA = '駅名・住所で検索…'
 /** バスの画面では、市区町村も探せることを言う。 */
 export const BUS_SEARCH_PLACEHOLDER_JA = '市区町村・駅名・住所で検索…'
-/** まとまりの見出し。 */
-export const MUNICIPALITIES_HEADING_JA = '市区町村（バスの地図）'
-export const STATIONS_HEADING_JA = '駅'
-export const TOWNS_HEADING_JA = '住所（町丁目）'
-/** 見つからないとき。 */
+/** 見つからないとき（ふだんの地図・バスの画面）。 */
 export const PLACE_EMPTY_JA = '該当する駅・町丁目がありません'
+export const BUS_EMPTY_JA = '該当する市区町村・駅・町丁目がありません'
 /** 探せなかったとき（通信の失敗・時間切れ）。「該当なし」と言わない——無いのではなく、探せていない。 */
 export const PLACE_ERROR_JA = '検索できませんでした'
 
@@ -73,52 +73,37 @@ function SearchIcon() {
   )
 }
 
-/** 駅の 1 行。search_label（例「尼崎（阪神電気鉄道・兵庫県）」）で同名駅を区別。駅名を太字、括弧を淡色に。 */
-function StationItem({ station, onSelect }: { station: StationSummary; onSelect: () => void }) {
-  const searchLabel = station.searchLabel ?? `${station.stationName}（${station.prefecture}）`
-  const suffix = searchLabel.startsWith(station.stationName)
-    ? searchLabel.slice(station.stationName.length)
-    : ''
-  return (
-    <CommandItem value={stationRow(station)} onSelect={onSelect}>
-      <span className="min-w-0 flex-1 truncate">
-        <span className="font-medium text-slate-800">
-          {suffix ? station.stationName : searchLabel}
-        </span>
-        {suffix && <span className="text-slate-400">{suffix}</span>}
-      </span>
-    </CommandItem>
-  )
+/** 1 行の太い字（名前）と、淡い字（区別に添える所）。 */
+type RowText = { readonly name: string; readonly note: string }
+
+/** 駅の 1 行。search_label（例「尼崎（阪神電気鉄道・兵庫県）」）で同名駅を区別する。 */
+function stationText({ searchLabel, stationName, prefecture }: StationSummary): RowText {
+  const label = searchLabel ?? `${stationName}（${prefecture}）`
+  if (!label.startsWith(stationName)) return { name: label, note: '' }
+  return { name: stationName, note: label.slice(stationName.length) }
 }
 
-/** 市区町村の 1 行（バスの画面だけ）。 */
-function MunicipalityItem({
-  municipality,
-  onSelect,
-}: {
-  municipality: NamedMunicipality
-  onSelect: () => void
-}) {
-  return (
-    <CommandItem value={municipalityRow(municipality)} onSelect={onSelect}>
-      <span className="min-w-0 flex-1 truncate">
-        <span className="font-medium text-slate-800">{municipality.name}</span>
-        <span className="ml-1.5 text-slate-400">{municipality.prefecture}</span>
-      </span>
-    </CommandItem>
-  )
+function textOf(row: PlaceRow): RowText {
+  switch (row.kind) {
+    case 'municipality':
+      return { name: row.municipality.name, note: row.municipality.prefecture }
+    case 'station':
+      return stationText(row.station)
+    case 'town':
+      return { name: row.town.nameJa, note: `${row.town.prefectureJa}${row.town.municipalityJa}` }
+  }
 }
 
-/** 町丁目の 1 行（町丁目を太字、都道府県と市区町村を淡色に）。 */
-function TownItem({ town, onSelect }: { town: Town; onSelect: () => void }) {
+function PlaceItem({ row, onSelect }: { row: PlaceRow; onSelect: () => void }) {
+  const { name, note } = textOf(row)
   return (
-    <CommandItem value={townRow(town)} onSelect={onSelect}>
+    <CommandItem value={rowValue(row)} onSelect={onSelect}>
       <span className="min-w-0 flex-1 truncate">
-        <span className="font-medium text-slate-800">{town.nameJa}</span>
-        <span className="ml-1.5 text-slate-400">
-          {town.prefectureJa}
-          {town.municipalityJa}
-        </span>
+        <span className="font-medium text-slate-800">{name}</span>
+        {/* 駅の区別は「（…）」で始まるので、間を空けない。 */}
+        {note !== '' && (
+          <span className={cn('text-slate-400', row.kind !== 'station' && 'ml-1.5')}>{note}</span>
+        )}
       </span>
     </CommandItem>
   )
@@ -168,18 +153,33 @@ function usePlaceResults(query: string): PlaceResults {
   return { results, loading, failed }
 }
 
+/** 矢印やマウスで選び直した行（`rowValue`）と、そのときの言葉・答え。 */
+type Choice = { readonly query: string; readonly results: PlaceRows; readonly value: string }
+
 /**
- * 選ばれている行（強調して見せ、Enter で開く）。**新しい答えが届くたびに、いちばん上の行へ戻す**——cmdk に任せると、前の答えの行を
+ * 選ばれている行（強調して見せ、Enter で開く）。**選び直していなければ、いつもいちばん上の行**——cmdk に任せると、前の答えの行を
  * 選んだままになる。「船」（先頭は西船橋）に続けて「橋」と打つと、先頭は船橋なのに Enter で西船橋が開く。「立」（先頭は立川）に続けて
  * 「石」と打つと、選んでいた行が消えて Enter で何も開かない。
+ *
+ * 選び直した行は、言葉が替わるか、駅と町丁目の新しい答えが届くまで（待っているあいだの駅と町丁目は、前の言葉の答えなので）。
+ * 市区町村の行は、打った言葉のものがすぐ出るので、駅の答えが届いても選んだままにする。
  */
 function useSelectedRow(
+  query: string,
   results: PlaceRows,
-  first: string,
-): readonly [string, (row: string) => void] {
-  const [selected, setSelected] = useState('')
-  useEffect(() => setSelected(first), [results, first])
-  return [selected, setSelected]
+  values: readonly string[],
+): readonly [string, (value: string) => void] {
+  const [choice, setChoice] = useState<Choice | null>(null)
+  const first = values[0] ?? ''
+  const stands =
+    choice !== null &&
+    choice.query === query &&
+    (choice.results === results || isMunicipalityValue(choice.value)) &&
+    values.includes(choice.value)
+  // cmdk は、一覧が替わったときに自分で先頭の行を選んで知らせてくる。それは、選び直したことにしない。
+  const choose = (value: string): void =>
+    setChoice(value === first ? null : { query, results, value })
+  return [stands ? choice.value : first, choose]
 }
 
 export function PlaceSearch() {
@@ -188,9 +188,12 @@ export function PlaceSearch() {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const { results, loading, failed } = usePlaceResults(query)
-  const municipalities = useMunicipalities(query, busOpen)
-  const first = firstRow(results, municipalities)
-  const [selected, setSelected] = useSelectedRow(results, first)
+  const matching = useMunicipalities(query, busOpen)
+  const municipalities = settledMunicipalities(query, matching, loading)
+  const groups = groupsInOrder(query, results, municipalities)
+  const [first] = groups.flatMap(({ rows }) => rows)
+  const values = groups.flatMap(({ rows }) => rows.map(rowValue))
+  const [selected, setSelected] = useSelectedRow(query, results, values)
 
   // フォーカスが入ったときだけ開くのでは足りない：Enter で駅を開いたあとも、Escape で閉じたあとも、フォーカスは欄に残っている。
   const openList = (): void => setOpen(true)
@@ -215,22 +218,22 @@ export function PlaceSearch() {
     openMunicipality(code)
     setQuery('')
   }
-  const openFirst = (): void => {
-    const [municipality] = municipalities
-    const [station] = results.stations
-    const [town] = results.towns
-    if (municipality !== undefined) openTownMap(municipality)
-    else if (station !== undefined) openStation(station)
-    else if (town !== undefined) openTown(town)
+  const openRow = (row: PlaceRow): void => {
+    if (row.kind === 'municipality') openTownMap(row.municipality)
+    else if (row.kind === 'station') openStation(row.station)
+    else openTown(row.town)
   }
   const { holdEnter, dropEnter } = useHeldEnter({
     query,
     waiting: loading,
-    rowChosen: selected !== first,
-    openFirst,
+    rowChosen: selected !== (values[0] ?? ''),
+    openFirst: () => {
+      if (first !== undefined) openRow(first)
+    },
   })
   const showList = open && query.trim() !== ''
-  const empty = first === ''
+  const empty = first === undefined
+  const emptyJa = busOpen ? BUS_EMPTY_JA : PLACE_EMPTY_JA
 
   return (
     <div className="relative w-full">
@@ -269,38 +272,16 @@ export function PlaceSearch() {
               )}
               {!loading && empty && (
                 <div className="py-6 text-center text-sm text-slate-400">
-                  {failed ? PLACE_ERROR_JA : PLACE_EMPTY_JA}
+                  {failed ? PLACE_ERROR_JA : emptyJa}
                 </div>
               )}
-              {municipalities.length > 0 && (
-                <CommandGroup heading={MUNICIPALITIES_HEADING_JA}>
-                  {municipalities.map((municipality) => (
-                    <MunicipalityItem
-                      key={municipality.code}
-                      municipality={municipality}
-                      onSelect={() => openTownMap(municipality)}
-                    />
+              {groups.map(({ headingJa, rows }) => (
+                <CommandGroup key={headingJa} heading={headingJa}>
+                  {rows.map((row) => (
+                    <PlaceItem key={rowValue(row)} row={row} onSelect={() => openRow(row)} />
                   ))}
                 </CommandGroup>
-              )}
-              {results.stations.length > 0 && (
-                <CommandGroup heading={STATIONS_HEADING_JA}>
-                  {results.stations.map((station) => (
-                    <StationItem
-                      key={station.grp}
-                      station={station}
-                      onSelect={() => openStation(station)}
-                    />
-                  ))}
-                </CommandGroup>
-              )}
-              {results.towns.length > 0 && (
-                <CommandGroup heading={TOWNS_HEADING_JA}>
-                  {results.towns.map((town) => (
-                    <TownItem key={town.code} town={town} onSelect={() => openTown(town)} />
-                  ))}
-                </CommandGroup>
-              )}
+              ))}
             </CommandList>
           </div>
         )}

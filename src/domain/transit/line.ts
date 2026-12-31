@@ -17,7 +17,13 @@ import { lineRefOf, shortLineNameJa } from './lines'
 import { NATIONAL_LINES_NOTE_JA, PEOPLE_NOTE_JA, PROJECTION_NOTE_JA, WALK_NOTE_JA } from './notes'
 import { hoursJa, peopleJa, peopleOf } from './numbers'
 import { allKeysOf, yearRowOf, yearsOf } from './one-line'
-import { COUNTING_SOURCES, DISTRICTS_SOURCE, FLOOD_SOURCE, PEOPLE_SOURCE } from './sources'
+import {
+  COUNTING_SOURCES,
+  DISTRICTS_SOURCE,
+  FLOOD_SOURCE,
+  odptNoticesJa,
+  PEOPLE_SOURCE,
+} from './sources'
 
 function onlyThisOf(row: TransitLineRow): TransitLine['onlyThis'] {
   const now = yearRowOf(row.onlyByYear, TRANSIT_BASE_YEAR)
@@ -100,6 +106,7 @@ export function lineOf(row: TransitLineRow): TransitLine {
     timetablesTakenOn: row.takenOn,
     summaryJa: lineSentences(row, onlyThis),
     notesJa: notesOf(row),
+    noticesJa: odptNoticesJa(row.takenOn),
     sources: [...LINE_SOURCES],
     stops: row.stops,
     weekdaysRunning: row.days,

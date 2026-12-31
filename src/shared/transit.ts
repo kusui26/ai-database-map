@@ -11,6 +11,7 @@
  */
 
 import { z } from 'zod'
+import { MUNICIPALITY_CODE_PATTERN, TRANSIT_LINE_ID_PATTERN } from './transit-codes'
 
 // --- 決まり ------------------------------------------------------------------------------
 
@@ -24,42 +25,48 @@ export const TRANSIT_FUTURE_YEAR = 2050
 export const STATION_WALK_M = 1000
 export const STOP_WALK_M = 500
 
-/** 市区町村のコード（5 桁・政令指定都市は区）。 */
-export const MUNICIPALITY_CODE_PATTERN = /^\d{5}$/
-/** 路線の番号（「事業者｜路線名」から作る 10 桁の 16 進。時刻表を取り直しても、名前が同じなら変わらない）。 */
-export const TRANSIT_LINE_ID_PATTERN = /^[0-9a-f]{10}$/
-
 /** 歩いて行ける公共交通の分け方。上から順に見て、はじめに当てはまったもの。 */
 export const transitClassIdSchema = z.enum(['rail', 'many', 'booked', 'one', 'none'])
 export type TransitClassId = z.infer<typeof transitClassIdSchema>
 
 export type TransitClass = {
   readonly id: TransitClassId
-  /** 短い名前（凡例・内訳の帯）。 */
+  /** 名前（内訳の帯）。 */
   readonly labelJa: string
+  /** 地図の上の、狭い凡例に書く短い名前。 */
+  readonly shortJa: string
   /** 決まり（1 文）。 */
   readonly descriptionJa: string
   /** 地図と帯の色。 */
   readonly color: string
 }
 
-/** 5 つの分け方（名前・決まり・色の単一の真実）。並びは判定の順。 */
+/**
+ * 5 つの分け方（名前・決まり・色の単一の真実）。並びは判定の順。
+ *
+ * 色は、青の仲間が「選べる足がある」（駅の近く・2 路線以上）、オレンジの仲間が「1 路線だけか、予約制」、灰色が「見つからない」。どの組も、
+ * 地図に重ねた色の差が、1 型・2 型・3 型の色覚でも 10 以上（OKLab・×100）。駅の近くを薄い灰色にしていたときは、見た人が 2 人とも
+ * 「見つからない」の灰色と見分けられなかった（2026-12-31）。
+ */
 export const TRANSIT_CLASSES: readonly TransitClass[] = [
   {
     id: 'rail',
     labelJa: '駅の近く',
+    shortJa: '駅の近く',
     descriptionJa: 'いま列車の来る駅まで 1km 以内。',
-    color: '#e2e8f0',
+    color: '#b9d3f4',
   },
   {
     id: 'many',
     labelJa: 'バスが 2 路線以上',
+    shortJa: '2 路線以上',
     descriptionJa: '駅は 1km より遠く、500m 以内に来る定時のバスが 2 路線以上。',
     color: '#257de0',
   },
   {
     id: 'booked',
-    labelJa: '予約制の交通か船がある',
+    labelJa: '予約制の乗り物か定期船がある',
+    shortJa: '予約制か定期船',
     descriptionJa:
       '駅は 1km より遠く、定時のバスは 1 路線か 0 で、1km 以内に予約制の交通の乗り場か船の港がある（公開データで分かるもの）。',
     color: '#f9b893',
@@ -67,15 +74,17 @@ export const TRANSIT_CLASSES: readonly TransitClass[] = [
   {
     id: 'one',
     labelJa: 'バスが 1 路線だけ',
+    shortJa: '1 路線だけ',
     descriptionJa: '駅は 1km より遠く、500m 以内に来る定時のバスが 1 路線だけ。',
     color: '#f47230',
   },
   {
     id: 'none',
     labelJa: '歩いて行けるバス停が見つからない',
+    shortJa: '見つからない',
     descriptionJa:
       '駅は 1km より遠く、500m 以内にバス停が見つからない（公開データに載っていないバスがあるかもしれない）。',
-    color: '#94a3b8',
+    color: '#78716c',
   },
 ]
 
@@ -101,6 +110,7 @@ export type TransitPeople = z.infer<typeof transitPeopleSchema>
 export const transitClassPeopleSchema = transitPeopleSchema.extend({
   id: transitClassIdSchema,
   labelJa: z.string(),
+  shortJa: z.string(),
   descriptionJa: z.string(),
   color: z.string(),
 })
@@ -167,6 +177,8 @@ const transitCommon = {
   summaryJa: z.array(z.string()),
   /** 読むときの注意（数え方・限界）。 */
   notesJa: z.array(z.string()),
+  /** 公共交通オープンデータセンターのデータを使うときに、見る人へ知らせること（提供元・取った日・正確さ・問い合わせ先）。 */
+  noticesJa: z.array(z.string()),
   sources: z.array(transitSourceRefSchema),
 } as const
 
@@ -189,6 +201,8 @@ export const transitOneLineSchema = transitPeopleSchema.extend({
       noSaturday: transitPeopleSchema,
       noSunday: transitPeopleSchema,
       textJa: z.string(),
+      /** 札の 1 行：「その 1 路線は、平日に片道 7 本ほど。日曜に 1 本も来ない所に住む人が 31%（時刻表のある所）。」 */
+      shortJa: z.string(),
     })
     .nullable(),
 })
@@ -399,6 +413,7 @@ export const transitPointSchema = z.object({
   class: z.object({
     id: transitClassIdSchema,
     labelJa: z.string(),
+    shortJa: z.string(),
     descriptionJa: z.string(),
     color: z.string(),
   }),

@@ -1,6 +1,5 @@
-import { loadTransitMunicipality } from '@/domain/transit/municipality'
-import { BadRequestError, CACHE, handle, json, NotFoundError } from '@/lib/http'
-import { MUNICIPALITY_CODE_PATTERN } from '@/shared/transit'
+import { CACHE, handle, json } from '@/lib/http'
+import { municipalityAt } from './municipality'
 
 export const runtime = 'nodejs'
 
@@ -14,17 +13,5 @@ export function GET(
   _request: Request,
   context: { params: Promise<{ code: string }> },
 ): Promise<Response> {
-  return handle(async () => {
-    const { code } = await context.params
-    if (!MUNICIPALITY_CODE_PATTERN.test(code)) {
-      throw new BadRequestError('市区町村のコードは 5 桁の数字です（例 39209 土佐清水市）。')
-    }
-    const municipality = await loadTransitMunicipality(code)
-    if (municipality === null) {
-      throw new NotFoundError(
-        `市区町村が見つかりません: ${code}（政令指定都市は区ごとのコード。例 14109 横浜市港北区）`,
-      )
-    }
-    return json(municipality, CACHE.hour)
-  })
+  return handle(async () => json(await municipalityAt((await context.params).code), CACHE.hour))
 }

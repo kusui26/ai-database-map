@@ -9,6 +9,7 @@
  */
 
 import { type StationListItem } from '@/shared/api'
+import { csvLine } from '@/shared/csv'
 import { type DatasetColumnRole } from './columns'
 
 export type DatasetShape = 'wide' | 'long'
@@ -59,11 +60,6 @@ export function datasetIdColumns(shape: DatasetShape): readonly string[] {
  * （順序尺度の文字列・260903 PR-6）も同じ地図で運ぶため、値は number | string）。
  */
 export type DatasetValues = Readonly<Record<string, Readonly<Record<string, number | string>>>>
-
-/** RFC 4180 のフィールド引用。 */
-function csvField(raw: string): string {
-  return /[",\n\r]/.test(raw) ? `"${raw.replaceAll('"', '""')}"` : raw
-}
 
 /** セル値（欠損：値列＝空欄・フラグ列＝0）。undefined を返したら「行ごと出さない」（long）。 */
 function cellFor(column: DatasetCsvColumn, value: number | string | undefined): string | undefined {
@@ -134,7 +130,7 @@ export function buildDatasetCsv(
   columns: readonly DatasetCsvColumn[],
   shape: DatasetShape,
 ): string {
-  const lines = tableFor(stations, values, columns, shape).map((row) => row.map(csvField).join(','))
+  const lines = tableFor(stations, values, columns, shape).map(csvLine)
   lines.push('') // 末尾改行
   return lines.join('\n')
 }

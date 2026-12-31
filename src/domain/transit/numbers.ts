@@ -10,7 +10,8 @@ import { type TransitPeople, type TransitTrips } from '@/shared/transit'
 
 const MAN = 10_000
 const PERCENT = 100
-const WEEKDAYS = 5
+/** 平日の日数。 */
+export const WEEKDAYS = 5
 const HOURS_PER_DAY = 24
 /** 割合の数（0〜1）の小数の桁。 */
 const SHARE_DECIMALS = 4

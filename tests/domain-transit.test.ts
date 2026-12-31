@@ -278,6 +278,34 @@ describe('まち', () => {
       expect(trips?.textJa).toContain('日曜に 1 本も来ない所に住む人は 25% です')
     })
 
+    it('札の 1 行：日曜は「来る」「来ない」「来ない所の人の割合」の 3 とおり。時刻表が一部だけなら、そう添える', () => {
+      const shortOf = (over: Parameters<typeof townRow>[0]) =>
+        municipalityOf(townRow(over)).oneLine.trips?.shortJa
+      const people = 1_303
+      const known = { oneTimed: people, oneWeekday: 5 }
+      expect(shortOf({ ...known, oneNoSunday: 0 })).toBe(
+        'その 1 路線は、平日に片道 5 本ほど。日曜も来ます。',
+      )
+      expect(shortOf({ ...known, oneNoSunday: people })).toBe(
+        'その 1 路線は、平日に片道 5 本ほど。日曜は来ません。',
+      )
+      expect(shortOf({ ...known, oneNoSunday: people / 4 })).toBe(
+        'その 1 路線は、平日に片道 5 本ほど。日曜に 1 本も来ない所に住む人が 25%。',
+      )
+      expect(shortOf({ oneTimed: 1_000, oneWeekday: 7, oneNoSunday: 310 })).toBe(
+        'その 1 路線は、平日に片道 7 本ほど。日曜に 1 本も来ない所に住む人が 31%（時刻表のある所）。',
+      )
+    })
+
+    it('毎日は来ない所がまん中のまちは「0.4 本」と書かず、月〜金の合計で言う。割り切れない本数は平均と断る', () => {
+      const tripsOf = (oneWeekday: number) => municipalityOf(townRow({ oneWeekday })).oneLine.trips
+      expect(tripsOf(0.4)?.shortJa).toContain('その 1 路線は、平日に月〜金の合計で片道 2 本ほど。')
+      expect(tripsOf(0.4)?.textJa).toContain('平日に来るバスは月〜金の合計で片道 2 本ほどです')
+      expect(tripsOf(0.8)?.shortJa).toContain('月〜金の合計で片道 4 本ほど')
+      expect(tripsOf(1)?.shortJa).toContain('その 1 路線は、平日に片道 1 本ほど')
+      expect(tripsOf(2.4)?.shortJa).toContain('1 日平均で片道 2.4 本ほど')
+    })
+
     it('時刻表のある所が無ければ null（0 本とは言わない）', () => {
       const row = townRow({
         oneTimed: 0,
@@ -338,7 +366,7 @@ describe('まち', () => {
         byClass: { rail: 21_211, many: 0, booked: 22_843, one: 0, none: 2 },
       })
       expect(municipalityOf(row).summaryJa[1]).toBe(
-        '予約制の交通か船がある場所に、22,843 人が住んでいます（人口の 52%）。',
+        '予約制の乗り物か定期船がある場所に、22,843 人が住んでいます（人口の 52%）。',
       )
     })
   })

@@ -23,7 +23,13 @@ import {
 } from './notes'
 import { aboutPeopleJa, afterShare, peopleOf, percentJa } from './numbers'
 import { classPeopleOf, oneLineOf } from './one-line'
-import { COUNTING_SOURCES, FLOOD_SOURCE, PAST_SOURCE, PEOPLE_SOURCE } from './sources'
+import {
+  COUNTING_SOURCES,
+  FLOOD_SOURCE,
+  odptNoticesJa,
+  PAST_SOURCE,
+  PEOPLE_SOURCE,
+} from './sources'
 
 type National = TransitOverviewRow['meta']['national']
 
@@ -144,6 +150,7 @@ export function nationOf(row: TransitOverviewRow): TransitNation {
     timetablesTakenOn: row.takenOn,
     summaryJa: summaryOf(oneLine),
     notesJa: notesOf(oneLine),
+    noticesJa: odptNoticesJa(row.takenOn),
     sources: [...COUNTING_SOURCES, PEOPLE_SOURCE, FLOOD_SOURCE, PAST_SOURCE],
     population: Math.round(national.people),
     populationJa: aboutPeopleJa(national.people),

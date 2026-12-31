@@ -11,7 +11,8 @@
  *   `originSheetPeekPx`）
  */
 
-import { useRef, useState, type PointerEvent } from 'react'
+import { useState } from 'react'
+import { useSheetGesture } from '@/hooks/useSheetGesture'
 import {
   ORIGIN_CARD_WIDTH_PX,
   ORIGIN_SHEET_PEEK_MAX_PX,
@@ -31,8 +32,6 @@ const SHEET_PEEK_ROWS = 2
 const SHEET_EXPANDED_RATIO = 0.75
 /** 畳んだ引き出しの高さ（地図を寄せるときに避ける高さと同じ・`originSheetPeekPx`）。 */
 const SHEET_PEEK_HEIGHT = `min(${ORIGIN_SHEET_PEEK_MAX_PX}px, ${POINT_SHEET_HEIGHT_RATIO * 100}dvh)`
-/** 引いたとみなす指の動き（px）。これより小さければ「押した」。 */
-const SWIPE_THRESHOLD_PX = 24
 
 /** 広い画面の札（右下）。 */
 export function OriginPanel({
@@ -64,32 +63,6 @@ export function OriginPanel({
       />
     </section>
   )
-}
-
-/** 引き出しのつまみ（押す・上下に引く）。押したのか引いたのかは、指の動きの大きさで分ける。 */
-function useSheetGesture(expanded: boolean, setExpanded: (next: boolean) => void) {
-  const startY = useRef<number | null>(null)
-  const swiped = useRef(false)
-  return {
-    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
-      startY.current = event.clientY
-      swiped.current = false
-    },
-    onPointerUp: (event: PointerEvent<HTMLButtonElement>) => {
-      const dy = startY.current === null ? 0 : event.clientY - startY.current
-      startY.current = null
-      if (Math.abs(dy) < SWIPE_THRESHOLD_PX) return
-      swiped.current = true
-      setExpanded(dy < 0)
-    },
-    onClick: () => {
-      if (swiped.current) {
-        swiped.current = false
-        return
-      }
-      setExpanded(!expanded)
-    },
-  }
 }
 
 /** 携帯の引き出し（地図の下）。 */

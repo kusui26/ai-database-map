@@ -10,6 +10,8 @@ import { HazardControl } from './hazard/HazardControl'
 import { RadiusControl } from './RadiusControl'
 import { PlaceSearch } from './search/PlaceSearch'
 import { SparkleIcon } from './chat/SparkleIcon'
+import { useBusScreen } from './transit/useBusScreen'
+import { useBusUrlState } from './transit/useBusUrlState'
 
 // About は初回オープンまで読み込まない（初期バンドルから外す）。
 // `loading` を渡して自前の Suspense 境界を作る。渡さないと初回の取得中に
@@ -85,6 +87,11 @@ export function AppHeader() {
   const aboutSeen = useUiStore((state) => state.aboutSeen)
   const openAbout = useUiStore((state) => state.openAbout)
   const setAboutOpen = useUiStore((state) => state.setAboutOpen)
+  // 半径は駅か地点のまわりの範囲。バスの画面では、駅か地点を選ぶか駅の色分けを出すまで使わないので出さない（携帯は 1 段に収まり、
+  // 地図が広くなる）。
+  const { active: busOpen } = useBusUrlState()
+  const { selecting, resting } = useBusScreen()
+  const showRadius = !busOpen || selecting || resting
   return (
     // z-30＝浮遊パネル（z-20）より前。駅名検索の候補がチャット/駅詳細に隠れないようにする
     // （重なり順の一覧は `MapShell.tsx`）。
@@ -92,7 +99,12 @@ export function AppHeader() {
     <header data-map-header className="pointer-events-none absolute inset-x-0 top-0 z-30 p-3">
       {/* 警戒バナーはヘッダの**一番上**。平時は何も描かない（§7.4）。 */}
       <HazardAlertBanner />
-      <div className="pointer-events-auto flex flex-col gap-2 sm:flex-row sm:items-start">
+      <div
+        className={cn(
+          'pointer-events-auto flex gap-2 sm:flex-row sm:items-start',
+          showRadius ? 'flex-col' : 'flex-row',
+        )}
+      >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <div className="flex shrink-0 items-center gap-2 rounded-xl bg-white/90 px-3 py-2.5 shadow-lg ring-1 ring-slate-200 backdrop-blur">
             <span className="size-2 rounded-full bg-indigo-600" aria-hidden />
@@ -114,9 +126,11 @@ export function AppHeader() {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2 sm:ml-auto">
-          <div className="overflow-x-auto">
-            <RadiusControl />
-          </div>
+          {showRadius && (
+            <div className="overflow-x-auto">
+              <RadiusControl />
+            </div>
+          )}
           {/* 災害レイヤ。ドロワーは header（position: absolute）の直下に開くので、
               ボタンがここにある限りブレークポイントごとの位置指定が要らない。 */}
           <HazardControl />

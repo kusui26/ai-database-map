@@ -11,6 +11,7 @@
   8. 分け方とまとめ（`transit_cells.py`・`transit_tables.py`・`build_transit.py`）：1km と 500m の境目・5 つの分け方・本数・合計・まん中の値
   9. 昔との比べ（`transit_since_2010.py`・`transit_since_2023.py`・`backtest_transit.py`）：1 路線だけの選び方・土日・減った人と無くなった人
  10. DB へ（`transit_cells.py`・`transit_official.py`・`transit_db_tables.py`）：人の住んでいないセル・国の一覧表の読み方と検算・来る路線の配列・入れる前の確かめ
+ 11. 全国の地図へ（`transit_squares.py`）：四角の割合とまち・まちの名前の置き場所・書き出す前の確かめ
 
     python3 pipeline/transit_test.py
 """
@@ -18,6 +19,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import ssl
 import sys
@@ -50,6 +52,7 @@ import transit_places as places  # noqa: E402
 import transit_since_2010 as since_2010  # noqa: E402
 import transit_since_2023 as since_2023  # noqa: E402
 import transit_sources as sources  # noqa: E402
+import transit_squares as squares_map  # noqa: E402
 import transit_stations as stations  # noqa: E402
 import transit_tables as tables  # noqa: E402
 from block_cells import KEY_STRIDE, keys_of, rows_cols  # noqa: E402
@@ -1171,13 +1174,42 @@ def check_db_problems(checks: Checks, out: db_tables.Outputs, made: Mapping[str,
     checks.add("重なっている" in raises(lambda: db_tables.line_numbers(pd.DataFrame({"id": ["a", "a"]})), ValueError), "路線の id が重なれば止まる")
 
 
+def square_cells(rows: Sequence[tuple[int, int, str, str, float]]) -> pd.DataFrame:
+    """（行, 列, まち, 分け方, 人）→ 四角にまとめる前の表。"""
+    cells = pd.DataFrame(rows, columns=["row", "col", "town", "kind", "people"])
+    return cells.assign(one=cells["people"].where(cells["kind"] == "one", 0.0))
+
+
+def check_squares(checks: Checks) -> None:
+    """全国の地図の四角（`transit_squares.py`）。"""
+    cells = square_cells([
+        (0, 0, "02201", "many", 70.0), (0, 19, "02201", "one", 30.0), (19, 19, "01101", "one", 100.0),  # 1 つ目の四角：200 人のうち 130 人・まちは同数
+        (20, 0, "02201", "many", 0.7), (39, 19, "02201", "one", 0.3),  # 2 つ目：ちょうど 30%（浮動小数点では 29.999…）
+        (20, 20, "01101", "none", 100.0), (21, 21, "02201", "one", 59.9), (22, 22, "02201", "rail", 0.1),  # 3 つ目：37.4%。人の多いまちは 01101
+        (40, 0, "02201", "rail", 5.0),
+        (40, 20, "02201", "rail", 99.5), (41, 21, "02201", "one", 0.5),  # 5 つ目：0.5%（いるのに 0% と書かない）
+    ])
+    table = squares_map.squares(cells, 20)
+    checks.equal(table[["y", "x", "percent", "town"]].values.tolist(), [[0, 0, 65, "01101"], [1, 0, 30, "02201"], [1, 1, 37, "01101"], [2, 0, 0, "02201"], [2, 1, 0.5, "02201"]], "四角：割合は切り捨て・ちょうどの割合は下がらない・1% に届かない割合は 0.5・まちは人の多いほう（同じなら小さいコード）")
+    checks.add(abs(table["people"].sum() - cells["people"].sum()) < 1e-9 and abs(table["one"].sum() - cells["one"].sum()) < 1e-9, "四角：人の和が変わらない")
+    checks.equal(json.dumps(squares_map.squares_json(table, 20, "2026-12-27")["municipalities"]), json.dumps({"01101": [0, 0, 65, 1, 1, 37], "02201": [1, 0, 30, 2, 0, 0, 2, 1, 0.5]}), "四角：まちごとに [行, 列, 割合] を並べる（整数に小数点を付けない）")
+    checks.equal([squares_map.squares_json(table, 20, "2026-12-27")[key] for key in ("takenOn", "cellsPerSide")], ["2026-12-27", 20], "四角：時刻表を取った日と、四角の大きさ")
+    spread = square_cells([(0, 0, "a", "many", 10.0), (0, 2, "a", "one", 30.0), (100, 100, "a", "many", 39.0), (0, 1, "b", "many", 1000.0)])
+    points = squares_map.label_points(spread)
+    checks.equal([round(float(points.at["a", "lon"]), 4), round(float(points.at["a", "lat"]), 4), int(points.at["b", "thousand"])], [round(100 + 2.0 / 320, 4), round(0.5 / 480, 4), 1], "まちの名前：人のいちばん多い四角の、住む人の重心（離れた集落に引っぱられない）・人口は千人")
+    national = {"people": float(cells["people"].sum()), "one": float(cells["one"].sum())}
+    checks.equal(squares_map.problems_of(cells, {20: table}, national, {"01101", "02201"}), [], "四角の確かめ：合っていれば通る")
+    checks.add(any("1 路線だけの人" in problem for problem in squares_map.problems_of(cells, {20: table}, {**national, "one": national["one"] + 1}, {"01101", "02201"})), "四角の確かめ：全国の値と違えば見つける")
+    checks.add(any("まちの表" in problem for problem in squares_map.problems_of(cells, {20: table}, national, {"01101"})), "四角の確かめ：まちが足りなければ見つける")
+
+
 def main() -> int:
     checks = Checks()
     for check in (check_companies, check_line_names, check_versions, check_repository, check_licenses, check_fetch, check_tables, check_calendar, check_days, check_one_way, check_direction,
                   check_trips, check_doubles, check_stop_names, check_booked, check_long_haul, check_variants, check_links, check_same_companies, check_listed_twice, check_merged,
                   check_national_rows, check_decisions, check_checked_days, check_stopped,
                   check_audit, check_checked_lines, check_repeated, check_network, check_apart, check_stations, check_classes, check_summary, check_build, check_since_2010, check_since_2023,
-                  check_shares, check_empty_cells, check_official_list, check_db_tables):
+                  check_shares, check_empty_cells, check_official_list, check_db_tables, check_squares):
         check(checks)
     print(f"\n{checks.total - checks.failed}/{checks.total} PASS")
     return 1 if checks.failed else 0

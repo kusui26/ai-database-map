@@ -36,6 +36,7 @@ import {
   COUNTING_SOURCES,
   DISTRICTS_SOURCE,
   FLOOD_SOURCE,
+  odptNoticesJa,
   OFFICIAL_LIST_SOURCE,
   PEOPLE_SOURCE,
   STOPS_2010_SOURCE,
@@ -103,7 +104,7 @@ function zeroSentences(row: TransitMunicipalityRow): string[] {
       ]
     : [
         none,
-        `予約制の交通か船がある場所に、${peopleJa(booked)}が住んでいます（人口の ${shareJa(booked, row.people)}）。`,
+        `予約制の乗り物か定期船がある場所に、${peopleJa(booked)}が住んでいます（人口の ${shareJa(booked, row.people)}）。`,
       ]
 }
 
@@ -212,6 +213,7 @@ export function municipalityOf(row: TransitMunicipalityRow): TransitMunicipality
     timetablesTakenOn: row.takenOn,
     summaryJa: municipalitySentences(row, oneLine, districts),
     notesJa: notesOf(row),
+    noticesJa: odptNoticesJa(row.takenOn),
     sources: sourcesOf(row),
     oneLine,
     zeroReason: row.zero,

@@ -37,17 +37,18 @@ export type CameraMap = {
   ): unknown
 }
 
-/** 範囲 [[西, 南], [東, 北]] へ、開いているパネルを避けて寄せる。 */
+/** 範囲 [[西, 南], [東, 北]] へ、開いているパネルを避けて寄せる（`durationMs` が 0 なら、動かさずにすぐ）。 */
 export function fitBoundsInView(
   map: CameraMap,
   bounds: maplibregl.LngLatBoundsLike,
   padding: maplibregl.PaddingOptions,
   maxZoom: number,
+  durationMs: number = FIT_DURATION_MS,
 ): void {
   const { clientWidth, clientHeight } = map.getContainer()
   const center = map.unproject([clientWidth / 2, clientHeight / 2])
   map.jumpTo({ center, padding: NO_PADDING })
-  map.fitBounds(bounds, { padding, maxZoom, duration: FIT_DURATION_MS })
+  map.fitBounds(bounds, { padding, maxZoom, duration: durationMs })
 }
 
 /** 最後に色分けへ寄せたときの条件（エリアと、そのときエリアの図の列を開いていたか・2026-10-15 B5e）。 */

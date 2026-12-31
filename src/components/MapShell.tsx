@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { useChatStore } from '@/stores/chatStore'
 import { useGeoStore } from '@/stores/geoStore'
+import { useMapStore } from '@/stores/mapStore'
 import { useCurrentPosition } from '@/hooks/useCurrentPosition'
 import { useOfflineHazardCache } from '@/hooks/useOfflineHazardCache'
 import { useMapUrlState } from './map/useMapUrlState'
@@ -14,6 +15,7 @@ import { useAlertTarget, useHazardAlerts } from './hazard/useHazardAlerts'
 import { useWarningMode } from './hazard/useWarningMode'
 import { useTryLink } from './chat/useTryLink'
 import { GuideHint } from './guide/GuideHint'
+import { useBusUrlState } from './transit/useBusUrlState'
 import { isWarningMode } from '@/domain/hazard/warning-mode'
 import { AppHeader } from './AppHeader'
 import { Fab } from './Fab'
@@ -63,13 +65,17 @@ const ColoringHost = dynamic(
   { ssr: false },
 )
 
-/** アプリシェル：全面地図＋浮遊ヘッダ（ロゴ・検索・半径・✦AI）＋左下 FAB＋左チャット＋キャンバス。 */
-export function MapShell() {
+/**
+ * アプリシェル：全面地図＋浮遊ヘッダ（ロゴ・検索・半径・✦AI）＋左下 FAB＋左チャット＋キャンバス。
+ * `children` は、ページごとに足すもの（バスの画面 `/bus` の札と取得・2026-12-31）。ふだんの地図（`/`）は何も渡さない。
+ */
+export function MapShell({ children }: { children?: ReactNode }) {
   const chatOpen = useChatStore((state) => state.open)
   const setChatOpen = useChatStore((state) => state.setOpen)
   const { grp, point } = useMapUrlState()
   const { coloring } = useColoringUrlState()
   const { figure } = useFigureUrl()
+  const { active: busOpen } = useBusUrlState()
   const [chatSeen, setChatSeen] = useState(false)
   const [pointSeen, setPointSeen] = useState(false)
   // 駅詳細と図の表示先（キャンバス／モーダル）は「何も出さない状態」でも重い依存
@@ -85,7 +91,8 @@ export function MapShell() {
   const { layerKeys, setLayerKeys } = useHazardUrlState()
   const alertTarget = useAlertTarget()
   const { alerts } = useHazardAlerts(alertTarget)
-  useWarningMode({ alerts, layerKeys, setLayerKeys })
+  // バスの画面では、色分けの上に災害の面を自動で重ねない（バナーは出す）。
+  useWarningMode({ alerts: busOpen ? undefined : alerts, layerKeys, setLayerKeys })
   const warning = alerts !== undefined && isWarningMode(alerts.alertLevel)
   // オフラインで効かせるには**オフラインになる前に**落としておくしかない（§8.3）。
   // 現在地に加えて、**警戒中に見ている場所**も落とす——これから通信が切れる側だから。
@@ -98,9 +105,18 @@ export function MapShell() {
 
   // 初回ロード時、デスクトップ幅ならチャットを既定オープン（P8d 案B）。
   // モバイルは既定クローズ＝地図の初見を優先し、ChatPanel の遅延ロードを維持（mobile LCP に影響なし）。
+  // バスの画面は、日本の全体と札だけで始める（チャットは ✦AI で開く）。ふだんの地図で頼んだ移動・ハイライト・現在地は持ち込まない。
+  const clearMapRequests = useMapStore((state) => state.clearMapRequests)
+  const stopGeo = useGeoStore((state) => state.stop)
   useEffect(() => {
-    if (window.matchMedia('(min-width: 640px)').matches) setChatOpen(true)
-  }, [setChatOpen])
+    if (!busOpen) {
+      if (window.matchMedia('(min-width: 640px)').matches) setChatOpen(true)
+      return
+    }
+    setChatOpen(false)
+    clearMapRequests()
+    stopGeo()
+  }, [setChatOpen, busOpen, clearMapRequests, stopGeo])
   // 説明用ページの「試す」（`/?try=`）から来たら、その例の質問をチャットで聞く（携帯でもチャットを開く）。
   useTryLink()
 
@@ -138,15 +154,19 @@ export function MapShell() {
       <AppHeader />
       <OfflineBanner />
       <Fab />
-      {/* 携帯の初回の案内（ほかに何か開いているとき・この訪問で駅か地点を選んだあとは出さない・`guide/hint.ts`） */}
-      <GuideHint
-        stationSelected={grp !== null}
-        pointSelected={point !== null}
-        figureOpen={figure !== null}
-        coloring={coloring !== null}
-        locating={geoActive}
-        warning={warning}
-      />
+      {/* 携帯の初回の案内（ほかに何か開いているとき・この訪問で駅か地点を選んだあとは出さない・`guide/hint.ts`）。
+          バスの画面は、下に自分の札がある。 */}
+      {!busOpen && (
+        <GuideHint
+          stationSelected={grp !== null}
+          pointSelected={point !== null}
+          figureOpen={figure !== null}
+          coloring={coloring !== null}
+          locating={geoActive}
+          warning={warning}
+        />
+      )}
+      {children}
       {coloring !== null && <ColoringHost />}
       {geoSeen && <CurrentPositionPanel />}
       {detailSeen && <StationDetailPanel />}

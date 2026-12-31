@@ -14,7 +14,7 @@ import { meshOf } from './cells'
 import { lineRefOf, namedLineJa } from './lines'
 import { BOOKED_NOTE_JA, NATIONAL_LINES_NOTE_JA, WALK_NOTE_JA } from './notes'
 import { classOf } from './one-line'
-import { COUNTING_SOURCES } from './sources'
+import { COUNTING_SOURCES, odptNoticesJa } from './sources'
 
 /** 平日に来る路線（本数の分からない路線は、来るとみる）。 */
 function comingOnWeekdays(row: TransitPointRow): TransitPointRow['lines'] {
@@ -128,6 +128,7 @@ export function pointOf(lon: number, lat: number, row: TransitPointRow): Transit
     timetablesTakenOn: row.takenOn,
     summaryJa: pointSentences(row, coming),
     notesJa: notesOf(row),
+    noticesJa: odptNoticesJa(row.takenOn),
     sources: [...COUNTING_SOURCES],
     lon,
     lat,

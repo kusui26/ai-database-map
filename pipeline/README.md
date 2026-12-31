@@ -582,6 +582,43 @@ python3 pipeline/golden_search_test.py --quick   # 入れたあと：本物の D
 | `golden_search_test.py` | 打つ言葉の例（人が 1 つずつ答えを決めたもの）で、先頭が人の思う駅・全 9,273 駅を、書き方を替えた形・読み・その駅の会社の中から探して、先頭の「同じ名前（読み）の駅」に出る・打ち進めても候補が消えない（「えき」の途中・濁点を付ける前・数字の混ざったかな）・打っている途中の形も入れた言葉で、別に計算した答えと駅も並びも一致・同じとみる字を 1 字ずつ・前に出ていた駅が前と同じ順で残る（--trial）・列の鍵とトリガー・引数と返り値と権限・アプリの会社の言い方の表（`src/ai/routes/aliases.ts`）が指す会社が全部データにある・REST（anon）。全駅は 35 分ほど（`--quick` は駅を抜いて減らす） |
 | `golden_search_model.py` | 検索の決まりを、SQL とは別に Python で書いたもの（黄金テストが、SQL の答えと比べる相手） |
 
+## バスの時刻表と、まちごとの「来る路線の数」（261227）
+
+全国を 250m のセルに分け、歩いて行ける公共交通を数えて、「駅は遠く、バスは 1 路線だけ」の場所（予約制の乗り場が近くにあると分かる所は除く）に何人が住むかを、市区町村・地区・路線ごとに出す。
+データ・許諾・数え方・限界は `docs/transit_data.md`。**DB には、まだ入れていない**（作るのは `data/derived/transit/` まで）。
+
+```bash
+python3 pipeline/fetch_transit_feeds.py                  # いまの時刻表 → data/transit_raw/<今日>/（はじめは約 12 分。止めても続きから）
+python3 pipeline/fetch_transit_feeds.py --only past      # はじめに 1 回：4 年前の時刻表（約 6 分）
+python3 pipeline/fetch_transit_feeds.py --only national  # はじめに 1 回：国のバスルート（2011 年度・約 320MB。昔との比べだけに使う）
+python3 pipeline/build_transit.py                        # 数えて data/derived/transit/ へ（約 3 分）
+python3 pipeline/validate_transit.py                     # 別の数え方で確かめる（全 PASS で exit 0・約 2 分。--before で前の結果と比べる）
+python3 pipeline/backtest_transit.py                     # 2010 年・2023 年との比べ → backtest.json（約 1 分）
+python3 pipeline/transit_test.py                         # 部品の作り例（通信も本物のデータも使わない・数秒）
+```
+
+ODPT の登録の要る時刻表には `.env` の `ODPT_ACCESS_TOKEN` が要る。**許諾の一覧（`transit_rules.ALLOWED_LICENSES`）に無いものは取らない。**
+停留所の名前と場所の一覧（`stops_internal.parquet`）は、ODPT の基本ライセンスにより外に出さない（DB にも API にも入れない）。
+
+| ファイル | 役割 |
+|---|---|
+| `transit_rules.py` | 決まりの単一の定義元：置き場・許諾・数える期間・距離・高速バスの見分け・予約制のフィードの表（`BOOKED_FEEDS`）・同じ路線と同じ会社の見分け・昔との比べ |
+| `transit_sources.py`・`transit_site_feeds.csv` | 置き場ごとの一覧の読み方と、版の選び方（数える期間に使われているはずの版。いまの版より古い版には戻らない）。市町村や県、会社のサイトのものは、許諾を公式のページで確かめて表に書く |
+| `fetch_transit_feeds.py` | 相手ごとに間を空けて取り、GTFS として読めることを確かめて置く。許諾・出典・sha256・取らなかったわけを `manifest.json` に残す。取れなかったものがあれば exit 1。`--check` で、前に取った日から消えた路線を並べる |
+| `gtfs_tables.py`・`gtfs_days.py`・`gtfs_counts.py` | zip の読み方（文字・フォルダ・無い列）と暦／数える日の選び方（いちばん多く繰り返す形の週）／停留所 × 路線の片道の本数（右回りと左回りなど、停留所がほとんど同じ路線は 1 つにまとめる） |
+| `bus_national.py` | 国土数値情報のバス停（P11・2022 年度と 2010 年度）とバスルート（N07・2011 年度）の読み方 |
+| `transit_names.py`・`transit_links.py`・`transit_operator_links.csv` | 会社・路線・停留所の名前のそろえ方／2 つの名前や 2 つの時刻表に載っている同じバスの見つけ方（止まる停留所と、発車の時刻で見る）／案内で確かめた会社の組 |
+| `transit_national.py`・`transit_lines_checked.csv` | 国のバス停データを、路線ごとに「使う・使わない」に分ける（時刻表にある・無くなった、など。わけも残す）／国のデータにだけある路線が、いまも走っているかを調べた表（6,181 路線・確かめた所と日つき） |
+| `transit_stations.py`・`transit_rail_changes.csv` | いま列車の来る駅と、列車の代わりのバスの乗り場／廃止・長い運休・新しい駅の表（確かめた所と日つき） |
+| `transit_match.py` | 時刻表・国のデータ・代わりのバスを 1 つの「停留所 × 路線」にする：重なるフィードを外す・離れた 2 つのまちの同じ番号を分ける |
+| `transit_cells.py`・`transit_places.py`・`transit_tables.py` | セルごとに来る路線を数えて 5 つに分ける／地区の名前（国勢調査のいちばん小さい区）／まち・地区 × 路線・路線の表 |
+| `build_transit.py` | 上をつなぎ、`data/derived/transit/` に書き出す。取れていない時刻表があれば止まる（`--allow-missing` で続ける） |
+| `transit_since_2010.py`・`transit_since_2023.py`・`backtest_transit.py` | 2010 年と（日曜に 1 本も来ない人の割合）・4 年前と（本数が減った人と、1 本も来なくなった人）の比べ |
+| `validate_transit.py` | 別の数え方での確かめ：許諾と sha256・鍵が出ていないこと・合計・見本のまちの距離（球面の式）・見本のフィードの便の数（csv モジュール）・国の調査との比べ |
+| `transit_test.py` | 部品の作り例（境目の値・循環線・団地を一方通行で回る路線・予約の要る便・祝日の週・名前の違う同じ路線・国のデータの行の決まりの順・取り直し・鍵を出さないこと） |
+
+**取り直すとき**は `docs/transit_data.md` §9（消えた路線・廃止と運休の駅・判断の空いた会社と路線を見てから、`validate_transit.py --before <前の出力>`）。
+
 ## 独立検証（260812）
 
 `data/derived/` の生成は**すべてノートブック 1 回で完結する**（`script/create_dataset_for_AI_Database_Map.ipynb`）。

@@ -1,0 +1,24 @@
+operator,line,stations,status,bus,since,plan,basis,checked_on,note
+東日本旅客鉄道,JR越後線,上所,opened,0,2025-03-15,,https://raillab.jp/stations/history/2025,2026-12-27,駅の一覧にあるが、まだ乗降客数が無い
+北海道旅客鉄道,JR根室本線,東滝川・東根室,closed,0,2025-03-15,,https://raillab.jp/stations/history/2025,2026-12-27,
+北海道旅客鉄道,JR宗谷本線,雄信内・南幌延・抜海,closed,0,2025-03-15,,https://raillab.jp/stations/history/2025,2026-12-27,
+北海道旅客鉄道,JR函館本線,仁山・二股,closed,0,2026-03-14,,https://raillab.jp/stations/history/2026,2026-12-27,
+北海道旅客鉄道,JR留萌本線,北一已・秩父別・北秩父別・石狩沼田,closed,0,2026-04-01,,https://www.tetsudo.com/event/58907/,2026-12-27,
+筑豊電気鉄道,筑豊電気鉄道線,西黒崎,closed,0,2026-08-01,,https://raillab.jp/stations/history/2026,2026-12-27,
+広島電鉄,広島電鉄本線,猿猴橋町,closed,0,2025-08-03,,https://raillab.jp/stations/history/2025,2026-12-27,
+九州旅客鉄道,日田彦山線BRT（ひこぼしライン）,歓遊舎ひこさん・豊前桝田・彦山・筑前岩屋・大行司・宝珠山・大鶴・今山,closed,1,2023-08-28,,https://ja.wikipedia.org/wiki/BRT%E3%81%B2%E3%81%93%E3%81%BC%E3%81%97%E3%83%A9%E3%82%A4%E3%83%B3,2026-12-27,列車は 2017 年 7 月から来ない。国のバス停データ（2022 年度）には、まだ無い
+東日本旅客鉄道,JR津軽線,中小国・大平・津軽二股・大川平・今別・津軽浜名・三厩,suspended,0,2022-08-03,2027-04-01 に廃止,https://www.jreast.co.jp/aas2026morioka20261127_mr54.pdf,2026-12-27,代行バスとわんタク定時便（2027-03-31 まで）は、時刻表に入っている
+東日本旅客鉄道,JR北上線 代行バス,ゆだ高原・黒沢・小松川・相野々,suspended,1,2026-08-02,2027 年夏ごろ再開,https://railfromokayama2.com/2026/11/21/kitakami-line-service-between-hotto-yuda-and-yokote-to-resume-around-summer-2027-repairs-for-august-heavy-rain-damage-take-time/,2026-12-27,
+東日本旅客鉄道,JR釜石線 代行バス,似内・小山田・土沢・晴山・宮守・柏木平・鱒沢・荒谷前・岩手二日町・綾織,suspended,1,2026-12-07,見込みは立っていない,https://railfromokayama2.com/2026/12/18/jr-east-will-launch-replacement-bus-services-on-the-kamaishi-line-between-hanamaki-and-tono-starting-december-21-2026-following-a-slope-collapse-along-national-route-283/,2026-12-27,
+東日本旅客鉄道,JR釜石線,岩根橋,suspended,0,2026-12-07,見込みは立っていない,https://railfromokayama2.com/2026/12/18/jr-east-will-launch-replacement-bus-services-on-the-kamaishi-line-between-hanamaki-and-tono-starting-december-21-2026-following-a-slope-collapse-along-national-route-283/,2026-12-27,代行バスは止まらない
+東日本旅客鉄道,JR陸羽東線 代行バス,中山平温泉・赤倉温泉・立小路・最上・大堀・鵜杉・瀬見温泉・東長沢・長沢・南新庄,suspended,1,2024-07-25,2028 年度中に復旧,https://www.jreast.co.jp/press/2026/yamagata_j/20261028_y02.pdf,2026-12-27,
+東日本旅客鉄道,JR陸羽東線,堺田,suspended,0,2024-07-25,2028 年度中に復旧,https://www.jreast.co.jp/press/2026/yamagata_j/20261028_y02.pdf,2026-12-27,代行バスは冬（2026-12-01〜2027-03 の中ごろ）は通過する
+東日本旅客鉄道,JR米坂線 代行バス,萩生・羽前椿・手ノ子・羽前沼沢・伊佐領・羽前松岡・小国・越後金丸・越後片貝・越後下関・越後大島,suspended,1,2022-08-03,沿線と協議中,https://www.jreast.co.jp/press/2025/niigata/20260225_ni01.pdf,2026-12-27,
+東日本旅客鉄道,JR久留里線 代行バス,平山・上総松丘・上総亀山,suspended,1,2026-09-21,2027-04-01 に廃止,https://www.jreast.co.jp/press/2026/chiba_j/20261023_c01.pdf,2026-12-27,バスかタクシー
+小湊鐵道,小湊鉄道線 代行バス,里見・飯給・月崎・上総大久保・養老渓谷,suspended,1,2026-09-21,当分の間運休,https://www.youroukeikoku.com/news/3136,2026-12-27,バスかタクシー。養老渓谷〜上総中野は、小湊鐵道の路線バス
+いすみ鉄道,いすみ線 代行バス,西大原・上総東・新田野・国吉・上総中川・城見ヶ丘・大多喜・小谷松・東総元・久我原・総元・西畑・上総中野,suspended,1,2024-10-04,大原〜大多喜は 2027 年秋ごろ再開,https://maruchiba.jp/spot/detail_11223.html,2026-12-27,
+大井川鐵道,大井川本線,地名・塩郷・下泉・田野口・駿河徳山・青部・崎平,suspended,0,2022-09-24,2029 年春ごろ再開,https://tetsudokyogikai.net/column/suspended,2026-12-27,代わりは川根本町の町営バス（国のバス停データに入っている）
+西日本旅客鉄道,JR美祢線 代行バス,湯ノ峠・厚保・四郎ヶ原・南大嶺・美祢・重安・於福・渋木・長門湯本・板持,suspended,1,2023-07-01,BRT に替わる,https://www.westjr.co.jp/press/article/2026/08/24/items/260824_00_press_minesen_bus.pdf,2026-12-27,湯ノ峠はタクシー
+阿佐海岸鉄道,阿佐東線,海部・宍喰・甲浦,suspended,0,2026-10-16,見込みは立っていない,https://asatetu.com/archives/3157/,2026-12-27,路線バスを案内している
+九州旅客鉄道,JR肥薩線 代行タクシー,段・坂本・葉木・一勝地・那良口・渡・西人吉,suspended,1,2020-07-04,2033 年度ごろ再開,https://gendai.media/articles/-/159356,2026-12-27,平日の朝と夕方だけのタクシー
+九州旅客鉄道,JR肥薩線,鎌瀬・瀬戸石・海路・吉尾・白石・球泉洞・人吉・大畑・矢岳・真幸,suspended,0,2020-07-04,八代〜人吉は 2033 年度ごろ再開・人吉〜吉松は協議中,https://gendai.media/articles/-/159356?page=2,2026-12-27,人吉には、くま川鉄道の人吉温泉駅がある

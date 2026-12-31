@@ -176,7 +176,7 @@ function useSelectedRow(
     choice.query === query &&
     (choice.results === results || isMunicipalityValue(choice.value)) &&
     values.includes(choice.value)
-  // cmdk は、一覧が替わったときに自分で先頭の行を選んで知らせてくる。それは、選び直したことにしない。
+  // 先頭の行に戻したら、選び直していないのと同じ（あとから先頭が替われば、付いていく）。
   const choose = (value: string): void =>
     setChoice(value === first ? null : { query, results, value })
   return [stands ? choice.value : first, choose]

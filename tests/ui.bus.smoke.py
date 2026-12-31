@@ -32,6 +32,7 @@ import json
 import math
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -100,7 +101,8 @@ def open_context(browser: Browser, size: dict[str, int], phone: bool = False) ->
 
 
 def wait_until(page: Page, condition: Callable[[], bool], seconds: float = 15) -> bool:
-    for _ in range(int(seconds * 10)):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
         if condition():
             return True
         page.wait_for_timeout(100)
@@ -534,6 +536,16 @@ def header_search(browser: Browser) -> None:
     header.fill("島田")
     page.keyboard.press("Enter")
     check("答えを待っているあいだの Enter は、答えが届いてから、いちばん上のまちを開く", wait_until(page, lambda: params(page) == {"m": SHIMADA}), page.url)
+    slowly(page, "**/transit/places.json", 4_000)
+    page.goto(f"{BASE}/bus")
+    header.fill("島田")
+    options.first.wait_for(timeout=WAIT_MS)
+    header.press("ArrowDown")
+    header.press("ArrowUp")
+    first = options.first.inner_text()
+    wait_until(page, lambda: options.first.inner_text().startswith("島田市"))
+    check("まちの名前の一覧があとから届いても、選んであるのは、いちばん上の行（矢印で先頭に戻していても）", first.startswith("島田（") and options.first.inner_text().startswith("島田市") and chosen.all_inner_texts() == [options.first.inner_text()], f"{first} → {chosen.all_inner_texts()}")
+    page.unroute("**/transit/places.json")
     header.fill("ないまち")
     check("何も当たらないとき、市区町村も探したことが分かる", wait_until(page, lambda: page.get_by_text("該当する市区町村・駅・町丁目がありません").count() == 1))
     page.unroute("**/api/places/search")
@@ -763,25 +775,27 @@ def phone(browser: Browser) -> None:
         found = wait_colors(page, SQUARES, (0.34, 0.12, 1.0, 0.45), ["30%", "10%"], 60)
         check("全国の図が見える", found["30%"] >= 60 and found["10%"] >= 60, str(found))
         check("横にはみ出さない", page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
-        page.wait_for_timeout(1_000)  # 駅の一覧が届くと、長押しも効く
-        press_long(page, width * 0.5, height * 0.31)
-        check("長押しは、地点を選ぶ（指を離しても、まちは開かない）", "pt" in params(page) and "m" not in params(page), page.url)
-        page.goto(f"{BASE}/bus")
-        wait_colors(page, SQUARES, (0.34, 0.12, 1.0, 0.45), ["30%"], 60)
         for dx, dy in ((0.5, 0.31), (0.55, 0.28), (0.45, 0.33), (0.6, 0.25)):
             spot = (width * dx, height * dy)
+            page.goto(f"{BASE}/bus")
+            wait_colors(page, SQUARES, (0.34, 0.12, 1.0, 0.45), ["30%"], 60)
+            page.wait_for_timeout(1_000)  # 駅の一覧が届くと、長押しも効く
+            press_long(page, *spot)
+            pressed = params(page)
+            place = tuple(float(value) for value in pressed.get("pt", "0,0").split(","))
+            page.goto(f"{BASE}/bus")
+            wait_colors(page, SQUARES, (0.34, 0.12, 1.0, 0.45), ["30%"], 60)
             page.touchscreen.tap(*spot)
             page.wait_for_timeout(1_500)
             stayed = "m" not in params(page)
-            under = place_under(page, spot, zoom=7.6)
+            moved = km_between(place_under(page, spot, zoom=7.6), (place[0], place[1]))
             page.touchscreen.tap(*spot)
             if wait_until(page, lambda: "m" in params(page), 1.5):
-                break
-            page.goto(f"{BASE}/bus")  # 指の下に、人の住む四角が無かった
-            wait_colors(page, SQUARES, (0.34, 0.12, 1.0, 0.45), ["30%"], 60)
-        check("引いた地図を押しても、まちは開かず、先に寄る", stayed)
+                break  # 開かなければ、指の下に人の住む四角が無かった。別の所で試す
+        check("長押しは、地点を選ぶ（指を離しても、まちは開かない）", "pt" in pressed and "m" not in pressed, str(pressed))
+        check("引いた地図を押しても、まちは開かず、先に寄る（押した所は、指の下から動かない）", stayed and moved < 15, f"{moved:.1f} km（引いた地図の 1px は約 10km）")
         opened = params(page).get("m")
-        away = km_between(label_point(opened), under) if opened else math.inf
+        away = km_between(label_point(opened), (place[0], place[1])) if opened else math.inf
         check("同じ所をもう一度押すと、そこのまちが開く", away < 45, f"{opened}・{away:.0f} km")
         page.goto(f"{BASE}/bus?m=99999")
         check("開けないまちの代わりの全国の図には、全国の凡例を添える", wait_until(page, lambda: page.get_by_text("1 路線だけの場所の人", exact=True).count() == 1 and page.get_by_text("1 路線だけの場所の人", exact=True).is_visible()) and page.locator("[data-transit-strip]").count() == 0)

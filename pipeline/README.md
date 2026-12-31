@@ -584,14 +584,14 @@ python3 pipeline/golden_search_test.py --quick   # 入れたあと：本物の D
 
 ## バスの時刻表と、まちごとの「来る路線の数」（261227）
 
-全国を 250m のセルに分け、歩いて行ける公共交通を数えて、「駅は遠く、バスは 1 路線だけ」の場所に何人が住むかを、市区町村・地区・路線ごとに出す。
+全国を 250m のセルに分け、歩いて行ける公共交通を数えて、「駅は遠く、バスは 1 路線だけ」の場所（予約制の乗り場が近くにあると分かる所は除く）に何人が住むかを、市区町村・地区・路線ごとに出す。
 データ・許諾・数え方・限界は `docs/transit_data.md`。**DB には、まだ入れていない**（作るのは `data/derived/transit/` まで）。
 
 ```bash
 python3 pipeline/fetch_transit_feeds.py                  # いまの時刻表 → data/transit_raw/<今日>/（はじめは約 12 分。止めても続きから）
 python3 pipeline/fetch_transit_feeds.py --only past      # はじめに 1 回：4 年前の時刻表（約 6 分）
 python3 pipeline/fetch_transit_feeds.py --only national  # はじめに 1 回：国のバスルート（2011 年度・約 320MB。昔との比べだけに使う）
-python3 pipeline/build_transit.py                        # 数えて data/derived/transit/ へ（約 2 分）
+python3 pipeline/build_transit.py                        # 数えて data/derived/transit/ へ（約 3 分）
 python3 pipeline/validate_transit.py                     # 別の数え方で確かめる（全 PASS で exit 0・約 2 分。--before で前の結果と比べる）
 python3 pipeline/backtest_transit.py                     # 2010 年・2023 年との比べ → backtest.json（約 1 分）
 python3 pipeline/transit_test.py                         # 部品の作り例（通信も本物のデータも使わない・数秒）
@@ -603,12 +603,12 @@ ODPT の登録の要る時刻表には `.env` の `ODPT_ACCESS_TOKEN` が要る�
 | ファイル | 役割 |
 |---|---|
 | `transit_rules.py` | 決まりの単一の定義元：置き場・許諾・数える期間・距離・高速バスの見分け・予約制のフィードの表（`BOOKED_FEEDS`）・同じ路線と同じ会社の見分け・昔との比べ |
-| `transit_sources.py`・`transit_site_feeds.csv` | 置き場ごとの一覧の読み方と、版の選び方（数える期間に使われているはずの版。いまの版より古い版には戻らない）。県や会社のサイトのものは、許諾を公式のページで確かめて表に書く |
+| `transit_sources.py`・`transit_site_feeds.csv` | 置き場ごとの一覧の読み方と、版の選び方（数える期間に使われているはずの版。いまの版より古い版には戻らない）。市町村や県、会社のサイトのものは、許諾を公式のページで確かめて表に書く |
 | `fetch_transit_feeds.py` | 相手ごとに間を空けて取り、GTFS として読めることを確かめて置く。許諾・出典・sha256・取らなかったわけを `manifest.json` に残す。取れなかったものがあれば exit 1。`--check` で、前に取った日から消えた路線を並べる |
 | `gtfs_tables.py`・`gtfs_days.py`・`gtfs_counts.py` | zip の読み方（文字・フォルダ・無い列）と暦／数える日の選び方（いちばん多く繰り返す形の週）／停留所 × 路線の片道の本数（右回りと左回りなど、停留所がほとんど同じ路線は 1 つにまとめる） |
 | `bus_national.py` | 国土数値情報のバス停（P11・2022 年度と 2010 年度）とバスルート（N07・2011 年度）の読み方 |
 | `transit_names.py`・`transit_links.py`・`transit_operator_links.csv` | 会社・路線・停留所の名前のそろえ方／2 つの名前や 2 つの時刻表に載っている同じバスの見つけ方（止まる停留所と、発車の時刻で見る）／案内で確かめた会社の組 |
-| `transit_national.py`・`transit_lines_checked.csv` | 国のバス停データを、路線ごとに「使う・使わない」に分ける（時刻表にある・無くなった、など。わけも残す）／国のデータにだけある路線が、いまも走っているかを調べた表（3,008 路線・確かめた所と日つき） |
+| `transit_national.py`・`transit_lines_checked.csv` | 国のバス停データを、路線ごとに「使う・使わない」に分ける（時刻表にある・無くなった、など。わけも残す）／国のデータにだけある路線が、いまも走っているかを調べた表（6,181 路線・確かめた所と日つき） |
 | `transit_stations.py`・`transit_rail_changes.csv` | いま列車の来る駅と、列車の代わりのバスの乗り場／廃止・長い運休・新しい駅の表（確かめた所と日つき） |
 | `transit_match.py` | 時刻表・国のデータ・代わりのバスを 1 つの「停留所 × 路線」にする：重なるフィードを外す・離れた 2 つのまちの同じ番号を分ける |
 | `transit_cells.py`・`transit_places.py`・`transit_tables.py` | セルごとに来る路線を数えて 5 つに分ける／地区の名前（国勢調査のいちばん小さい区）／まち・地区 × 路線・路線の表 |

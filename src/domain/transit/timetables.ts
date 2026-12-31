@@ -8,7 +8,7 @@
 import { transitOverview, transitTimetables, type TransitTimetableRow } from '@/db/transit'
 import { jstDateTimeJa, JST_OFFSET_MS, parseIso } from '@/shared/time'
 import { type TransitTimetable, type TransitTimetables } from '@/shared/transit'
-import { ODPT_NOTICES_JA } from './sources'
+import { odptNoticesJa } from './sources'
 
 const CATALOGS_JA: Readonly<Record<TransitTimetableRow['source'], string>> = {
   odpt: '公共交通オープンデータセンター',
@@ -59,7 +59,7 @@ export function timetablesOf(
     timetablesTakenOn: takenOn,
     total: rows.length,
     licenses: licensesOf(rows),
-    noticesJa: [...ODPT_NOTICES_JA],
+    noticesJa: odptNoticesJa(takenOn),
     timetables: rows.map(timetableOf),
   }
 }

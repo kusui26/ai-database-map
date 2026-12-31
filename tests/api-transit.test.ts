@@ -4,11 +4,15 @@
  * - 正しい入力 → 契約（`src/shared/transit.ts`）どおりの応答・1 時間キャッシュ（時刻表を取り直したら、その日のうちに替わる）
  * - 形の違う入力は 400（DB は引かない）・知らないコードと番号は 404・データが入っていなければ 404・DB の失敗は 502
  * - まちを名前で探す：近い順、同じならコードの順（人の数の順には並べない）
+ * - どの応答にも、公共交通オープンデータセンターのデータを使うときの断り（提供元・取った日・正確さ・問い合わせ先）が付く
+ * - 地区の一覧の CSV（2026-12-31・PR-3）
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { DbError } from '@/db/client'
 import { CACHE } from '@/lib/http'
+import { CONTACT_EMAIL } from '@/shared/contact'
 import {
   transitLineSchema,
   transitMunicipalitySchema,
@@ -18,6 +22,8 @@ import {
   transitTimetablesSchema,
 } from '@/shared/transit'
 import { lineRow, overviewRow, pointRow, timetableRow, townRow } from './fixtures/transit'
+
+const noticesSchema = z.object({ noticesJa: z.array(z.string()) })
 
 const db = vi.hoisted(() => ({
   transitOverview: vi.fn(),
@@ -36,6 +42,7 @@ vi.mock('@/db/transit', async (importOriginal) => {
 const nation = await import('@/app/api/transit/route')
 const search = await import('@/app/api/transit/municipalities/route')
 const municipality = await import('@/app/api/transit/municipalities/[code]/route')
+const districts = await import('@/app/api/transit/municipalities/[code]/districts.csv/route')
 const line = await import('@/app/api/transit/lines/[id]/route')
 const point = await import('@/app/api/transit/point/route')
 const sources = await import('@/app/api/transit/sources/route')
@@ -71,6 +78,10 @@ const LIST = [
 const url = (path: string) => new Request(`http://localhost${path}`)
 const getTown = (code: string) =>
   municipality.GET(url(`/api/transit/municipalities/${encodeURIComponent(code)}`), {
+    params: Promise.resolve({ code }),
+  })
+const getCsv = (code: string) =>
+  districts.GET(url(`/api/transit/municipalities/${encodeURIComponent(code)}/districts.csv`), {
     params: Promise.resolve({ code }),
   })
 const getLine = (id: string) =>
@@ -110,6 +121,37 @@ describe('正しい入力', () => {
     expect(schema.safeParse(await response.json()).error).toBeUndefined()
   })
 
+  it.each([
+    ['全国', () => nation.GET()],
+    ['まち', () => getTown('39209')],
+    ['路線', () => getLine('c3f2b3be20')],
+    ['場所', () => point.GET(url('/api/transit/point?lon=132.983&lat=32.735'))],
+    ['使った時刻表', () => sources.GET()],
+  ])('%s：公共交通オープンデータの決まりの断りが、4 つともそろう', async (_name, get) => {
+    const { noticesJa } = noticesSchema.parse(await (await get()).json())
+    const all = noticesJa.join('')
+    expect(all).toContain('公共交通オープンデータセンターにおいて提供される')
+    expect(all).toContain('2026 年 12 月 27 日に取得')
+    expect(all).toContain('必ずしも正確・完全なものとは限りません')
+    expect(all).toContain('公共交通事業者への直接の問合せは行わないでください')
+    expect(all).toContain(CONTACT_EMAIL)
+  })
+
+  it('地区の一覧の CSV：保存する名前と、1 時間のキャッシュ', async () => {
+    const response = await getCsv('39209')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Content-Type')).toBe('text/csv; charset=utf-8')
+    expect(response.headers.get('Cache-Control')).toBe(CACHE.hour)
+    const disposition = response.headers.get('Content-Disposition') ?? ''
+    expect(disposition).toContain('attachment; filename="districts-39209.csv"')
+    const name = /filename\*=UTF-8''(\S+)$/.exec(disposition)?.[1] ?? ''
+    expect(decodeURIComponent(name)).toBe('バスが1路線だけの地区_土佐清水市_2026-12-27.csv')
+    // Response.text() は BOM を落とすので、はじめの 3 バイトを見る
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    expect(new TextDecoder().decode(bytes)).toContain('グリーンハイツ')
+  })
+
   it('場所は、受け取った経度・緯度をそのまま DB に渡す', async () => {
     await point.GET(url('/api/transit/point?lon=132.983&lat=32.735'))
     expect(db.transitPoint).toHaveBeenCalledWith(132.983, 32.735)
@@ -119,6 +161,7 @@ describe('正しい入力', () => {
 describe('形の違う入力は 400（DB は引かない）', () => {
   it.each(['3920', '392099', '3920a', '', '３９２０９'])('まちのコード「%s」', async (code) => {
     expect((await getTown(code)).status).toBe(400)
+    expect((await getCsv(code)).status).toBe(400)
     expect(db.transitMunicipality).not.toHaveBeenCalled()
   })
 
@@ -159,6 +202,7 @@ describe('見つからない・読めない', () => {
     const response = await getTown('14100')
     expect(response.status).toBe(404)
     expect(JSON.stringify(await response.json())).toContain('政令指定都市は区ごと')
+    expect((await getCsv('14100')).status).toBe(404)
   })
 
   it('知らない番号は 404', async () => {

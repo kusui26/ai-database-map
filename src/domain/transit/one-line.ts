@@ -15,7 +15,15 @@ import {
   type TransitYear,
 } from '@/shared/transit'
 import { BASIS_LABELS_JA } from './lines'
-import { afterShare, peopleJa, peopleOf, shareJa, tripCount, type WritePeople } from './numbers'
+import {
+  afterShare,
+  peopleJa,
+  peopleOf,
+  shareJa,
+  tripCount,
+  WEEKDAYS,
+  type WritePeople,
+} from './numbers'
 
 /** 分け方の名前・決まり・色（`TRANSIT_CLASSES`）。 */
 export function classOf(id: TransitClassId): TransitClass {
@@ -75,6 +83,21 @@ export type TripFacts = {
   readonly noSunday: number | null
 }
 
+/** 日曜の言い方（来ない所の人の割合・どこにも来ない・どこにも来る）。 */
+function sundayJa(noSunday: number, timed: number): string {
+  if (Math.round(noSunday) === 0) return '日曜も来ます'
+  if (Math.round(timed - noSunday) === 0) return '日曜は来ません'
+  return `日曜に 1 本も来ない所に住む人が ${shareJa(noSunday, timed)}`
+}
+
+/** 平日のまん中の人の本数の言い方。毎日は来ない所（1 日の平均が 1 本より少ない）は、月〜金の合計で言う。 */
+function medianTripsJa(weekdayMedian: number): string {
+  if (Number.isInteger(weekdayMedian)) return `片道 ${tripCount(weekdayMedian)} 本ほど`
+  return weekdayMedian < 1
+    ? `月〜金の合計で片道 ${tripCount(Math.round(weekdayMedian * WEEKDAYS))} 本ほど`
+    : `1 日平均で片道 ${tripCount(weekdayMedian)} 本ほど`
+}
+
 export function tripSummaryOf(
   facts: TripFacts,
   oneLinePeople: number,
@@ -82,16 +105,17 @@ export function tripSummaryOf(
 ): TransitOneLine['trips'] {
   const { timed, weekdayMedian, noSaturday, noSunday } = facts
   if (weekdayMedian === null || noSaturday === null || noSunday === null) return null
-  const known =
-    Math.round(timed) < Math.round(oneLinePeople)
-      ? `時刻表のある所（1 路線だけの場所に住む人の ${shareJa(timed, oneLinePeople)}）では、`
-      : ''
+  const partly = Math.round(timed) < Math.round(oneLinePeople)
+  const known = partly
+    ? `時刻表のある所（1 路線だけの場所に住む人の ${shareJa(timed, oneLinePeople)}）では、`
+    : ''
   return {
     timed: peopleOf(timed, oneLinePeople, write),
     weekdayMedian,
     noSaturday: peopleOf(noSaturday, timed, write),
     noSunday: peopleOf(noSunday, timed, write),
-    textJa: `${known}平日に来るバスは片道 ${tripCount(weekdayMedian)} 本ほどです（本数の順に並べた、まん中の人の所）。日曜に 1 本も来ない所に住む人は ${afterShare(shareJa(noSunday, timed), 'です。')}`,
+    textJa: `${known}平日に来るバスは${medianTripsJa(weekdayMedian)}です（本数の順に並べた、まん中の人の所）。日曜に 1 本も来ない所に住む人は ${afterShare(shareJa(noSunday, timed), 'です。')}`,
+    shortJa: `平日に来るのは${medianTripsJa(weekdayMedian)}。${sundayJa(noSunday, timed)}${partly ? '（時刻表のある所）' : ''}。`,
   }
 }
 

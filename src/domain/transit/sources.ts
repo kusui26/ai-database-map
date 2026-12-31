@@ -4,7 +4,9 @@
  * 使った時刻表の一覧（事業者・許諾・取った日時）は `GET /api/transit/sources` に全部を出す。ここは、応答ごとに添える短い出典。
  */
 
+import { CONTACT_EMAIL } from '@/shared/contact'
 import { type TransitSourceRef } from '@/shared/transit'
+import { dateJa } from './numbers'
 
 const KSJ_LICENSE = 'CC BY 4.0 相当（国土数値情報 利用約款・出典明記で商用可）'
 
@@ -68,10 +70,14 @@ export const COUNTING_SOURCES: readonly TransitSourceRef[] = [
 ]
 
 /**
- * 公共交通オープンデータセンターのデータを使うときの断り（開発者向けの決まり）。問い合わせ先は画面が添える。
+ * 公共交通オープンデータセンターのデータを使うときに、見る人へ必ず知らせること（開発者ガイドラインの例文にそろえる）：
+ * 提供元と取った日・正確さ・事業者へ問い合わせないこと・問い合わせ先。`takenOn` は時刻表を取った日。
  */
-export const ODPT_NOTICES_JA: readonly string[] = [
-  'この一覧のうち、公共交通オープンデータセンターのデータは、公共交通事業者から提供されたものです。',
-  'データは、必ずしも正確・完全なものとは限りません。',
-  '表示の内容について、公共交通事業者へ直接お問い合わせをしないでください。',
-]
+export function odptNoticesJa(takenOn: string): string[] {
+  return [
+    `バスの時刻表には、公共交通オープンデータセンターにおいて提供されるデータが入っています（${dateJa(takenOn)}に取得）。`,
+    '公共交通事業者により提供されたデータを元にしていますが、必ずしも正確・完全なものとは限りません。',
+    '表示内容について、公共交通事業者への直接の問合せは行わないでください。',
+    `お問い合わせは、${CONTACT_EMAIL} にお願いします。`,
+  ]
+}

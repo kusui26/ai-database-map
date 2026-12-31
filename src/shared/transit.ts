@@ -35,8 +35,10 @@ export type TransitClassId = z.infer<typeof transitClassIdSchema>
 
 export type TransitClass = {
   readonly id: TransitClassId
-  /** 短い名前（凡例・内訳の帯）。 */
+  /** 名前（内訳の帯）。 */
   readonly labelJa: string
+  /** 地図の上の、狭い凡例に書く短い名前。 */
+  readonly shortJa: string
   /** 決まり（1 文）。 */
   readonly descriptionJa: string
   /** 地図と帯の色。 */
@@ -48,18 +50,21 @@ export const TRANSIT_CLASSES: readonly TransitClass[] = [
   {
     id: 'rail',
     labelJa: '駅の近く',
+    shortJa: '駅の近く',
     descriptionJa: 'いま列車の来る駅まで 1km 以内。',
     color: '#e2e8f0',
   },
   {
     id: 'many',
     labelJa: 'バスが 2 路線以上',
+    shortJa: '2 路線以上',
     descriptionJa: '駅は 1km より遠く、500m 以内に来る定時のバスが 2 路線以上。',
     color: '#257de0',
   },
   {
     id: 'booked',
     labelJa: '予約制の交通か船がある',
+    shortJa: '予約制か船',
     descriptionJa:
       '駅は 1km より遠く、定時のバスは 1 路線か 0 で、1km 以内に予約制の交通の乗り場か船の港がある（公開データで分かるもの）。',
     color: '#f9b893',
@@ -67,12 +72,14 @@ export const TRANSIT_CLASSES: readonly TransitClass[] = [
   {
     id: 'one',
     labelJa: 'バスが 1 路線だけ',
+    shortJa: '1 路線だけ',
     descriptionJa: '駅は 1km より遠く、500m 以内に来る定時のバスが 1 路線だけ。',
     color: '#f47230',
   },
   {
     id: 'none',
     labelJa: '歩いて行けるバス停が見つからない',
+    shortJa: '見つからない',
     descriptionJa:
       '駅は 1km より遠く、500m 以内にバス停が見つからない（公開データに載っていないバスがあるかもしれない）。',
     color: '#94a3b8',
@@ -101,6 +108,7 @@ export type TransitPeople = z.infer<typeof transitPeopleSchema>
 export const transitClassPeopleSchema = transitPeopleSchema.extend({
   id: transitClassIdSchema,
   labelJa: z.string(),
+  shortJa: z.string(),
   descriptionJa: z.string(),
   color: z.string(),
 })
@@ -167,6 +175,8 @@ const transitCommon = {
   summaryJa: z.array(z.string()),
   /** 読むときの注意（数え方・限界）。 */
   notesJa: z.array(z.string()),
+  /** 公共交通オープンデータセンターのデータを使うときに、見る人へ知らせること（提供元・取った日・正確さ・問い合わせ先）。 */
+  noticesJa: z.array(z.string()),
   sources: z.array(transitSourceRefSchema),
 } as const
 
@@ -189,6 +199,8 @@ export const transitOneLineSchema = transitPeopleSchema.extend({
       noSaturday: transitPeopleSchema,
       noSunday: transitPeopleSchema,
       textJa: z.string(),
+      /** 札の 1 行：「平日に来るのは片道 7 本ほど。日曜に 1 本も来ない所に住む人が 31%（時刻表のある所）。」 */
+      shortJa: z.string(),
     })
     .nullable(),
 })
@@ -399,6 +411,7 @@ export const transitPointSchema = z.object({
   class: z.object({
     id: transitClassIdSchema,
     labelJa: z.string(),
+    shortJa: z.string(),
     descriptionJa: z.string(),
     color: z.string(),
   }),

@@ -100,4 +100,12 @@ textarea:focus-visible,
   .maplibregl-ctrl-bottom-left .maplibregl-ctrl.maplibregl-ctrl-scale {
     display: none;
   }
+  /* バスの画面（/bus）：下の引き出しがいつも画面の半分（TRANSIT_SHEET_RATIO・map/padding.ts）を覆うので、出典はそのすぐ上に
+     置く。拡大縮小のボタンは引き出しの裏に入るので出さない（指で広げられる）。 */
+  [data-map-sheet='transit'] .maplibregl-ctrl-bottom-right .maplibregl-ctrl.maplibregl-ctrl-attrib {
+    margin: 0 6px calc(50dvh + 6px) 0;
+  }
+  [data-map-sheet='transit'] .maplibregl-ctrl-bottom-left {
+    display: none;
+  }
 }

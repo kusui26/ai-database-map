@@ -1,6 +1,7 @@
 import { loadTransitMunicipality } from '@/domain/transit/municipality'
 import { BadRequestError, NotFoundError } from '@/lib/http'
-import { MUNICIPALITY_CODE_PATTERN, type TransitMunicipality } from '@/shared/transit'
+import { type TransitMunicipality } from '@/shared/transit'
+import { MUNICIPALITY_CODE_PATTERN } from '@/shared/transit-codes'
 
 /** URL のコードのまち（JSON と CSV で同じ断り方）。形が違えば 400、知らないコードは 404。 */
 export async function municipalityAt(code: string): Promise<TransitMunicipality> {

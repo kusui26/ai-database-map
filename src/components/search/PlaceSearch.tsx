@@ -9,6 +9,7 @@
  * - 地図の中心を添えて、近い町丁目から並べる（中心は打った時点の値。地図を動かしただけでは探し直さない）
  * - Enter は、打った言葉の答えの、いちばん上の行を開く（`useSelectedRow`・答えを待っているあいだの Enter は `useHeldEnter`）。
  *   矢印やマウスで選び直せばその行
+ * - バスの画面（`/bus`）では、市区町村も探せる（押すと、そのまちのバスの地図を開く・`useMunicipalities.ts`・2026-12-31）
  * - 一覧は、欄に触れると出て（フォーカスが入る・打つ・押す）、Escape か、欄を離れると閉じる。駅を開いたあとも、続けて次の言葉を打てる
  *   （2026-12-26・`docs/261001_fix_user_feedback_ui.md` §6.9.5）
  */
@@ -24,18 +25,31 @@ import {
   CommandList,
 } from '@/components/ui/command'
 import { useMapUrlState } from '@/components/map/useMapUrlState'
+import { useBusUrlState } from '@/components/transit/useBusUrlState'
 import { primeTown } from '@/components/point/useTown'
+import { type NamedMunicipality } from '@/domain/transit/municipality-match'
 import { useMapStore } from '@/stores/mapStore'
 import { fetchPlaces } from './placeQuery'
-import { firstRow, NO_ROWS, type PlaceRows, stationRow, townRow } from './placeRows'
+import {
+  firstRow,
+  municipalityRow,
+  NO_ROWS,
+  type PlaceRows,
+  stationRow,
+  townRow,
+} from './placeRows'
 import { isListKey, useHeldEnter } from './useHeldEnter'
+import { useMunicipalities } from './useMunicipalities'
 
 const DEBOUNCE_MS = 250
 
 /** 検索欄の言葉（題・読み上げ・案内の文字で同じ）。 */
 export const PLACE_SEARCH_LABEL_JA = '駅名・住所で検索'
 export const PLACE_SEARCH_PLACEHOLDER_JA = '駅名・住所で検索…'
+/** バスの画面では、市区町村も探せることを言う。 */
+export const BUS_SEARCH_PLACEHOLDER_JA = '市区町村・駅名・住所で検索…'
 /** まとまりの見出し。 */
+export const MUNICIPALITIES_HEADING_JA = '市区町村（バスの地図）'
 export const STATIONS_HEADING_JA = '駅'
 export const TOWNS_HEADING_JA = '住所（町丁目）'
 /** 見つからないとき。 */
@@ -72,6 +86,24 @@ function StationItem({ station, onSelect }: { station: StationSummary; onSelect:
           {suffix ? station.stationName : searchLabel}
         </span>
         {suffix && <span className="text-slate-400">{suffix}</span>}
+      </span>
+    </CommandItem>
+  )
+}
+
+/** 市区町村の 1 行（バスの画面だけ）。 */
+function MunicipalityItem({
+  municipality,
+  onSelect,
+}: {
+  municipality: NamedMunicipality
+  onSelect: () => void
+}) {
+  return (
+    <CommandItem value={municipalityRow(municipality)} onSelect={onSelect}>
+      <span className="min-w-0 flex-1 truncate">
+        <span className="font-medium text-slate-800">{municipality.name}</span>
+        <span className="ml-1.5 text-slate-400">{municipality.prefecture}</span>
       </span>
     </CommandItem>
   )
@@ -141,18 +173,24 @@ function usePlaceResults(query: string): PlaceResults {
  * 選んだままになる。「船」（先頭は西船橋）に続けて「橋」と打つと、先頭は船橋なのに Enter で西船橋が開く。「立」（先頭は立川）に続けて
  * 「石」と打つと、選んでいた行が消えて Enter で何も開かない。
  */
-function useSelectedRow(results: PlaceRows): readonly [string, (row: string) => void] {
+function useSelectedRow(
+  results: PlaceRows,
+  first: string,
+): readonly [string, (row: string) => void] {
   const [selected, setSelected] = useState('')
-  useEffect(() => setSelected(firstRow(results)), [results])
+  useEffect(() => setSelected(first), [results, first])
   return [selected, setSelected]
 }
 
 export function PlaceSearch() {
-  const { setGrp, selectTown } = useMapUrlState()
+  const { setGrp, setPoint, selectTown } = useMapUrlState()
+  const { active: busOpen, openMunicipality } = useBusUrlState()
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const { results, loading, failed } = usePlaceResults(query)
-  const [selected, setSelected] = useSelectedRow(results)
+  const municipalities = useMunicipalities(query, busOpen)
+  const first = firstRow(results, municipalities)
+  const [selected, setSelected] = useSelectedRow(results, first)
 
   // フォーカスが入ったときだけ開くのでは足りない：Enter で駅を開いたあとも、Escape で閉じたあとも、フォーカスは欄に残っている。
   const openList = (): void => setOpen(true)
@@ -170,20 +208,29 @@ export function PlaceSearch() {
     selectTown(town)
     setQuery('')
   }
+  // 選んでいた駅・地点は外す（外さないと、まちの札が駅詳細・地点のカードの裏に隠れたままになる）。
+  const openTownMap = ({ code }: NamedMunicipality): void => {
+    setGrp(null)
+    setPoint(null)
+    openMunicipality(code)
+    setQuery('')
+  }
   const openFirst = (): void => {
+    const [municipality] = municipalities
     const [station] = results.stations
     const [town] = results.towns
-    if (station !== undefined) openStation(station)
+    if (municipality !== undefined) openTownMap(municipality)
+    else if (station !== undefined) openStation(station)
     else if (town !== undefined) openTown(town)
   }
   const { holdEnter, dropEnter } = useHeldEnter({
     query,
     waiting: loading,
-    rowChosen: selected !== firstRow(results),
+    rowChosen: selected !== first,
     openFirst,
   })
   const showList = open && query.trim() !== ''
-  const empty = results.stations.length === 0 && results.towns.length === 0
+  const empty = first === ''
 
   return (
     <div className="relative w-full">
@@ -211,7 +258,7 @@ export function PlaceSearch() {
               dropEnter()
               setOpen(false)
             }}
-            placeholder={PLACE_SEARCH_PLACEHOLDER_JA}
+            placeholder={busOpen ? BUS_SEARCH_PLACEHOLDER_JA : PLACE_SEARCH_PLACEHOLDER_JA}
           />
         </div>
         {showList && (
@@ -224,6 +271,17 @@ export function PlaceSearch() {
                 <div className="py-6 text-center text-sm text-slate-400">
                   {failed ? PLACE_ERROR_JA : PLACE_EMPTY_JA}
                 </div>
+              )}
+              {municipalities.length > 0 && (
+                <CommandGroup heading={MUNICIPALITIES_HEADING_JA}>
+                  {municipalities.map((municipality) => (
+                    <MunicipalityItem
+                      key={municipality.code}
+                      municipality={municipality}
+                      onSelect={() => openTownMap(municipality)}
+                    />
+                  ))}
+                </CommandGroup>
               )}
               {results.stations.length > 0 && (
                 <CommandGroup heading={STATIONS_HEADING_JA}>

@@ -11,6 +11,7 @@
  */
 
 import { z } from 'zod'
+import { MUNICIPALITY_CODE_PATTERN, TRANSIT_LINE_ID_PATTERN } from './transit-codes'
 
 // --- 決まり ------------------------------------------------------------------------------
 
@@ -23,11 +24,6 @@ export const TRANSIT_FUTURE_YEAR = 2050
 /** 歩いて行ける距離（直線・m）。国の手順書「交通空白地の抽出と人口分析」（2025 年 4 月）と同じ値。 */
 export const STATION_WALK_M = 1000
 export const STOP_WALK_M = 500
-
-/** 市区町村のコード（5 桁・政令指定都市は区）。 */
-export const MUNICIPALITY_CODE_PATTERN = /^\d{5}$/
-/** 路線の番号（「事業者｜路線名」から作る 10 桁の 16 進。時刻表を取り直しても、名前が同じなら変わらない）。 */
-export const TRANSIT_LINE_ID_PATTERN = /^[0-9a-f]{10}$/
 
 /** 歩いて行ける公共交通の分け方。上から順に見て、はじめに当てはまったもの。 */
 export const transitClassIdSchema = z.enum(['rail', 'many', 'booked', 'one', 'none'])

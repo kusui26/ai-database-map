@@ -1,0 +1,158 @@
+/**
+ * バスの地図の決まり（純関数の部分・2026-12-31・PR-3）：寄せる余白・細かさの切り替え・指したときの言い方・押したときにすること・
+ * 印刷に写す範囲。レイヤそのものと実際の色は `tests/ui.bus.smoke.py`。
+ */
+
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { captureInsets } from '@/components/map/capture'
+import { FIT_DURATION_MS, fitBoundsInView, type CameraMap } from '@/components/map/camera'
+import { TRANSIT_EDGE_PX, TRANSIT_SHEET_RATIO, transitPadding } from '@/components/map/padding'
+import {
+  hoverTextOf,
+  OPEN_HINT_JA,
+  pressActionOf,
+  TOUCH_OPEN_ZOOM,
+  TOUCH_ZOOM_IN,
+} from '@/components/map/transitPointer'
+import { levelsFor } from '@/components/map/transitSquares'
+import { PANEL_GAP_PX, PANEL_WIDTH_PX } from '@/shared/constants'
+import { type TransitPlaces } from '@/shared/transit-map'
+
+const CARD_PX = PANEL_GAP_PX + PANEL_WIDTH_PX
+
+describe('寄せる余白', () => {
+  it('広い画面：右は札のぶんだけ空け、チャットを開いていれば左も空ける', () => {
+    const closed = transitPadding({ isDesktop: true, chatOpen: false }, 900)
+    expect(closed.right).toBe(TRANSIT_EDGE_PX + CARD_PX)
+    expect(closed.left).toBe(TRANSIT_EDGE_PX)
+    const open = transitPadding({ isDesktop: true, chatOpen: true }, 900)
+    expect(open.left).toBe(TRANSIT_EDGE_PX + CARD_PX)
+    expect(open.right).toBe(closed.right)
+  })
+
+  it('携帯：ヘッダ（か凡例の帯）の下から、引き出しの上まで。チャットは数えない（開くと札が隠れる）', () => {
+    const phone = { isDesktop: false, chatOpen: true, headerBottomPx: 100 }
+    const padding = transitPadding(phone, 664)
+    expect(padding.top).toBeGreaterThan(100)
+    expect(padding.top).toBeLessThan(120)
+    expect(padding.bottom).toBeGreaterThan(664 * TRANSIT_SHEET_RATIO)
+    expect(padding.left).toBe(padding.right)
+    expect(padding.left).toBeLessThan(CARD_PX)
+    // いちばん小さい画面でも、地図の見える所が残る
+    const small = transitPadding({ ...phone, headerBottomPx: 104 }, 553)
+    expect(553 - small.top - small.bottom).toBeGreaterThan(120)
+  })
+
+  it('引き出しの高さは、地図の出典を上げる CSS と同じ割合', () => {
+    const css = readFileSync('src/app/globals.css', 'utf8')
+    const rule = css.slice(css.indexOf("[data-map-sheet='transit']"))
+    expect(rule).toContain(`calc(${TRANSIT_SHEET_RATIO * 100}dvh + 6px)`)
+  })
+})
+
+describe('寄せる動きの長さ', () => {
+  const durationOf = (durationMs?: number): number | undefined => {
+    const durations: number[] = []
+    const map: CameraMap = {
+      getContainer: () => ({ clientWidth: 1440, clientHeight: 900 }),
+      unproject: ([x, y]) => ({ lng: x, lat: y }),
+      jumpTo: () => undefined,
+      fitBounds: (_bounds, { duration }) => durations.push(duration),
+    }
+    const padding = { top: 0, bottom: 0, left: 0, right: 0 }
+    fitBoundsInView(
+      map,
+      [0, 0, 1, 1],
+      padding,
+      13,
+      ...(durationMs === undefined ? [] : [durationMs]),
+    )
+    return durations[0]
+  }
+
+  it('言わなければふだんの長さ・0 なら動かさずに置く（開いてはじめの 1 回）', () => {
+    expect(durationOf()).toBe(FIT_DURATION_MS)
+    expect(durationOf(0)).toBe(0)
+  })
+})
+
+describe('四角の細かさ', () => {
+  it('引いた地図では粗い 1 枚だけ。切り替えの少し手前から、次の細かさも読む', () => {
+    const sides = (zoom: number) => levelsFor(zoom).map(({ cellsPerSide }) => cellsPerSide)
+    expect(sides(3)).toEqual([40])
+    expect(sides(4.1)).toEqual([40])
+    expect(sides(4.2)).toEqual([40, 20])
+    expect(sides(5.6)).toEqual([40, 20])
+    expect(sides(5.7)).toEqual([40, 20, 10])
+    expect(sides(12)).toEqual([40, 20, 10])
+  })
+})
+
+describe('指したときの言い方', () => {
+  const places: TransitPlaces = {
+    takenOn: '2026-12-27',
+    municipalities: { '22209': ['静岡県', '島田市', 138.17, 34.83, 92] },
+    closedStations: [],
+  }
+
+  it('四角：まちの名前・そのあたりの割合・押せること', () => {
+    expect(hoverTextOf({ code: '22209', percent: 42, color: '#fff' }, places)).toEqual({
+      name: '静岡県島田市',
+      detailJa: `このあたりで 1 路線だけの場所に住む人 42%\n${OPEN_HINT_JA}`,
+    })
+    expect(hoverTextOf({ code: '22209', percent: 0, color: '#fff' }, places)?.detailJa).toContain(
+      ' 0%',
+    )
+  })
+
+  it('まちの名前の上：割合は言わない', () => {
+    expect(hoverTextOf({ code: '22209', name: '島田市', order: -92 }, places)).toEqual({
+      name: '静岡県島田市',
+      detailJa: OPEN_HINT_JA,
+    })
+  })
+
+  it('名前がまだ届いていない・知らないまちなら、何も出さない', () => {
+    expect(hoverTextOf({ code: '22209', percent: 42 }, null)).toBeNull()
+    expect(hoverTextOf({ code: '99999', percent: 42 }, places)).toBeNull()
+  })
+
+  it('まちの地図の駅：駅の名前だけ', () => {
+    expect(hoverTextOf({ grp: '島田#1', name: '島田', labelJa: '島田駅' }, places)).toEqual({
+      name: '島田駅',
+      detailJa: null,
+    })
+  })
+
+  it('まちのマス：分け方の名前だけ', () => {
+    expect(hoverTextOf({ kind: 'one' }, places)).toEqual({
+      name: 'バスが 1 路線だけ',
+      detailJa: null,
+    })
+    expect(hoverTextOf({ kind: 'none' }, null)?.name).toBe('歩いて行けるバス停が見つからない')
+    expect(hoverTextOf({ kind: '知らない分け方' }, places)).toBeNull()
+    expect(hoverTextOf({}, places)).toBeNull()
+  })
+})
+
+describe('押したときにすること', () => {
+  it('マウスでは、どのズームでもまちを開く', () => {
+    expect([3, 6.4, 12].map((zoom) => pressActionOf(true, zoom))).toEqual(['open', 'open', 'open'])
+  })
+
+  it('指では、引いた地図は先に寄る。寄った先では開く（押しても寄るだけ、が続かない）', () => {
+    expect(pressActionOf(false, TOUCH_OPEN_ZOOM - 0.1)).toBe('zoomIn')
+    expect(pressActionOf(false, TOUCH_OPEN_ZOOM)).toBe('open')
+    expect(pressActionOf(false, TOUCH_ZOOM_IN)).toBe('open')
+  })
+})
+
+describe('印刷に写す範囲', () => {
+  it('寄せた余白より少し外側まで写す。画面の外にははみ出さない', () => {
+    const insets = captureInsets({ top: 84, bottom: 84, left: 16, right: 448 })
+    expect(insets).toEqual({ top: 60, bottom: 60, left: 0, right: 424 })
+    // 右は、札の裏（端から 12＋420px）まで入り込まない
+    expect(insets.right).toBeGreaterThanOrEqual(PANEL_WIDTH_PX)
+  })
+})

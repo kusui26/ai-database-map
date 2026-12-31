@@ -7,9 +7,10 @@
  * クリックで選択（flyTo＋ハイライト＋半径サークル）、状態は URL（?grp&r）に同期。
  * 駅の色分け（`?color&colorIn`・B5c）は凡例の入れ物が引いた結果をストアから受けて描く（`coloringSource.ts`）。
  * 右クリック（PC）・長押し（携帯）で地点を選ぶ（`?pt`・ピン・2026-12・`docs/261128_fix_PLAN_app_description.md` §7.2 ②-2）。
+ * バスの画面（`/bus`）では、全国から始めて、バスの地図を重ねる（`useTransitMap.ts`・2026-12-31・PR-3）。
  */
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FeatureCollection } from 'geojson'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -52,10 +53,12 @@ import { addPointPicking, type PointPicking } from './pointPicking'
 import { samePointValue } from './selection'
 import { syncSelectedPointMarker } from './selectedPointMarker'
 import { useAreaColumn } from '@/components/figure/useAreaColumn'
+import { useBusUrlState } from '@/components/transit/useBusUrlState'
 import { originSheetShown, useOriginCardFit } from '@/components/coloring/originPlacement'
 import { originOf } from '@/domain/style/origin'
 import { useColoringUrlState } from './useColoringUrlState'
 import { useMapUrlState } from './useMapUrlState'
+import { NATION_CENTER, NATION_START_ZOOM, TRANSIT_MIN_ZOOM, useTransitMap } from './useTransitMap'
 
 const STYLE_URL = process.env.NEXT_PUBLIC_MAP_STYLE_URL ?? '/map/gsi-pale-style.json'
 const TOKYO_STATION: [number, number] = [139.767, 35.681]
@@ -84,6 +87,12 @@ function visibleViewport(map: maplibregl.Map, insets: MapInsets): Viewport {
 /** 浮遊ヘッダ（`AppHeader`）の下端（px）。携帯のよく行く場所の引き出しのとき、円をこの下へ寄せる。測れなければ undefined。 */
 function mapHeaderBottomPx(): number | undefined {
   return document.querySelector('[data-map-header]')?.getBoundingClientRect().bottom
+}
+
+/** バスの画面で、地図の上をふさぐものの下端（px）：携帯の凡例の帯（`transit/MapLegend`）か、無ければヘッダ。 */
+function transitTopPx(): number | undefined {
+  const legend = document.querySelector('[data-transit-strip]')?.getBoundingClientRect()
+  return legend === undefined || legend.height === 0 ? mapHeaderBottomPx() : legend.bottom
 }
 
 /** いま開いているパネルを避ける余白（地図の幅と高さ・ヘッダの下端は寄せるときに測る・`padding.ts`）。 */
@@ -298,7 +307,7 @@ function addHandlers(
   setGrpRef: { current: SetGrp },
   setHoveredRef: { current: (info: HoverInfo | null) => void },
   pickPointRef: { current: PickPoint },
-): void {
+): PointPicking {
   // 右クリック（PC）・長押し（携帯）で地点を選ぶ（`pointPicking.ts`）。長押しの直後の click では駅を選ばない。
   const picking: PointPicking = addPointPicking(map, (point) => pickPointRef.current(point))
   // 層を 1 つの組として受ける（重なった層ごとに同じ駅を何度も選ばない・層の境目でホバーが消えない）。
@@ -345,15 +354,28 @@ function addHandlers(
   map.on('mouseleave', 'clusters', () => {
     map.getCanvas().style.cursor = ''
   })
+  return picking
+}
+
+/** 地図を作ったときの位置：ふだんは東京、バスの画面は全国（開いてすぐ、日本の全体が見える）。 */
+function startView(bus: boolean): Pick<maplibregl.MapOptions, 'center' | 'zoom' | 'minZoom'> {
+  return bus
+    ? { center: NATION_CENTER, zoom: NATION_START_ZOOM, minZoom: TRANSIT_MIN_ZOOM }
+    : { center: TOKYO_STATION, zoom: 9, minZoom: 4 }
 }
 
 export function MapView() {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const coordsRef = useRef<Map<string, Coord>>(new Map())
-  // 「地図が使える」は他（重いチャンクの先読みの開始条件）でも要るのでストアに持つ。
-  const ready = useMapStore((state) => state.ready)
+  // 背景の地図のスタイルが読めた（駅の一覧を待たずに、バスの地図を足せる）。
+  const [styled, setStyled] = useState(false)
+  // 「地図が使える」は他（重いチャンクの先読みの開始条件）でも要るのでストアに持つ。ふだんの地図とバスの画面（`/bus`）を行き来すると、
+  // 前の地図の「使える」が残ったまま新しい地図ができるので、自分の背景が読めるまでは使わない（読む前に触ると MapLibre が落ちる）。
+  const mapReady = useMapStore((state) => state.ready)
   const setReady = useMapStore((state) => state.setReady)
+  const ready = mapReady && styled
+  const pickingRef = useRef<PointPicking | null>(null)
 
   const { grp, setGrp, point, setPoint, radiusM } = useMapUrlState()
   const { layerKeys: hazardLayerKeys, opacity: hazardOpacity } = useHazardUrlState()
@@ -397,7 +419,10 @@ export function MapView() {
   const areaColumn = useAreaColumn()
   const areaColumnOpen = areaColumn.open
   const pointOpen = point !== null
-  const drawerOpen = grp !== null || pointOpen
+  // バスの画面の札は、駅詳細・地点のカードと同じ右の枠に出る（どちらかを開いているあいだは隠れる）。
+  const { active: busOpen, openMunicipality } = useBusUrlState()
+  const busOpenRef = useRef(busOpen)
+  const drawerOpen = grp !== null || pointOpen || busOpen
   // よく行く場所の札：携帯は下の引き出し、広い画面は右下の札（2026-12-12・札と同じ判定・`coloring/originPlacement.ts`）。
   const { coloring } = useColoringUrlState()
   const hasOrigin = originOf(coloring) !== null
@@ -436,9 +461,7 @@ export function MapView() {
     const map = new maplibregl.Map({
       container,
       style: STYLE_URL,
-      center: TOKYO_STATION,
-      zoom: 9,
-      minZoom: 4,
+      ...startView(busOpenRef.current),
       maxZoom: 18,
       // 出典は既定のコントロールを使わず、スタイルが読めてから自前で足す（`attribution.ts`・
       // `load` の中）。常時展開（既定はドラッグで畳まれる）・並び順・ⓘ をそこで決める。
@@ -468,6 +491,7 @@ export function MapView() {
     }
     map.on('moveend', reportCenter)
 
+    map.on('style.load', () => setStyled(true))
     map.on('load', () => {
       // 出典（ベース地図の出典をスタイルから読むので、スタイルが揃ってから）。
       // 駅データの取得を待たない——出典は地図が見えた瞬間から出ているべきもの。
@@ -487,7 +511,7 @@ export function MapView() {
           map.addSource('radius', { type: 'geojson', data: EMPTY_FC })
           map.addSource('highlight', { type: 'geojson', data: EMPTY_FC }) // 非クラスタ（ハイライト専用）
           addLayers(map)
-          addHandlers(map, setGrpRef, setHoveredRef, pickPointRef)
+          pickingRef.current = addHandlers(map, setGrpRef, setHoveredRef, pickPointRef)
           setReady(true)
           // 初期位置は動かないので `moveend` が来ない。1 回だけ自分で報告する。
           reportCenter()
@@ -503,9 +527,29 @@ export function MapView() {
       map.remove()
       mapRef.current = null
       pointMarkerRef.current = null
+      pickingRef.current = null
+      setStyled(false)
       setReady(false)
     }
   }, [])
+
+  // バスの画面（`/bus`）の地図。
+  const openPanelsNow = useCallback((): OpenPanels => {
+    const headerBottomPx = transitTopPx()
+    const open = openPanelsRef.current
+    return headerBottomPx === undefined ? open : { ...open, headerBottomPx }
+  }, [])
+  const justPicked = useCallback(() => pickingRef.current?.justPicked() ?? false, [])
+  useTransitMap({
+    mapRef,
+    styled,
+    ready,
+    coordsRef,
+    openPanels: openPanelsNow,
+    justPicked,
+    openMunicipality,
+    openStation: setGrp,
+  })
 
   // パネルを開閉したら、地図が動かなくても見えている範囲が変わる（チャットを閉じれば左が見える）。
   useEffect(() => {
@@ -667,14 +711,16 @@ export function MapView() {
     })
   }, [ready, grp, pointKey, radiusM])
 
+  // 携帯のバスの画面は、下に札の引き出しがいつも出ている。地図の出典はその上に置く（`globals.css`）。
+  const transitSheet = busOpen && !isDesktop && !chatOpen && grp === null && !pointOpen
   return (
-    <div className="absolute inset-0">
+    <div className="absolute inset-0" data-map-sheet={transitSheet ? 'transit' : undefined}>
       {/* 長押しで地点を選ぶので、iOS の長押しのメニュー（呼び出し）を出さない。 */}
       <div
         ref={containerRef}
         className="size-full select-none [-webkit-touch-callout:none]"
         role="application"
-        aria-label="駅データの地図（ドラッグで移動・ホイールで拡大縮小・右クリックか長押しで地点を選ぶ）"
+        aria-label={`${busOpen ? 'バスの地図' : '駅データの地図'}（ドラッグで移動・ホイールで拡大縮小・右クリックか長押しで地点を選ぶ）`}
       />
       <HoverTooltip />
     </div>

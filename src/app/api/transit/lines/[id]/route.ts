@@ -1,6 +1,6 @@
 import { loadTransitLine } from '@/domain/transit/line'
 import { BadRequestError, CACHE, handle, json, NotFoundError } from '@/lib/http'
-import { TRANSIT_LINE_ID_PATTERN } from '@/shared/transit'
+import { TRANSIT_LINE_ID_PATTERN } from '@/shared/transit-codes'
 
 export const runtime = 'nodejs'
 

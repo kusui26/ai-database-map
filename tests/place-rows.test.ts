@@ -4,10 +4,19 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { firstRow, NO_ROWS, stationRow, townRow } from '@/components/search/placeRows'
+import {
+  firstRow,
+  municipalityRow,
+  NO_ROWS,
+  stationRow,
+  townRow,
+} from '@/components/search/placeRows'
 import { isListKey } from '@/components/search/useHeldEnter'
+import { namedMunicipalities } from '@/components/search/useMunicipalities'
+import { municipalitiesMatching } from '@/domain/transit/municipality-match'
 import { type StationSummary } from '@/shared/api'
 import { type Town } from '@/shared/town'
+import { type TransitPlaces } from '@/shared/transit-map'
 
 function station(grp: string): StationSummary {
   return {
@@ -67,5 +76,40 @@ describe('いちばん上の行', () => {
 
   it('行の値は、駅と町丁目で重ならない', () => {
     expect(stationRow(station('1'))).not.toBe(townRow(town('1')))
+  })
+})
+
+describe('バスの画面の、市区町村の行（2026-12-31）', () => {
+  const places: TransitPlaces = {
+    takenOn: '2026-12-27',
+    municipalities: {
+      '22209': ['静岡県', '島田市', 138.17, 34.83, 92],
+      '14109': ['神奈川県', '横浜市港北区', 139.64, 35.55, 369],
+    },
+    closedStations: [],
+  }
+
+  it('市区町村があれば、駅より上。無ければ、いままでどおり駅が先頭', () => {
+    const rows = { stations: [FUNABASHI], towns: [HONCHO] }
+    expect(firstRow(rows, [{ code: '22209' }])).toBe(municipalityRow({ code: '22209' }))
+    expect(firstRow(rows, [])).toBe(stationRow(FUNABASHI))
+    expect(firstRow(rows)).toBe(stationRow(FUNABASHI))
+  })
+
+  it('市区町村・駅・町丁目の行の値は、どれも別（同じ番号でも取り違えない）', () => {
+    const code = '122040010001'
+    const values = [municipalityRow({ code }), stationRow(station(code)), townRow(town(code))]
+    expect(new Set(values).size).toBe(3)
+  })
+
+  it('手元の一覧を、共通 API と同じ比べ方で引く（「市」を省く・区だけ・都道府県つき）', () => {
+    const all = namedMunicipalities(places)
+    const found = (query: string) => municipalitiesMatching(query, all).map(({ code }) => code)
+    expect(found('島田')).toEqual(['22209'])
+    expect(found('静岡県島田市')).toEqual(['22209'])
+    expect(found('港北区')).toEqual(['14109'])
+    expect(found('横浜')).toEqual(['14109'])
+    expect(found('亀有')).toEqual([])
+    expect(found('')).toEqual([])
   })
 })

@@ -40,6 +40,17 @@ export function originSheetPeekPx(mapHeightPx: number): number {
   return Math.min(ORIGIN_SHEET_PEEK_MAX_PX, Math.round(mapHeightPx * POINT_SHEET_HEIGHT_RATIO))
 }
 
+/**
+ * バスの画面（`/bus`・2026-12-31・PR-3）の、携帯の引き出しの高さ（地図の高さに対する割合）。中身がいつ届いても高さを変えない——
+ * 寄せた地図が、あとから引き出しの裏に入らないように。
+ */
+export const TRANSIT_SHEET_RATIO = 0.5
+/** バスの地図を寄せるときの、画面の端・ヘッダ・札からの余白（px）。日本の全体・まちの全体を大きく見せたいので、ふだんより狭い。 */
+export const TRANSIT_EDGE_PX = 16
+/** 広い画面で、ヘッダの下と、道具のボタンの行の上に空ける高さ（px）。 */
+const TRANSIT_TOP_PX = 84
+const TRANSIT_BOTTOM_PX = 84
+
 /** 開いているパネル。 */
 export type OpenPanels = {
   readonly isDesktop: boolean
@@ -102,6 +113,28 @@ export function flyPadding(open: OpenPanels, mapWidthPx: number, mapHeightPx = 0
     bottom: BASE_PAD_PX + sheet,
     left: roomy ? left + column : left,
     right,
+  }
+}
+
+/** バスの地図（全国・まち）を寄せる余白：広い画面は右の札と左のチャット、携帯はヘッダと下の引き出しを避ける。 */
+export function transitPadding(
+  open: Pick<OpenPanels, 'isDesktop' | 'chatOpen' | 'headerBottomPx'>,
+  mapHeightPx: number,
+): FlyPadding {
+  if (!open.isDesktop) {
+    return {
+      top: (open.headerBottomPx ?? BASE_PAD_PX) + TRANSIT_EDGE_PX / 2,
+      bottom: Math.round(mapHeightPx * TRANSIT_SHEET_RATIO) + TRANSIT_EDGE_PX / 2,
+      left: TRANSIT_EDGE_PX,
+      right: TRANSIT_EDGE_PX,
+    }
+  }
+  const panel = PANEL_GAP_PX + PANEL_WIDTH_PX
+  return {
+    top: TRANSIT_TOP_PX,
+    bottom: TRANSIT_BOTTOM_PX,
+    left: TRANSIT_EDGE_PX + (open.chatOpen ? panel : 0),
+    right: TRANSIT_EDGE_PX + panel,
   }
 }
 

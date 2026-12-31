@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import { type ColoredStation } from '@/domain/style/coloring'
 import { type StationRings } from '@/shared/area-summary'
+import { type TransitBounds, type TransitCells, type TransitDistrict } from '@/shared/transit'
 import { roundViewport, sameViewport, type Viewport } from '@/shared/viewport'
 
 export type HoverInfo = {
@@ -31,6 +32,28 @@ export type MapStationColoring = {
    */
   readonly rings: readonly StationRings[]
 }
+
+/**
+ * バスの地図（`/bus`・2026-12-31・PR-3）。全国の四角か、選んだまちのマス。共通 API を引いた結果を、バスの画面の入れ物
+ * （`transit/TransitHost`）が書き、地図は描くだけ（`map/useTransitMap.ts`）。`waiting` は、開いたまちの答えを待っているあいだ
+ * （ふだんの駅の印を一瞬出さないため、何も描かない）。
+ */
+export type MapTransitView =
+  | { readonly kind: 'waiting' }
+  | { readonly kind: 'nation' }
+  | {
+      readonly kind: 'municipality'
+      readonly code: string
+      readonly cells: TransitCells
+      readonly bounds: TransitBounds
+      readonly districts: readonly TransitDistrict[]
+    }
+
+/** 地図を写した絵（data URL と、縦横の px）。 */
+export type MapImage = { readonly url: string; readonly width: number; readonly height: number }
+
+/** 地区の一覧で選んだ地区（地図をそこへ寄せて、印を付ける）。 */
+export type TransitFocus = { readonly nameJa: string; readonly lon: number; readonly lat: number }
 
 /**
  * チャットが指した**駅ではない地点**（`showPoint`・260824_flood §6.4）。
@@ -108,6 +131,15 @@ type MapStore = {
   stationColoring: MapStationColoring | null
   setStationColoring: (coloring: MapStationColoring | null) => void
 
+  /** バスの地図（null＝ふだんの地図）。替えると、選んでいた地区は外れる。 */
+  transitView: MapTransitView | null
+  setTransitView: (view: MapTransitView | null) => void
+  transitFocus: TransitFocus | null
+  setTransitFocus: (focus: TransitFocus | null) => void
+  /** いま見えている地図を絵にする手続き（まちの一覧の印刷・地図が用意し、使えないあいだは null）。 */
+  captureTransitMap: (() => MapImage | null) | null
+  setCaptureTransitMap: (capture: (() => MapImage | null) | null) => void
+
   /** 地図の中心（丸め済み・未初期化は null）。 */
   center: MapCenter | null
   /** 地図が止まったときに呼ぶ。**丸めて変化が無ければ何もしない**（無駄な再描画を作らない）。 */
@@ -152,6 +184,13 @@ export const useMapStore = create<MapStore>((set, get) => ({
 
   stationColoring: null,
   setStationColoring: (coloring) => set({ stationColoring: coloring }),
+
+  transitView: null,
+  setTransitView: (view) => set({ transitView: view, transitFocus: null }),
+  transitFocus: null,
+  setTransitFocus: (focus) => set({ transitFocus: focus }),
+  captureTransitMap: null,
+  setCaptureTransitMap: (capture) => set({ captureTransitMap: capture }),
 
   center: null,
   setCenter: (center) => {

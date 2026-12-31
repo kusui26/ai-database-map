@@ -55,18 +55,17 @@ function Actions({
 
 /** 見出しと、いまの並べ方（会社が 1 つだけなら、その名前も）。 */
 function Heading({
-  districts,
+  count,
+  operator,
   order,
 }: {
-  districts: readonly TransitDistrict[]
+  count: number
+  operator: string | null
   order: DistrictOrder
 }) {
-  const operator = onlyOperatorOf(districts)
   return (
     <div>
-      <h3 className="text-sm font-semibold text-slate-900">
-        バスが 1 路線だけの地区（{districts.length}）
-      </h3>
+      <h3 className="text-sm font-semibold text-slate-900">バスが 1 路線だけの地区（{count}）</h3>
       <p className="text-[11px] text-slate-500">
         {DISTRICT_ORDER_LABELS_JA[order]}
         {operator !== null && `・運行はどれも${operator}`}
@@ -103,6 +102,8 @@ export function DistrictSection({
   const [all, setAll] = useState(false)
   const focus = useMapStore((state) => state.transitFocus)
   const setFocus = useMapStore((state) => state.setTransitFocus)
+  // 会社が 1 つだけかは、見せている行ではなく一覧の全部で決める（はじめの 8 地区だけが同じ会社のまちで、名前が消えないように）。
+  const operator = onlyOperatorOf(districts)
   const select = ({ nameJa, lon, lat }: TransitDistrict): void => {
     setFocus({ nameJa, lon, lat })
     onShowMap()
@@ -110,11 +111,12 @@ export function DistrictSection({
   return (
     <section>
       <div className="mb-1 flex items-baseline justify-between gap-2">
-        <Heading districts={districts} order={order} />
+        <Heading count={districts.length} operator={operator} order={order} />
         <Actions municipality={municipality} order={order} />
       </div>
       <DistrictTable
         districts={districtsInOrder(districts, order).slice(0, all ? undefined : FIRST_DISTRICTS)}
+        withOperator={operator === null}
         order={order}
         onOrder={setOrder}
         selected={focus?.nameJa ?? null}

@@ -4,11 +4,13 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import type maplibregl from 'maplibre-gl'
+import { describe, expect, it, vi } from 'vitest'
 import { captureInsets } from '@/components/map/capture'
 import { FIT_DURATION_MS, fitBoundsInView, type CameraMap } from '@/components/map/camera'
 import { TRANSIT_EDGE_PX, TRANSIT_SHEET_RATIO, transitPadding } from '@/components/map/padding'
 import {
+  addTransitPointer,
   hoverTextOf,
   OPEN_HINT_JA,
   pressActionOf,
@@ -16,6 +18,7 @@ import {
   TOUCH_ZOOM_IN,
 } from '@/components/map/transitPointer'
 import { levelsFor } from '@/components/map/transitSquares'
+import { MIN_VISIBLE_WIDTH_PX } from '@/components/map/visibleBounds'
 import { PANEL_GAP_PX, PANEL_WIDTH_PX } from '@/shared/constants'
 import { type TransitPlaces } from '@/shared/transit-map'
 
@@ -23,24 +26,33 @@ const CARD_PX = PANEL_GAP_PX + PANEL_WIDTH_PX
 
 describe('寄せる余白', () => {
   it('広い画面：右は札のぶんだけ空け、チャットを開いていれば左も空ける', () => {
-    const closed = transitPadding({ isDesktop: true, chatOpen: false }, 900)
+    const closed = transitPadding({ isDesktop: true, chatOpen: false }, 1440, 900)
     expect(closed.right).toBe(TRANSIT_EDGE_PX + CARD_PX)
     expect(closed.left).toBe(TRANSIT_EDGE_PX)
-    const open = transitPadding({ isDesktop: true, chatOpen: true }, 900)
+    const open = transitPadding({ isDesktop: true, chatOpen: true }, 1440, 900)
     expect(open.left).toBe(TRANSIT_EDGE_PX + CARD_PX)
     expect(open.right).toBe(closed.right)
   })
 
+  it('チャットも避けると見える幅が残らない画面（820px など）では、チャットは避けない（余白の和が地図より広いと、寄せられない）', () => {
+    for (const widthPx of [640, 820, 1024, 1180, 1440]) {
+      const { left, right } = transitPadding({ isDesktop: true, chatOpen: true }, widthPx, 900)
+      expect(widthPx - left - right).toBeGreaterThanOrEqual(MIN_VISIBLE_WIDTH_PX)
+    }
+    const { left } = transitPadding({ isDesktop: true, chatOpen: true }, 820, 900)
+    expect(left).toBe(TRANSIT_EDGE_PX)
+  })
+
   it('携帯：ヘッダ（か凡例の帯）の下から、引き出しの上まで。チャットは数えない（開くと札が隠れる）', () => {
     const phone = { isDesktop: false, chatOpen: true, headerBottomPx: 100 }
-    const padding = transitPadding(phone, 664)
+    const padding = transitPadding(phone, 390, 664)
     expect(padding.top).toBeGreaterThan(100)
     expect(padding.top).toBeLessThan(120)
     expect(padding.bottom).toBeGreaterThan(664 * TRANSIT_SHEET_RATIO)
     expect(padding.left).toBe(padding.right)
     expect(padding.left).toBeLessThan(CARD_PX)
     // いちばん小さい画面でも、地図の見える所が残る
-    const small = transitPadding({ ...phone, headerBottomPx: 104 }, 553)
+    const small = transitPadding({ ...phone, headerBottomPx: 104 }, 375, 553)
     expect(553 - small.top - small.bottom).toBeGreaterThan(120)
   })
 
@@ -101,9 +113,11 @@ describe('指したときの言い方', () => {
       name: '静岡県島田市',
       detailJa: `この四角に住む人の 42% が、1 路線だけの場所\n${OPEN_HINT_JA}`,
     })
-    expect(hoverTextOf({ code: '22209', percent: 0, color: '#fff' }, places)?.detailJa).toContain(
-      'の 0% が',
-    )
+    const share = (percent: number) => hoverTextOf({ code: '22209', percent }, places)?.detailJa
+    expect(share(0)).toContain('の 0% が')
+    // いるのに「0%」と言わない（ファイルは、0 より大きく 1 に届かない割合を 0.5 と書く）
+    expect(share(0.5)).toContain('の 1% 未満が')
+    expect(share(1)).toContain('の 1% が')
   })
 
   it('まちの名前の上：割合は言わない', () => {
@@ -145,6 +159,72 @@ describe('押したときにすること', () => {
     expect(pressActionOf(false, TOUCH_OPEN_ZOOM - 0.1)).toBe('zoomIn')
     expect(pressActionOf(false, TOUCH_OPEN_ZOOM)).toBe('open')
     expect(pressActionOf(false, TOUCH_ZOOM_IN)).toBe('open')
+  })
+})
+
+describe('地図を押す', () => {
+  type Handler = (event: unknown) => void
+
+  /** 押したときの動きだけを試す、小さな地図（`zoom` のズーム・押した所に `properties` のものがある）。 */
+  function pressed(properties: Record<string, unknown>, zoom: number, canHover: boolean) {
+    const handlers = new Map<string, Handler>()
+    const easeTo = vi.fn()
+    const map = {
+      on: (type: string, _layers: unknown, handler: Handler) => handlers.set(type, handler),
+      off: () => undefined,
+      getZoom: () => zoom,
+      getCanvas: () => ({ style: { cursor: '' } }),
+      easeTo,
+    }
+    const actions = {
+      places: () => null,
+      hover: vi.fn(),
+      open: vi.fn(),
+      openStation: vi.fn(),
+      justPicked: vi.fn(() => false),
+    }
+    // @ts-expect-error 使う操作だけの、小さな地図
+    const typed: maplibregl.Map = map
+    addTransitPointer(typed, actions, canHover)
+    const press = (): void =>
+      handlers.get('click')?.({ features: [{ properties }], lngLat: { lng: 133.0, lat: 33.5 } })
+    return { ...actions, easeTo, press }
+  }
+
+  it('指で引いた地図を押すと、押した所を動かさずに寄る（真ん中へ運ばない）。まちはまだ開かない', () => {
+    const { press, easeTo, open } = pressed({ code: '39209', percent: 40 }, 4, false)
+    press()
+    expect(easeTo).toHaveBeenCalledWith({
+      zoom: TOUCH_ZOOM_IN,
+      around: { lng: 133.0, lat: 33.5 },
+      duration: FIT_DURATION_MS,
+    })
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('マウスで押す・寄ってから指で押すと、まちを開く。駅は、駅を開く', () => {
+    for (const [zoom, canHover] of [
+      [4, true],
+      [TOUCH_ZOOM_IN, false],
+    ] as const) {
+      const { press, easeTo, open } = pressed({ code: '39209', percent: 40 }, zoom, canHover)
+      press()
+      expect(open).toHaveBeenCalledWith('39209')
+      expect(easeTo).not.toHaveBeenCalled()
+    }
+    const station = pressed({ grp: '島田#1', labelJa: '島田駅' }, 10, true)
+    station.press()
+    expect(station.openStation).toHaveBeenCalledWith('島田#1')
+    expect(station.open).not.toHaveBeenCalled()
+  })
+
+  it('長押しで地点を選んだ指を離しても、まちも駅も開かない', () => {
+    for (const properties of [{ code: '39209', percent: 40 }, { grp: '島田#1' }]) {
+      const { press, easeTo, open, openStation, justPicked } = pressed(properties, 10, false)
+      justPicked.mockReturnValue(true)
+      press()
+      expect([open, openStation, easeTo].map((each) => each.mock.calls.length)).toEqual([0, 0, 0])
+    }
   })
 })
 

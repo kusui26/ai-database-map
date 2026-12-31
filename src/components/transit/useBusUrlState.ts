@@ -33,7 +33,13 @@ export type BusUrlState = {
 export function useBusUrlState(): BusUrlState {
   const active = usePathname() === BUS_PATH
   const [code, setCode] = useQueryState('m', municipalityParser)
-  const openMunicipality = useCallback((next: string) => void setCode(next), [setCode])
+  // 開いているまちをもう一度選んでも、何も書かない（同じ URL の履歴を積まない・`map/selection.ts` と同じ考え）。
+  const openMunicipality = useCallback(
+    (next: string) => {
+      if (next !== code) void setCode(next)
+    },
+    [code, setCode],
+  )
   const openNation = useCallback(() => void setCode(null), [setCode])
   return { active, code: active ? code : null, openMunicipality, openNation }
 }

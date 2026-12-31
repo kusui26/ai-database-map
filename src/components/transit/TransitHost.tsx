@@ -3,19 +3,15 @@
 /**
  * バスの画面（`/bus`）の入れ物（2026-12-31・PR-3）。`/bus` のページだけが `MapShell` に渡す——ふだんの地図には載せない。
  *
- * URL（`?m=`）のまちを共通 API で引き、①地図に描くものをストアへ渡し（描くのは `map/useTransitMap.ts`）、②札を出す。駅か地点を
- * 選んでいるあいだは、同じ場所に駅詳細・地点のカードが出るので札を隠す（まちの色分けは残す・全国の図は隠して、ふだんの地図にする）。
- * 携帯では、チャットを開いているあいだも隠す（下のシートと重なる）。
+ * URL（`?m=`）のまちを共通 API で引き、①地図に描くものをストアへ渡し（描くのは `map/useTransitMap.ts`）、②札を出す（出すかどうかは
+ * `useBusScreen.ts`）。
  */
 
-import { useEffect, useMemo, useState } from 'react'
-import { useIsDesktop } from '@/hooks/useIsDesktop'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { messageJaOf } from '@/lib/fetch-json'
 import { appGuide } from '@/shared/guide'
 import { type TransitMunicipality, type TransitNation } from '@/shared/transit'
-import { useChatStore } from '@/stores/chatStore'
 import { useMapStore, type MapTransitView } from '@/stores/mapStore'
-import { useMapUrlState } from '@/components/map/useMapUrlState'
 import { MunicipalityMapLegend, NationMapLegend } from './MapLegend'
 import { MunicipalityBody } from './MunicipalityCard'
 import { MunicipalityHeader } from './MunicipalityHeader'
@@ -23,6 +19,7 @@ import { MunicipalitySearch } from './MunicipalitySearch'
 import { NationCard } from './NationCard'
 import { BUS_QUESTION_JA } from './NationFigures'
 import { TransitFrame } from './TransitFrame'
+import { useBusScreen } from './useBusScreen'
 import { useBusUrlState } from './useBusUrlState'
 import { useTransitMunicipality, useTransitNation, type Loaded } from './useTransitData'
 
@@ -55,12 +52,29 @@ function useTitle(nameJa: string | null): void {
   }, [nameJa])
 }
 
+/**
+ * まちを開いた・閉じたら、フォーカスを新しい札へ移す（返り値を札に付ける）。前の札ごと消えると、キーボードで使う人は画面のはじめからに
+ * なるため。地図やヘッダの検索欄から開いたときは、そこに残す。
+ */
+function useCardFocus(code: string | null): RefObject<HTMLElement | null> {
+  const card = useRef<HTMLElement>(null)
+  const shown = useRef(code)
+  useEffect(() => {
+    if (shown.current === code) return
+    shown.current = code
+    if (document.activeElement === document.body) card.current?.focus({ preventScroll: true })
+  }, [code])
+  return card
+}
+
 /** まちの札。 */
 function MunicipalityPanel({
+  frameRef,
   municipality,
   onOpen,
   onClose,
 }: {
+  frameRef: RefObject<HTMLElement | null>
   municipality: Loaded<TransitMunicipality>
   onOpen: (code: string) => void
   onClose: () => void
@@ -68,15 +82,17 @@ function MunicipalityPanel({
   const [searching, setSearching] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const { data, error } = municipality
+  const failed = data === undefined && error !== undefined
   return (
     <TransitFrame
       labelJa="バスが 1 路線だけの場所（まち）"
+      frameRef={frameRef}
       expanded={expanded}
       onExpand={setExpanded}
       header={
         <MunicipalityHeader
           municipality={data}
-          failed={error !== undefined}
+          failed={failed}
           searching={searching}
           onSearch={() => setSearching(!searching)}
           onClose={onClose}
@@ -94,12 +110,12 @@ function MunicipalityPanel({
             onFocus={() => setExpanded(true)}
           />
         )}
-        {error !== undefined && (
+        {failed && (
           <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
             {messageJaOf(error, 'まちの数を取得できませんでした。')}
           </p>
         )}
-        {data === undefined && error === undefined && (
+        {data === undefined && !failed && (
           <div aria-hidden className="h-72 animate-pulse rounded-xl bg-slate-100" />
         )}
         {data !== undefined && (
@@ -111,9 +127,11 @@ function MunicipalityPanel({
 }
 
 function NationPanel({
+  frameRef,
   nation,
   onOpen,
 }: {
+  frameRef: RefObject<HTMLElement | null>
   nation: Loaded<TransitNation>
   onOpen: (code: string) => void
 }) {
@@ -125,7 +143,12 @@ function NationPanel({
     if (!next) setSearching(false)
   }
   return (
-    <TransitFrame labelJa="バスが 1 路線だけの場所（全国）" expanded={expanded} onExpand={expand}>
+    <TransitFrame
+      labelJa="バスが 1 路線だけの場所（全国）"
+      frameRef={frameRef}
+      expanded={expanded}
+      onExpand={expand}
+    >
       <NationCard
         nation={nation}
         searching={searching}
@@ -141,34 +164,35 @@ function NationPanel({
 
 export function TransitHost({ initialNation }: { initialNation: TransitNation | null }) {
   const { code, openMunicipality, openNation } = useBusUrlState()
-  const { grp, point } = useMapUrlState()
-  const isDesktop = useIsDesktop()
-  const chatOpen = useChatStore((state) => state.open)
+  const { selecting, resting, cardShown } = useBusScreen()
   const nation = useTransitNation(initialNation)
   const municipality = useTransitMunicipality(code)
-  const selecting = grp !== null || point !== null
   const townView = useTownView(municipality.data)
   // 全国の図は、駅か地点を選んでいるあいだは隠して、ふだんの地図にする。まちの色分けは残す。開けなかったまちの代わりは、全国の図。
   const nationView = selecting ? null : NATION_VIEW
-  const failed = municipality.error !== undefined
-  useMapView(code === null || failed ? nationView : townView)
+  // 前に読めたまちの読み直しだけが失敗したときは、持っている値のまま出す。
+  const failed = municipality.error !== undefined && municipality.data === undefined
+  const view = code === null || failed ? nationView : townView
+  useMapView(resting ? null : view)
   useTitle(code === null ? null : (municipality.data?.nameJa ?? null))
+  const frameRef = useCardFocus(code)
 
-  if (selecting || (!isDesktop && chatOpen)) return null
+  if (!cardShown) return null
   if (code === null) {
     return (
       <>
         <NationMapLegend />
-        <NationPanel nation={nation} onOpen={openMunicipality} />
+        <NationPanel frameRef={frameRef} nation={nation} onOpen={openMunicipality} />
       </>
     )
   }
   return (
     <>
-      <MunicipalityMapLegend />
+      {failed ? <NationMapLegend /> : <MunicipalityMapLegend />}
       <MunicipalityPanel
         // まちが替わったら、並べ替え・「すべて見る」・送った位置をはじめからにする。
         key={code}
+        frameRef={frameRef}
         municipality={municipality}
         onOpen={openMunicipality}
         onClose={openNation}

@@ -49,6 +49,8 @@ type TransitMapParams = {
   /** いま開いているパネル（安定した関数を渡す）。 */
   readonly openPanels: () => OpenPanels
   readonly justPicked: () => boolean
+  /** 駅か地点を選んでいるか（そのあいだは、寄せるのをそちらに任せる）。 */
+  readonly selecting: () => boolean
   readonly openMunicipality: (code: string) => void
   readonly openStation: (grp: string) => void
 }
@@ -59,7 +61,8 @@ function usableMap({ mapRef, styled }: Pick<TransitMapParams, 'mapRef' | 'styled
 }
 
 function paddingOf(map: maplibregl.Map, openPanels: () => OpenPanels): FlyPadding {
-  return transitPadding(openPanels(), map.getContainer().clientHeight)
+  const { clientWidth, clientHeight } = map.getContainer()
+  return transitPadding(openPanels(), clientWidth, clientHeight)
 }
 
 /** 全国か、まちの範囲へ寄せる。 */
@@ -100,18 +103,20 @@ function useScope(params: TransitMapParams, view: MapTransitView | null): void {
   }, [mapRef, styled, ready, scope])
 }
 
-/** 中身を描いて、そこへ寄せる。開いてはじめの 1 回は、動かさずに置く。 */
+/** 中身を描いて、そこへ寄せる。開いてはじめの 1 回は、動かさずに置く。駅か地点を選んでいれば、選んだ所へ寄せる動きを上書きしない。 */
 function useView(params: TransitMapParams, view: MapTransitView | null): void {
-  const { mapRef, styled, openPanels } = params
+  const { mapRef, styled, openPanels, selecting } = params
   const placedRef = useRef(false)
   useEffect(() => {
     const map = usableMap({ mapRef, styled })
     if (map === null || view === null || view.kind === 'waiting') return
     drawMunicipality(map, view)
-    const bounds = view.kind === 'municipality' ? view.bounds : NATION_BOUNDS
-    fitTo(map, bounds, paddingOf(map, openPanels), placedRef.current ? FIT_DURATION_MS : 0)
+    const durationMs = placedRef.current ? FIT_DURATION_MS : 0
     placedRef.current = true
-  }, [mapRef, styled, openPanels, view])
+    if (selecting()) return
+    const bounds = view.kind === 'municipality' ? view.bounds : NATION_BOUNDS
+    fitTo(map, bounds, paddingOf(map, openPanels), durationMs)
+  }, [mapRef, styled, openPanels, selecting, view])
 }
 
 /** 全国の四角。 */

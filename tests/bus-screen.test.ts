@@ -12,6 +12,7 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { BusSkeleton } from '@/components/transit/BusSkeleton'
+import { DistrictSection } from '@/components/transit/DistrictSection'
 import { DistrictTable, onlyOperatorOf } from '@/components/transit/DistrictTable'
 import { MunicipalityMapLegend, NationMapLegend } from '@/components/transit/MapLegend'
 import { MunicipalityBody } from '@/components/transit/MunicipalityCard'
@@ -22,6 +23,7 @@ import {
   NationFigures,
   NOT_ABOLITION_JA,
 } from '@/components/transit/NationFigures'
+import { busScreenOf, type OpenThings } from '@/components/transit/useBusScreen'
 import { municipalityOf } from '@/domain/transit/municipality'
 import { nationOf } from '@/domain/transit/nation'
 import { CONTACT_EMAIL } from '@/shared/contact'
@@ -174,19 +176,21 @@ describe('まちの札', () => {
 
 describe('地区の一覧', () => {
   const [a, b] = [townLine(), townLine({ id: 'ffffffffff', operator: '宿毛市', name: '環状線' })]
-  const rowsOf = (lines: readonly (typeof a)[]) =>
+  const townOf = (lines: readonly (typeof a)[]) =>
     municipalityOf(
       townRow({
-        lines: [...lines],
+        lines: [...new Set(lines)],
         districts: lines.map((line, index) =>
           townDistrict({ lineId: line.id, district: `地区${index}`, people: 100 - index }),
         ),
       }),
-    ).districts
+    )
+  const rowsOf = (lines: readonly (typeof a)[]) => townOf(lines).districts
   const table = (lines: readonly (typeof a)[], order: 'people' | 'trips' = 'people') =>
     renderToStaticMarkup(
       createElement(DistrictTable, {
         districts: rowsOf(lines),
+        withOperator: onlyOperatorOf(rowsOf(lines)) === null,
         order,
         onOrder: () => undefined,
         selected: '地区0',
@@ -201,6 +205,20 @@ describe('地区の一覧', () => {
     expect(table([a, b])).toContain('>宿毛市<')
   })
 
+  it('はじめの 8 地区がどれも同じ会社でも、隠れている地区に別の会社があれば、行ごとに会社の名前を書く', () => {
+    const section = (lines: readonly (typeof a)[]) =>
+      textOf(
+        createElement(DistrictSection, { municipality: townOf(lines), onShowMap: () => undefined }),
+      )
+    const eight = Array.from({ length: 8 }, () => a)
+    const mixed = section([...eight, b])
+    expect(mixed).toContain('9 地区をすべて見る')
+    expect(mixed).not.toContain('運行はどれも')
+    expect(mixed.split(a.operator).length - 1).toBeGreaterThanOrEqual(8)
+    const same = section([...eight, a])
+    expect(same).toContain(`運行はどれも${a.operator}`)
+  })
+
   it('並べ替えの向きを、読み上げにも伝える（本数だけは少ない順）', () => {
     expect(table([a]).match(/aria-sort="[a-z]+"/g)).toEqual([
       'aria-sort="descending"',
@@ -208,6 +226,42 @@ describe('地区の一覧', () => {
       'aria-sort="none"',
     ])
     expect(table([a], 'trips')).toContain('aria-sort="ascending"')
+  })
+})
+
+describe('札を出すか', () => {
+  const alone: OpenThings = {
+    active: true,
+    stationOrPoint: false,
+    coloring: false,
+    chatOpen: false,
+    isDesktop: true,
+  }
+  const screen = (over: Partial<OpenThings>) => busScreenOf({ ...alone, ...over })
+
+  it('バスの画面だけを開いているとき。ふだんの地図では、何が開いていても出さない', () => {
+    expect(screen({})).toEqual({ selecting: false, resting: false, cardShown: true })
+    const usual = { active: false, stationOrPoint: true, coloring: true }
+    expect(screen(usual)).toEqual({ selecting: false, resting: false, cardShown: false })
+  })
+
+  it('駅か地点を選ぶと、札だけ隠す（地図は休まない）', () => {
+    const found = screen({ stationOrPoint: true })
+    expect(found).toEqual({ selecting: true, resting: false, cardShown: false })
+  })
+
+  it('駅の色分けを出すと、バスの地図ごと休む', () => {
+    expect(screen({ coloring: true })).toEqual({
+      selecting: false,
+      resting: true,
+      cardShown: false,
+    })
+  })
+
+  it('チャットは、広い画面では並べて出し、携帯では札を隠す', () => {
+    expect(screen({ chatOpen: true }).cardShown).toBe(true)
+    expect(screen({ chatOpen: true, isDesktop: false }).cardShown).toBe(false)
+    expect(screen({ isDesktop: false }).cardShown).toBe(true)
   })
 })
 

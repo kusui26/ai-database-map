@@ -69,8 +69,12 @@ describe('並べ方', () => {
   })
 
   it('もとの一覧は変えない', () => {
-    districtsInOrder(list, 'trips')
-    expect(list.map(({ nameJa }) => nameJa)).toEqual(['い', 'は', 'に', 'ろ'])
+    const given = [...list].reverse()
+    const before = given.map(({ nameJa }) => nameJa)
+    for (const order of ['people', 'over75', 'trips'] as const) {
+      expect(districtsInOrder(given, order).map(({ nameJa }) => nameJa)).not.toEqual(before)
+      expect(given.map(({ nameJa }) => nameJa)).toEqual(before)
+    }
   })
 })
 

@@ -3,7 +3,8 @@
 `build_transit.py` の出力（`cells.parquet`）のセルを、一辺 10km・5km・2.5km ほどの四角にまとめ、「住む人のうち、バスが 1 路線だけの場所に住む人」の
 割合を出す。引いた地図で 250m のセルをそのまま描くと、細かすぎて消えるため。DB には入れない（全国で 1 つの絵で、API の値ではない）。
 
-- 四角は緯度経度の格子（250m のセル 40・20・10 個ずつ）。割合は % の切り捨て（色の境目の 10・30・60% を、四捨五入でまたがない）
+- 四角は緯度経度の格子（250m のセル 40・20・10 個ずつ）。割合は % の切り捨て（色の境目の 10・30・60% を、四捨五入でまたがない）。
+  0 より大きく 1 に届かない割合は 0.5 と書く（切り捨てて 0 にすると、いるのに「0%」になる。画面は「1% 未満」と言う）
 - 四角には、住む人のいちばん多いまちのコードを付ける（地図で指すと名前が出て、押すとそのまちが開く）
 - まちの名前は、人のいちばん多い 2.5km の四角の、住む人の重心に置く。重なる名前は、人口の多いまちから出す（千人の単位の人口を添える）
 - 列車の来ない駅（廃止・長い運休）も書き出す（まちの地図に、いまの駅のように描かないため）
@@ -37,6 +38,8 @@ PLACES = "places.json"
 LABEL_SIDE, DECIMALS = 10, 4
 #: 浮動小数点の誤差で、ちょうど 30% が 29% にならないための足し。
 FLOOR_SLACK = 1e-9
+#: 0 より大きく 1 に届かない割合（%）の書き方。
+UNDER_ONE_PERCENT = 0.5
 #: 人の和の、許す差（0.5 人）。
 PEOPLE_TOLERANCE = 0.5
 PEOPLE = "people"
@@ -59,18 +62,28 @@ def fullest_town(cells: pd.DataFrame, keys: list[str]) -> pd.Series:
     return by_town.drop_duplicates(keys).set_index(keys)["town"]
 
 
+def percents(one: pd.Series, people: pd.Series) -> pd.Series:
+    """割合（%・切り捨て。0 より大きく 1 に届かないものは `UNDER_ONE_PERCENT`）。"""
+    floored = np.floor(100 * one / people + FLOOR_SLACK)
+    return floored.mask((one > 0) & (floored == 0), UNDER_ONE_PERCENT)
+
+
 def squares(cells: pd.DataFrame, side: int) -> pd.DataFrame:
-    """一辺 `side` セルの四角：行・列・まち・人・1 路線だけの場所の人・その割合（%・切り捨て）。"""
+    """一辺 `side` セルの四角：行・列・まち・人・1 路線だけの場所の人・その割合（`percents`）。"""
     keys = ["y", "x"]
     placed = cells.assign(y=cells["row"] // side, x=cells["col"] // side)
     table = placed.groupby(keys)[[PEOPLE, "one"]].sum()
-    percent = np.floor(100 * table["one"] / table[PEOPLE] + FLOOR_SLACK).astype(int)
-    return table.assign(town=fullest_town(placed, keys), percent=percent).reset_index()
+    return table.assign(town=fullest_town(placed, keys), percent=percents(table["one"], table[PEOPLE])).reset_index()
+
+
+def short_numbers(values: np.ndarray) -> list[int | float]:
+    """整数は小数点を付けずに書く（「65.0」と書くと、ファイルが大きくなる）。"""
+    return [int(value) if float(value).is_integer() else float(value) for value in values]
 
 
 def squares_json(table: pd.DataFrame, side: int, taken_on: str) -> Json:
     """まちごとに [行, 列, 割合, 行, 列, 割合, …] を並べる（コードを四角の数だけ繰り返さない）。"""
-    grouped = {str(town): rows[["y", "x", "percent"]].to_numpy().ravel().tolist() for town, rows in table.groupby("town", sort=True)}
+    grouped = {str(town): short_numbers(rows[["y", "x", "percent"]].to_numpy().ravel()) for town, rows in table.groupby("town", sort=True)}
     return {"takenOn": taken_on, "cellsPerSide": side, "municipalities": grouped}
 
 

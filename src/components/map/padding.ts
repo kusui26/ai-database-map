@@ -116,9 +116,13 @@ export function flyPadding(open: OpenPanels, mapWidthPx: number, mapHeightPx = 0
   }
 }
 
-/** バスの地図（全国・まち）を寄せる余白：広い画面は右の札と左のチャット、携帯はヘッダと下の引き出しを避ける。 */
+/**
+ * バスの地図（全国・まち）を寄せる余白：広い画面は右の札と左のチャット、携帯はヘッダと下の引き出しを避ける。チャットも避けると見える幅が
+ * 残らない画面では、チャットは避けない（余白の和が地図より広いと、MapLibre は寄せない・`flyPadding` と同じ）。
+ */
 export function transitPadding(
   open: Pick<OpenPanels, 'isDesktop' | 'chatOpen' | 'headerBottomPx'>,
+  mapWidthPx: number,
   mapHeightPx: number,
 ): FlyPadding {
   if (!open.isDesktop) {
@@ -129,12 +133,13 @@ export function transitPadding(
       right: TRANSIT_EDGE_PX,
     }
   }
-  const panel = PANEL_GAP_PX + PANEL_WIDTH_PX
+  const panel = TRANSIT_EDGE_PX + PANEL_GAP_PX + PANEL_WIDTH_PX
+  const besideChat = open.chatOpen && mapWidthPx - panel - panel >= MIN_VISIBLE_WIDTH_PX
   return {
     top: TRANSIT_TOP_PX,
     bottom: TRANSIT_BOTTOM_PX,
-    left: TRANSIT_EDGE_PX + (open.chatOpen ? panel : 0),
-    right: TRANSIT_EDGE_PX + panel,
+    left: besideChat ? panel : TRANSIT_EDGE_PX,
+    right: panel,
   }
 }
 

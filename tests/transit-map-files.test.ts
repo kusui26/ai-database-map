@@ -28,8 +28,11 @@ const levels = SQUARE_LEVELS.map((level) => ({
 describe('塗り分けの段', () => {
   it('割合の小さい順で、すき間も重なりも無い（境目の値は上の段）', () => {
     expect(SHARE_STEPS.map(({ minPercent }) => minPercent)).toEqual([0, 10, 30, 60])
-    const labels = [0, 9, 10, 29, 30, 59, 60, 100].map((percent) => shareStepOf(percent).labelJa)
+    const labels = [0, 0.5, 9, 10, 29, 30, 59, 60, 100].map(
+      (percent) => shareStepOf(percent).labelJa,
+    )
     expect(labels).toEqual([
+      '10% 未満',
       '10% 未満',
       '10% 未満',
       '10〜30%',
@@ -64,7 +67,14 @@ describe('四角のファイル', () => {
     const all = Object.values(squares.municipalities)
     expect(all.every((values) => values.length > 0 && values.length % 3 === 0)).toBe(true)
     const features = squareFeatures(squares).features
-    expect(features.every(({ properties }) => properties.percent <= 100)).toBe(true)
+    // 割合は % の切り捨て。0 より大きく 1 に届かないものだけ 0.5（いるのに「0%」と言わない）
+    const percents = features.map(({ properties }) => properties.percent)
+    const written = (percent: number) => percent === 0.5 || Number.isInteger(percent)
+    expect(percents.every((percent) => percent <= 100 && written(percent))).toBe(true)
+    expect(percents).toContain(0)
+    expect(percents).toContain(0.5)
+    const places = all.flat().filter((_value, index) => index % 3 !== 2)
+    expect(places.every(Number.isInteger)).toBe(true)
     const corners = features.map(({ geometry }) => geometry.coordinates[0]?.[0]?.join())
     expect(new Set(corners).size).toBe(features.length)
   })

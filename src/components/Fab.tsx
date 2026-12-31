@@ -8,7 +8,7 @@ import { useMapStore } from '@/stores/mapStore'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { usePrefetchOnIdle } from '@/hooks/usePrefetchOnIdle'
 import { useMapUrlState } from './map/useMapUrlState'
-import { useBusUrlState } from './transit/useBusUrlState'
+import { useBusScreen } from './transit/useBusScreen'
 // 図（ランキング・散布・エリア）は URL の `?fig` に書くだけ。出すのは図の入れ物（広い画面はキャンバス、
 // 狭い画面はモーダル）で、FAB はもう自分でダイアログを持たない（2026-10-02・計画書 §12-6）。
 import { DEFAULT_AREA_FIGURE, DEFAULT_RANKING_FIGURE, DEFAULT_SCATTER_FIGURE } from './figure/url'
@@ -156,9 +156,9 @@ export function Fab() {
   // エリアの図は地図の半径で開く（ランキング・散布は、中身が既定の指標を地図の半径で決める・2026-11-14）。
   // バスの画面の札も、駅詳細と同じ右の枠に出る。
   const { grp, radiusM } = useMapUrlState()
-  const { active: busOpen } = useBusUrlState()
+  const { cardShown: busCardShown } = useBusScreen()
   const roomBesideDetail = useIsDesktop(left + FAB_ICON_PX + FAB_RIGHT_WITH_DETAIL_PX)
-  const besideDetail = isDesktop && (grp !== null || busOpen) && roomBesideDetail
+  const besideDetail = isDesktop && (grp !== null || busCardShown) && roomBesideDetail
   const right = besideDetail ? FAB_RIGHT_WITH_DETAIL_PX : PANEL_GAP_PX
   const labelsFit = useIsDesktop(left + FAB_LABELED_ROW_PX + right)
   // クリック後にチャンク取得を待たせないため、地図が出たあとのアイドル時間に先読みしておく。

@@ -4,7 +4,8 @@
  * バスの地図を指す・押す（2026-12-31・PR-3）。全国の四角とまちの名前は、指すとまちの名前が出て、押すとそのまちを開く。まちの地図では、
  * マスを指すと分け方の名前、駅を指すと駅の名前が出て、駅を押すと（ふだんの地図と同じく）駅詳細を開く。
  *
- * 指で触る画面では指せない（名前が出ない）うえ、引いた地図では 1 つの四角が指より小さい。押した所へ先に寄り、寄ってから開く。
+ * 指で触る画面では指せない（名前が出ない）うえ、引いた地図では 1 つの四角が指より小さい。押した所へ先に寄り、寄ってから開く。寄るときは、
+ * 押した所を指の下から動かさない（真ん中へ運ぶと、札の裏に入ることも、同じ所をもう一度押して別のまちが開くこともある）。
  */
 
 import type maplibregl from 'maplibre-gl'
@@ -23,6 +24,11 @@ export const OPEN_HINT_JA = '押すと、まちの地図を開きます'
 type Properties = Readonly<Record<string, unknown>>
 type HoverText = Pick<HoverInfo, 'name' | 'detailJa'>
 
+/** 四角の割合の書き方（0 でないのに「0%」と書かない・`docs/transit_data.md` §10.2）。 */
+function squareShareJa(percent: number): string {
+  return percent > 0 && percent < 1 ? '1% 未満' : `${percent}% `
+}
+
 /** 指したものの言い方（まちの名前がまだ届いていなければ null）。 */
 export function hoverTextOf(
   properties: Properties,
@@ -37,7 +43,9 @@ export function hoverTextOf(
   const place = places?.municipalities[code]
   if (place === undefined) return null
   const shareJa =
-    typeof percent === 'number' ? [`この四角に住む人の ${percent}% が、1 路線だけの場所`] : []
+    typeof percent === 'number'
+      ? [`この四角に住む人の ${squareShareJa(percent)}が、1 路線だけの場所`]
+      : []
   return { name: `${place[0]}${place[1]}`, detailJa: [...shareJa, OPEN_HINT_JA].join('\n') }
 }
 
@@ -83,7 +91,7 @@ export function addTransitPointer(
     if (typeof grp === 'string') actions.openStation(grp)
     else if (typeof code !== 'string') return
     else if (pressActionOf(canHover, map.getZoom()) === 'open') actions.open(code)
-    else map.easeTo({ center: lngLat, zoom: TOUCH_ZOOM_IN, duration: FIT_DURATION_MS })
+    else map.easeTo({ zoom: TOUCH_ZOOM_IN, around: lngLat, duration: FIT_DURATION_MS })
   }
   map.on('mousemove', all, move)
   map.on('mouseleave', all, leave)

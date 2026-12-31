@@ -127,6 +127,9 @@ type MapStore = {
   highlightedPoints: readonly HighlightedPoint[]
   setHighlightedPoints: (points: readonly HighlightedPoint[]) => void
 
+  /** 地図への頼みごと（移動・ハイライト・指した地点・行き先）を捨てる。ほかの画面で頼んだものを、次の地図に持ち込まない。 */
+  clearMapRequests: () => void
+
   /** 駅の色分け（null＝描かない）。 */
   stationColoring: MapStationColoring | null
   setStationColoring: (coloring: MapStationColoring | null) => void
@@ -181,6 +184,9 @@ export const useMapStore = create<MapStore>((set, get) => ({
 
   highlightedPoints: [],
   setHighlightedPoints: (points) => set({ highlightedPoints: points }),
+
+  clearMapRequests: () =>
+    set({ flyTo: null, highlightedGrps: [], markedPoint: null, highlightedPoints: [] }),
 
   stationColoring: null,
   setStationColoring: (coloring) => set({ stationColoring: coloring }),

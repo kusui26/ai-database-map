@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { useChatStore } from '@/stores/chatStore'
 import { useGeoStore } from '@/stores/geoStore'
+import { useMapStore } from '@/stores/mapStore'
 import { useCurrentPosition } from '@/hooks/useCurrentPosition'
 import { useOfflineHazardCache } from '@/hooks/useOfflineHazardCache'
 import { useMapUrlState } from './map/useMapUrlState'
@@ -104,11 +105,18 @@ export function MapShell({ children }: { children?: ReactNode }) {
 
   // 初回ロード時、デスクトップ幅ならチャットを既定オープン（P8d 案B）。
   // モバイルは既定クローズ＝地図の初見を優先し、ChatPanel の遅延ロードを維持（mobile LCP に影響なし）。
-  // バスの画面は、日本の全体と札だけで始める（チャットは ✦AI で開く）。
+  // バスの画面は、日本の全体と札だけで始める（チャットは ✦AI で開く）。ふだんの地図で頼んだ移動・ハイライト・現在地は持ち込まない。
+  const clearMapRequests = useMapStore((state) => state.clearMapRequests)
+  const stopGeo = useGeoStore((state) => state.stop)
   useEffect(() => {
-    if (busOpen) setChatOpen(false)
-    else if (window.matchMedia('(min-width: 640px)').matches) setChatOpen(true)
-  }, [setChatOpen, busOpen])
+    if (!busOpen) {
+      if (window.matchMedia('(min-width: 640px)').matches) setChatOpen(true)
+      return
+    }
+    setChatOpen(false)
+    clearMapRequests()
+    stopGeo()
+  }, [setChatOpen, busOpen, clearMapRequests, stopGeo])
   // 説明用ページの「試す」（`/?try=`）から来たら、その例の質問をチャットで聞く（携帯でもチャットを開く）。
   useTryLink()
 

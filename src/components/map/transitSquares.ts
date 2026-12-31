@@ -43,7 +43,7 @@ export function drawSquares(map: maplibregl.Map): () => void {
       if (asked.has(level)) continue
       asked.add(level)
       draw(level).catch((error: unknown) => {
-        // 取れなければ、次に地図を動かしたときに取り直す（粗いほうは出たまま）。
+        // 何度か試して取れなければ（`transitData.ts`）、次に地図を動かしたときに取り直す（粗いほうは出たまま）。
         asked.delete(level)
         console.error(`全国の四角を地図に描けませんでした（${level.path}）`, error)
       })
@@ -51,11 +51,11 @@ export function drawSquares(map: maplibregl.Map): () => void {
   }
 
   askMissing()
-  map.on('zoomend', askMissing)
+  map.on('moveend', askMissing)
   map.on('zoom', askMissing)
   return () => {
     stopped = true
-    map.off('zoomend', askMissing)
+    map.off('moveend', askMissing)
     map.off('zoom', askMissing)
   }
 }

@@ -10,7 +10,7 @@ import { HazardControl } from './hazard/HazardControl'
 import { RadiusControl } from './RadiusControl'
 import { PlaceSearch } from './search/PlaceSearch'
 import { SparkleIcon } from './chat/SparkleIcon'
-import { useMapUrlState } from './map/useMapUrlState'
+import { useBusScreen } from './transit/useBusScreen'
 import { useBusUrlState } from './transit/useBusUrlState'
 
 // About は初回オープンまで読み込まない（初期バンドルから外す）。
@@ -87,10 +87,11 @@ export function AppHeader() {
   const aboutSeen = useUiStore((state) => state.aboutSeen)
   const openAbout = useUiStore((state) => state.openAbout)
   const setAboutOpen = useUiStore((state) => state.setAboutOpen)
-  // 半径は駅か地点のまわりの範囲。バスの画面では、駅か地点を選ぶまで使わないので出さない（携帯は 1 段に収まり、地図が広くなる）。
+  // 半径は駅か地点のまわりの範囲。バスの画面では、駅か地点を選ぶか駅の色分けを出すまで使わないので出さない（携帯は 1 段に収まり、
+  // 地図が広くなる）。
   const { active: busOpen } = useBusUrlState()
-  const { grp, point } = useMapUrlState()
-  const showRadius = !busOpen || grp !== null || point !== null
+  const { selecting, resting } = useBusScreen()
+  const showRadius = !busOpen || selecting || resting
   return (
     // z-30＝浮遊パネル（z-20）より前。駅名検索の候補がチャット/駅詳細に隠れないようにする
     // （重なり順の一覧は `MapShell.tsx`）。

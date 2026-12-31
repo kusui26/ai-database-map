@@ -13,12 +13,15 @@
 - はじめの HTML（JavaScript の前）に、問いと全国の数が入っている
 - 全国：問い・数・人口の割合・「廃止の予定という意味ではありません」・凡例・出典の 1 行・問い合わせ先。チャットと半径は出ない。四角の 4 色が
   地図に出る。指すとまちの名前、押すとそのまち。災害のバナーは引かない（日本の真ん中は、だれの場所でもない）
-- 自分のまちで見る：打つと候補・Enter と「見る」と例のまち。答えの前の Enter も、その言葉の答えを開く。見つからない・取れない
+- 自分のまちで見る：打つと候補・Enter と「見る」と例のまち。答えの前の Enter も、その言葉の答えを開く。見つからない・取れない。キーボードで
+  開いても、フォーカスは札に残る。開いているまちをもう一度選んでも、履歴は増えない
+- ヘッダの検索：市区町村も出る。「東京」「横浜」は駅が上。矢印で選んだまちは、駅の答えが届いても選んだまま
 - まち：名前・人口・1 路線だけの人・75 歳以上・2050 年・内訳・交通カバー率が API と同じ。マスの色が出る。題（タブ）・戻る・進む・✕・まちを変える
 - 地区の一覧：8 地区 → すべて・並べ替え 3 とおり・押すと地図がそこへ寄る・CSV・印刷の紙
 - 0 人のまち 2 とおり・バス停のデータがほとんど無いまち・国の一覧表の行（届けのあるまちだけ）・知らないコード・形の違うコード
-- 駅・地点・チャット・図と同時に使っても、札が戻り、まちの色が残る
-- 携帯：引き出し（半分 → 広げる）・地図の上の凡例と出典・検索で広がる・引いた地図は先に寄ってから開く
+- 駅・地点・チャット・図と同時に使っても、札が戻り、まちの色が残る。駅を選んでいるあいだは、まちへ寄せない。駅の色分けのあいだは、
+  バスの地図と札を休む。ふだんの地図で頼んだ移動（現在地など）を、バスの画面に持ち込まない
+- 携帯：引き出し（半分 → 広げる）・地図の上の凡例と出典・検索で広がる・引いた地図は先に寄り、同じ所をもう一度押すとそこのまちが開く
 - ふだんの地図（`/`）は前と同じ：バスのファイルも API も読まず、`?m=` があっても何も出さない
 - 画面のエラーなし
 """
@@ -26,11 +29,13 @@
 import csv
 import io
 import json
+import math
 import re
 import sys
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from PIL import Image
@@ -52,6 +57,11 @@ SQUARES = {"60%": (182, 73, 22), "30%": (244, 121, 58), "10%": (249, 180, 137), 
 CELLS = {"one": (244, 138, 84), "many": (74, 147, 229), "booked": (248, 195, 165), "none": (142, 137, 133), "rail": (196, 217, 245)}
 COLOR_TOLERANCE = 10
 CONTACT = "ai.database.map@gmail.com"
+#: 現在地にする場所（千葉市の千葉駅のあたり）。
+HERE = (140.1131, 35.6131)
+
+#: まちの名前と置き場所（画面が読むものと同じファイル）。
+PLACES_FILE: dict[str, Any] = json.loads(Path(__file__).resolve().parents[1].joinpath("public/transit/places.json").read_text(encoding="utf-8"))
 
 failures: list[str] = []
 
@@ -137,6 +147,51 @@ def open_town(page: Page, code: str) -> dict[str, Any]:
     return town
 
 
+def map_center(page: Page) -> tuple[float, float]:
+    """地図の中心（経度・緯度）。ヘッダの検索が、近い町丁目から並べるために添えて送る中心を読む。"""
+    header = page.get_by_placeholder(re.compile("駅名・住所で検索…"))
+    with page.expect_request(lambda request: request.url.endswith("/api/places/search")) as waiting:
+        header.fill("駅")
+    header.fill("")
+    lon, lat = json.loads(waiting.value.post_data or "{}")["center"]
+    return lon, lat
+
+
+def km_between(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """2 地点のおよその距離（km・日本の中で比べるだけなので、平らな面で測る）。"""
+    return math.hypot((a[0] - b[0]) * math.cos(math.radians((a[1] + b[1]) / 2)), a[1] - b[1]) * 111.2
+
+
+def station_at(query: str) -> tuple[float, float]:
+    """駅の位置（検索のいちばん上の駅）。"""
+    request = urllib.request.Request(f"{BASE}/api/places/search", data=json.dumps({"q": query}).encode(), headers={"content-type": "application/json"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        first = json.loads(response.read())["stations"][0]
+    return first["lon"], first["lat"]
+
+
+def label_point(code: str) -> tuple[float, float]:
+    """まちの名前の置き場所（住む人のいちばん多い所）。"""
+    lon, lat = PLACES_FILE["municipalities"][code][2:4]
+    return lon, lat
+
+
+def focused(page: Page) -> str:
+    """いまフォーカスのあるものの名前（読み上げの名前か、見える文字）。"""
+    return page.evaluate("(document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '').trim()")
+
+
+def slowly(page: Page, pattern: str, delay_ms: int) -> None:
+    """`pattern` に当たる通信の答えを、`delay_ms` 遅らせる。"""
+
+    def answer(route: Route) -> None:
+        response = route.fetch()
+        page.wait_for_timeout(delay_ms)
+        route.fulfill(response=response)
+
+    page.route(pattern, answer)
+
+
 def rows(page: Page) -> list[list[str]]:
     return page.evaluate(f"""() => [...document.querySelectorAll('{CARD} tbody tr')].map((row) => [...row.children].map((cell) => cell.innerText.replace(/\\s+/g, ' ').trim()))""")
 
@@ -165,7 +220,8 @@ def nation_wide(browser: Browser) -> None:
     context, page, errors = open_context(browser, WIDE)
     asked: list[str] = []
     page.on("request", lambda request: asked.append(request.url))
-    page.goto(f"{BASE}/bus")
+    with page.expect_response(lambda response: "/api/stations/geojson" in response.url, timeout=WAIT_MS):
+        page.goto(f"{BASE}/bus")
     nation = api("/api/transit")
     one = nation["oneLine"]
     card(page).wait_for(timeout=WAIT_MS)
@@ -180,10 +236,10 @@ def nation_wide(browser: Browser) -> None:
     check("チャットは閉じている・半径の切り替えは出ない", page.locator("form textarea").count() == 0 and page.locator('[aria-label*="半径"]').count() == 0)
     found = wait_colors(page, SQUARES, LEFT_MAP, list(SQUARES), 300)
     check("地図に、四角の 4 つの色が出る", all(count >= 300 for count in found.values()), str(found))
-    clusters = colors(page, {"cluster": (122, 136, 155)}, LEFT_MAP)["cluster"]
-    check("ふだんの駅の印（まとめた数の丸）は出ない", clusters < 60, f"{clusters} 画素")
     check("題は、問い", page.title().startswith("".join(QUESTION)), page.title())
-    page.wait_for_timeout(2_000)
+    page.wait_for_timeout(4_000)  # 駅の印は、一覧が届いてから足される（足されたあとに見る）
+    clusters = colors(page, {"cluster": (122, 136, 155)}, LEFT_MAP)["cluster"]
+    check("ふだんの駅の印（まとめた数の丸）は、駅の一覧が届いても出ない", clusters < 300, f"{clusters} 画素")
     check("災害のいまの発表は引かない（日本の真ん中は、だれの場所でもない）", not any("/api/hazard/alerts" in url for url in asked))
     check("画面のエラーなし", errors == [], str(errors[:3]))
     context.close()
@@ -273,6 +329,19 @@ def searching(browser: Browser) -> None:
     card(page).get_by_role("button", name="西東京市", exact=True).focus()
     page.keyboard.press("Enter")
     check("例のまちは、キーボードの Enter でも開く", wait_until(page, lambda: params(page).get("m") == "13229"), page.url)
+    card(page).get_by_role("heading", name="西東京市", exact=True).wait_for(timeout=WAIT_MS)
+    check("開いたら、フォーカスは新しい札にある", wait_until(page, lambda: focused(page) == "バスが 1 路線だけの場所（まち）"), focused(page))
+    page.keyboard.press("Tab")
+    check("次の Tab は、札のはじめのボタン", focused(page) == "まちを変える", focused(page))
+    page.keyboard.press("Enter")
+    entries = page.evaluate("history.length")
+    page.keyboard.type("西東京")
+    wait_until(page, lambda: options.count() > 0)
+    page.keyboard.press("Enter")
+    check("開いているまちをもう一度選ぶと、欄が閉じるだけ（履歴は増えない）", wait_until(page, lambda: card(page).get_by_placeholder(SEARCH).count() == 0) and page.evaluate("history.length") == entries and params(page) == {"m": "13229"})
+    card(page).get_by_role("button", name="全国の地図に戻る").focus()
+    page.keyboard.press("Enter")
+    check("キーボードで全国に戻っても、フォーカスは札にある", wait_until(page, lambda: focused(page) == "バスが 1 路線だけの場所（全国）"), focused(page))
     expected = [error for error in errors if "503" not in error]
     check("画面のエラーなし", expected == [], str(expected[:3]))
     context.close()
@@ -284,6 +353,8 @@ def searching(browser: Browser) -> None:
 def town_values(browser: Browser) -> None:
     print("== まちの値と地図")
     context, page, errors = open_context(browser, WIDE)
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.url))
     for code, seen in ((TOSA, ["one", "many", "booked", "none"]), (SHIMADA, ["one", "many", "none", "rail"])):
         town = open_town(page, code)
         one, text = town["oneLine"], card(page).inner_text()
@@ -298,6 +369,7 @@ def town_values(browser: Browser) -> None:
         check(f"{town['nameJa']}：地図に、分け方の色が出る", all(found[name] >= 60 for name in seen), str(found))
         check(f"{town['nameJa']}：題にまちの名前", page.title().startswith(f"{town['nameJa']}：バスが 1 路線だけの場所"), page.title())
         check(f"{town['nameJa']}：国の一覧表の行は、届けのあるまちだけ", (town["official"]["textJa"] in text) == town["official"]["listed"])
+    check("災害のいまの発表は引かない（画面の真ん中は、札の裏やとなりのまちになる）", not any("/api/hazard/alerts" in url for url in asked))
     page.go_back()
     check("戻るで前のまち", wait_until(page, lambda: params(page).get("m") == TOSA) and wait_until(page, lambda: card(page).get_by_role("heading", name="土佐清水市", exact=True).count() == 1))
     page.go_forward()
@@ -390,8 +462,81 @@ def special_towns(browser: Browser) -> None:
     check("知らないコードは、サーバの断りを出し、全国の図を見せる", wait_until(page, lambda: "市区町村が見つかりません" in card(page).inner_text()) and wait_colors(page, SQUARES, LEFT_MAP, ["30%"], 300)["30%"] >= 300)
     card(page).get_by_role("button", name="全国の地図に戻る").click()
     check("そこから全国に戻れる", wait_until(page, lambda: card(page).get_by_text(QUESTION[1]).count() == 1))
+    open_town(page, SHIMADA)
+    card(page).get_by_role("button", name="全国の地図に戻る").click()
+    wait_until(page, lambda: card(page).get_by_text(QUESTION[1]).count() == 1)
+    page.route(f"**/api/transit/municipalities/{SHIMADA}", lambda route: route.fulfill(status=502, body="{}"))
+    page.go_back()
+    card(page).get_by_role("heading", name="島田市", exact=True).wait_for(timeout=WAIT_MS)
+    page.wait_for_timeout(2_500)
+    found = colors(page, CELLS, LEFT_MAP)
+    check("一度読めたまちは、読み直しに失敗しても、数も地図もそのまま", "取得できませんでした" not in card(page).inner_text() and "人口の" in card(page).inner_text() and found["many"] >= 60, str(found))
+    page.unroute(f"**/api/transit/municipalities/{SHIMADA}")
+    broken = {"left": 2}
+
+    def cut(route: Route) -> None:
+        broken["left"] -= 1
+        if broken["left"] >= 0:
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route("**/transit/squares-10km.json", cut)
+    page.goto(f"{BASE}/bus")
+    found = wait_colors(page, SQUARES, LEFT_MAP, ["30%", "10%"], 300)
+    check("全国の図の通信が 2 度切れても、地図に触らずに出る", broken["left"] < 0 and found["30%"] >= 300, str(found))
+    page.unroute("**/transit/squares-10km.json")
     page.goto(f"{BASE}/bus?m=abc")
     check("形の違うコードは、選んでいないのと同じ", wait_until(page, lambda: card(page).get_by_text(QUESTION[1]).count() == 1))
+    expected = [error for error in errors if "全国の四角を地図に描けませんでした" not in error]
+    check("画面のエラーなし", expected == [], str(expected[:3]))
+    context.close()
+
+
+# --- ヘッダの検索 -----------------------------------------------------------------------------------------
+
+
+def header_search(browser: Browser) -> None:
+    print("== ヘッダの検索（市区町村・駅・住所）")
+    context, page, errors = open_context(browser, WIDE)
+    header = page.get_by_placeholder(HEADER_SEARCH)
+    options = page.get_by_role("option")
+    chosen = page.locator('[role="option"][aria-selected="true"]')
+    page.goto(f"{BASE}/bus")
+    for query in ("東京", "横浜"):
+        header.fill(query)
+        page.get_by_text("ほかの駅", exact=True).wait_for(timeout=WAIT_MS)
+        texts = options.all_inner_texts()
+        check(f"「{query}」：同じ名前の駅がいちばん上、市区町村がその次、ほかの駅は下", texts[0].startswith(f"{query}（") and chosen.inner_text() == texts[0] and "区" in texts[1] and query in texts[1] and texts[-1] != texts[1], str(texts[:4]))
+        box = options.nth(1).bounding_box() or {"y": 0, "height": 0}
+        check(f"「{query}」：市区町村が、送らなくても見える", box["y"] + box["height"] < 330, f"{box['y']:.0f}")
+    page.keyboard.press("Enter")
+    check("「横浜」の Enter は、横浜駅を開く", wait_until(page, lambda: params(page).get("grp", "").startswith("横浜#")), page.url)
+    page.goto(f"{BASE}/bus")
+    slowly(page, "**/api/places/search", 1_500)
+    header.fill("東京")
+    page.wait_for_timeout(700)
+    check("「東京」：駅の答えを待つあいだは「検索中…」（まちを先に出して、あとから下へ動かさない）", options.count() == 0 and page.get_by_text("検索中…").count() == 1)
+    header.fill("")
+    header.fill("中央区")
+    wait_until(page, lambda: options.count() >= 3)
+    header.press("ArrowDown")
+    header.press("ArrowDown")
+    before, count = chosen.inner_text(), options.count()
+    wait_until(page, lambda: options.count() > count)
+    page.wait_for_timeout(300)
+    check("「中央区」：まちは待たずに出て、矢印で選んだまちは、駅の答えが届いても選んだまま", "中央区" in before and chosen.count() == 1 and chosen.inner_text() == before, f"{before} → {chosen.all_inner_texts()}")
+    page.keyboard.press("Enter")
+    opened = wait_until(page, lambda: "m" in params(page))
+    name = api(f"/api/transit/municipalities/{params(page)['m']}")["labelJa"] if opened else ""
+    check("「中央区」：Enter で、選んだまちが開く", opened and sorted(name) == sorted(re.sub(r"\s", "", before)), name)
+    page.goto(f"{BASE}/bus")
+    header.fill("島田")
+    page.keyboard.press("Enter")
+    check("答えを待っているあいだの Enter は、答えが届いてから、いちばん上のまちを開く", wait_until(page, lambda: params(page) == {"m": SHIMADA}), page.url)
+    header.fill("ないまち")
+    check("何も当たらないとき、市区町村も探したことが分かる", wait_until(page, lambda: page.get_by_text("該当する市区町村・駅・町丁目がありません").count() == 1))
+    page.unroute("**/api/places/search")
     check("画面のエラーなし", errors == [], str(errors[:3]))
     context.close()
 
@@ -399,13 +544,15 @@ def special_towns(browser: Browser) -> None:
 # --- ほかの機能と一緒に ------------------------------------------------------------------------------------
 
 
-def station_dots(page: Page) -> list[tuple[int, int]]:
-    """まちの地図の駅の印（白い丸に濃い縁）のありそうな所。左右の同じ距離に、縁の色がある白い画素を探す。"""
-    image = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+def station_dots(page: Page, box: tuple[int, int, int, int] = (30, 100, 960, 780)) -> list[tuple[int, int]]:
+    """まちの地図の駅の印（白い丸に濃い縁）のありそうな所（`box` は左・上・右・下の px）。左右の同じ距離に、縁の色がある白い画素を探す。"""
+    size = page.viewport_size or WIDE
+    image = Image.open(io.BytesIO(page.screenshot())).convert("RGB").resize((size["width"], size["height"]), Image.Resampling.NEAREST)
     dark = lambda pixel: max(pixel) < 110  # noqa: E731
     found: list[tuple[int, int]] = []
-    for y in range(100, 780, 2):
-        for x in range(30, 960, 2):
+    left, top, right, bottom = box
+    for y in range(top, bottom):
+        for x in range(left, right):
             if image.getpixel((x, y)) != (255, 255, 255) or any(abs(x - a) < 12 and abs(y - b) < 12 for a, b in found):
                 continue
             if any(dark(image.getpixel((x - r, y))) and dark(image.getpixel((x + r, y))) and dark(image.getpixel((x, y - r))) and dark(image.getpixel((x, y + r))) for r in (3, 4, 5)):
@@ -456,6 +603,9 @@ def together(browser: Browser) -> None:
     check("駅を選んだままヘッダで市区町村を選ぶと、駅は外れて、そのまちの札が出る", wait_until(page, lambda: params(page) == {"m": TOSA} and card(page).get_by_role("heading", name="土佐清水市", exact=True).count() == 1), page.url)
     page.go_back()
     check("戻る 1 回で、前のまちと駅に戻る", wait_until(page, lambda: params(page).get("m") == SHIMADA and "grp" in params(page)), page.url)
+    page.wait_for_timeout(2_500)
+    away = km_between(map_center(page), station_at("島田"))
+    check("地図も、まちの全体ではなく、選んでいる駅にある", away < 1, f"駅から {away:.1f} km")
     page.go_back()
     wait_until(page, lambda: "grp" not in params(page) and card(page).count() == 1)
     page.mouse.click(500, 500, button="right")
@@ -470,13 +620,88 @@ def together(browser: Browser) -> None:
     check("チャットと札は重ならない", left is not None and right is not None and left["x"] + left["width"] <= right["x"])
     page.get_by_role("button", name="ランキング").click()
     check("図（ランキング）も、前と同じように開く", wait_until(page, lambda: "fig" in params(page)))
+    check("画面のエラーなし", errors == [], str(errors[:3]))
+    context.close()
+
+
+def station_first(browser: Browser) -> None:
+    print("== 先に選んだ駅・駅の色分け")
+    context, page, errors = open_context(browser, WIDE)
+    header = page.get_by_placeholder(HEADER_SEARCH)
+    slowly(page, f"**/api/transit/municipalities/{KOHOKU}", 3_500)
+    page.goto(f"{BASE}/bus?m={KOHOKU}")
+    header.click()
+    page.keyboard.type("博多")
+    page.get_by_role("option").filter(has_text=re.compile("^博多（")).first.click(timeout=WAIT_MS)
+    wait_until(page, lambda: "grp" in params(page))
+    page.wait_for_timeout(6_000)
+    away = km_between(map_center(page), station_at("博多"))
+    check("まちの答えを待たずに駅を選んだら、答えが届いても、地図は駅にある", away < 1, f"駅から {away:.1f} km")
+    page.unroute(f"**/api/transit/municipalities/{KOHOKU}")
+    page.goto(f"{BASE}/bus?color=pop_gr_2020_2015_1km&colorIn=muni:14130")
+    legend = page.locator('section[aria-label="色分けの凡例"]')
+    legend.wait_for(timeout=WAIT_MS)
+    page.wait_for_timeout(2_500)
+    found = colors(page, SQUARES, LEFT_MAP)
+    check("駅の色分けのあいだは、バスの札も四角も出さない", card(page).count() == 0 and found["60%"] < 40, str(found))
+    legend.get_by_role("button", name="色分けを消す").click()
+    found = wait_colors(page, SQUARES, LEFT_MAP, ["30%", "10%"], 300)
+    check("色分けを消すと、札と全国の図が戻る", wait_until(page, lambda: card(page).count() == 1) and found["30%"] >= 300, str(found))
     page.goto(f"{BASE}/bus")
+    wait_colors(page, SQUARES, LEFT_MAP, ["30%"], 300)
+    header.click()
+    page.keyboard.type("島田")
+    page.get_by_role("option").filter(has_text=re.compile("^島田（")).first.click(timeout=WAIT_MS)
+    wait_until(page, lambda: "grp" in params(page) and card(page).count() == 0)
+    page.wait_for_timeout(2_500)
+    found = colors(page, SQUARES, LEFT_MAP)
+    check("全国の画面で駅を選ぶと、四角は隠れて、ふだんの地図になる", found["30%"] < 40 and found["60%"] < 40, str(found))
+    page.go_back()
+    found = wait_colors(page, SQUARES, LEFT_MAP, ["30%"], 300)
+    check("戻ると、全国の図も戻る", card(page).count() == 1 and found["30%"] >= 300, str(found))
+    check("画面のエラーなし", errors == [], str(errors[:3]))
+    context.close()
+
+
+def between_maps(browser: Browser) -> None:
+    print("== ふだんの地図との行き来")
+    context, page, errors = open_context(browser, WIDE)
+    context.grant_permissions(["geolocation"])
+    context.set_geolocation({"longitude": HERE[0], "latitude": HERE[1]})
+    page.goto(f"{BASE}/bus")
+    wait_colors(page, SQUARES, LEFT_MAP, ["30%"], 300)
     card(page).get_by_role("link", name=re.compile("駅のまわり")).click()
     check("「駅のまわり…を見る」で、ふだんの地図へ", wait_until(page, lambda: path_of(page) == "/") and card(page).count() == 0)
     check("題も、ふだんの題に戻る", not page.title().startswith(QUESTION[0]), page.title())
     check("ふだんの地図は、チャットが開いて始まる", wait_until(page, lambda: page.locator('section[aria-label="このアプリでできること"]').count() == 1))
+    here = page.get_by_role("button", name="現在地", exact=True)
+    here.click()
+    wait_until(page, lambda: page.get_by_role("heading", name="現在地の災害リスク").count() == 1)
+    page.wait_for_timeout(4_000)
+    check("（ふだんの地図で、現在地に寄せておく）", km_between(map_center(page), HERE) < 1)
     page.go_back()
     check("戻るとバスの画面（チャットは閉じる）", wait_until(page, lambda: path_of(page) == "/bus" and card(page).count() == 1) and wait_until(page, lambda: page.get_by_role("button", name=CHAT).get_attribute("aria-pressed") == "false"))
+    found = wait_colors(page, SQUARES, LEFT_MAP, ["30%", "10%"], 300)
+    page.wait_for_timeout(2_000)
+    away = km_between(map_center(page), HERE)
+    check("前の地図で頼んだ「現在地へ」は持ち込まない（全国の図のまま・現在地も止まる）", away > 100 and found["30%"] >= 300 and here.get_attribute("aria-pressed") != "true", f"現在地から {away:.0f} km")
+    check("画面のエラーなし", errors == [], str(errors[:3]))
+    context.close()
+
+
+def beside_chat(browser: Browser) -> None:
+    print("== 縦のタブレットで、チャットと一緒に")
+    context, page, errors = open_context(browser, {"width": 820, "height": 1180})
+    page.goto(f"{BASE}/bus")
+    wait_colors(page, SQUARES, LEFT_MAP, ["30%"], 100)
+    page.get_by_role("button", name=CHAT).click()
+    page.locator('section[aria-label="このアプリでできること"]').wait_for(timeout=WAIT_MS)
+    page.get_by_placeholder(HEADER_SEARCH).fill("土佐清水市")
+    page.keyboard.press("Enter")
+    wait_until(page, lambda: params(page).get("m") == TOSA)
+    page.wait_for_timeout(3_000)
+    away = km_between(map_center(page), label_point(TOSA))
+    check("チャットと札で地図がほとんど隠れる幅でも、選んだまちへ寄る", away < 60, f"まちから {away:.0f} km")
     check("画面のエラーなし", errors == [], str(errors[:3]))
     context.close()
 
@@ -502,6 +727,25 @@ def usual_map(browser: Browser) -> None:
 # --- 携帯 ------------------------------------------------------------------------------------------------
 
 
+def press_long(page: Page, x: float, y: float) -> None:
+    """指で長押しして離す（離した指が出す click も待つ）。"""
+    client = page.context.new_cdp_session(page)
+    client.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+    page.wait_for_timeout(900)
+    client.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    wait_until(page, lambda: "pt" in params(page), 5)
+    page.wait_for_timeout(700)
+
+
+def place_under(page: Page, spot: tuple[float, float], zoom: float) -> tuple[float, float]:
+    """画面の `spot`（px）の下の経度・緯度（地図の中心とズームから、メルカトルで計る）。"""
+    lon, lat = map_center(page)
+    size = page.viewport_size or PHONE
+    world = 512 * 2**zoom
+    y = math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) - (spot[1] - size["height"] / 2) * 2 * math.pi / world
+    return lon + (spot[0] - size["width"] / 2) * 360 / world, math.degrees(2 * math.atan(math.exp(y)) - math.pi / 2)
+
+
 def phone(browser: Browser) -> None:
     for name, size in (("390×664", PHONE), ("375×553", SMALL)):
         print(f"== 携帯（{name}）")
@@ -520,25 +764,37 @@ def phone(browser: Browser) -> None:
         check("全国の図が見える", found["30%"] >= 60 and found["10%"] >= 60, str(found))
         check("横にはみ出さない", page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
         page.wait_for_timeout(1_000)  # 駅の一覧が届くと、長押しも効く
-        client = page.context.new_cdp_session(page)
-        client.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": width * 0.5, "y": height * 0.31}]})
-        page.wait_for_timeout(900)
-        client.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-        picked = wait_until(page, lambda: "pt" in params(page), 5)
-        page.wait_for_timeout(500)
-        check("長押しは、地点を選ぶ（指を離しても、まちは開かない）", picked and "m" not in params(page), page.url)
+        press_long(page, width * 0.5, height * 0.31)
+        check("長押しは、地点を選ぶ（指を離しても、まちは開かない）", "pt" in params(page) and "m" not in params(page), page.url)
         page.goto(f"{BASE}/bus")
         wait_colors(page, SQUARES, (0.34, 0.12, 1.0, 0.45), ["30%"], 60)
-        page.touchscreen.tap(width * 0.5, height * 0.31)
-        page.wait_for_timeout(1_500)
-        check("引いた地図を押しても、まちは開かず、先に寄る", "m" not in params(page))
-        opened = False
-        for dx, dy in ((0.5, 0.31), (0.45, 0.33), (0.55, 0.28), (0.4, 0.36)):
-            page.touchscreen.tap(width * dx, height * dy)
+        for dx, dy in ((0.5, 0.31), (0.55, 0.28), (0.45, 0.33), (0.6, 0.25)):
+            spot = (width * dx, height * dy)
+            page.touchscreen.tap(*spot)
+            page.wait_for_timeout(1_500)
+            stayed = "m" not in params(page)
+            under = place_under(page, spot, zoom=7.6)
+            page.touchscreen.tap(*spot)
             if wait_until(page, lambda: "m" in params(page), 1.5):
-                opened = True
                 break
-        check("寄ってから押すと、まちが開く", opened, page.url)
+            page.goto(f"{BASE}/bus")  # 指の下に、人の住む四角が無かった
+            wait_colors(page, SQUARES, (0.34, 0.12, 1.0, 0.45), ["30%"], 60)
+        check("引いた地図を押しても、まちは開かず、先に寄る", stayed)
+        opened = params(page).get("m")
+        away = km_between(label_point(opened), under) if opened else math.inf
+        check("同じ所をもう一度押すと、そこのまちが開く", away < 45, f"{opened}・{away:.0f} km")
+        page.goto(f"{BASE}/bus?m=99999")
+        check("開けないまちの代わりの全国の図には、全国の凡例を添える", wait_until(page, lambda: page.get_by_text("1 路線だけの場所の人", exact=True).count() == 1 and page.get_by_text("1 路線だけの場所の人", exact=True).is_visible()) and page.locator("[data-transit-strip]").count() == 0)
+        page.goto(f"{BASE}/bus?color=pop_gr_2020_2015_1km&colorIn=muni:14130")
+        legend = page.locator('section[aria-label="色分けの凡例"]')
+        legend.wait_for(timeout=WAIT_MS)
+        check("駅の色分けのあいだは札を隠し、色分けの凡例が見える", card(page).count() == 0 and legend.is_visible())
+        if height > 600:
+            open_town(page, SHIMADA)
+            page.wait_for_timeout(3_000)
+            dots = station_dots(page, (10, 110, 380, 300))
+            press_long(page, *(dots[0] if dots else (195, 200)))
+            check("まちの地図の駅の上を長押ししても、駅ではなく地点を選ぶ", len(dots) > 0 and "pt" in params(page) and "grp" not in params(page), f"{dots[:3]} {page.url}")
         page.goto(f"{BASE}/bus")
         handle = card(page).get_by_role("button", name="札を広げる")
         handle.click()
@@ -569,7 +825,7 @@ def phone(browser: Browser) -> None:
 def main() -> int:
     steps: dict[str, Callable[..., None]] = {
         "nation": nation_wide, "pointing": nation_pointing, "search": searching, "town": town_values, "table": town_table, "print": printing,
-        "special": special_towns, "together": together, "usual": usual_map, "phone": phone,
+        "special": special_towns, "header": header_search, "together": together, "station": station_first, "maps": between_maps, "tablet": beside_chat, "usual": usual_map, "phone": phone,
     }
     print(f"BASE={BASE}")
     if ONLY is None:

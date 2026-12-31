@@ -50,11 +50,14 @@ export const TRANSIT_PLACES_PATH = '/transit/places.json'
 
 const municipalityCodeSchema = z.string().regex(MUNICIPALITY_CODE_PATTERN)
 
-/** 四角のファイル。まちごとに、四角を [行, 列, 割合（%・切り捨て）] の繰り返しで並べる（行と列は、250m のマスの番号 ÷ `cellsPerSide`）。 */
+/**
+ * 四角のファイル。まちごとに、四角を [行, 列, 割合] の繰り返しで並べる（行と列は、250m のマスの番号 ÷ `cellsPerSide`）。割合は % の
+ * 切り捨てで、0 より大きく 1 に届かないものだけ 0.5（いるのに「0%」と言わないため）。
+ */
 export const transitSquaresSchema = z.object({
   takenOn: z.iso.date(),
   cellsPerSide: z.number().int().positive(),
-  municipalities: z.record(municipalityCodeSchema, z.array(z.number().int().min(0))),
+  municipalities: z.record(municipalityCodeSchema, z.array(z.number().min(0))),
 })
 export type TransitSquares = z.infer<typeof transitSquaresSchema>
 

@@ -8,7 +8,7 @@
  *   上へ引くと広がる。まちを探すときも、使う側が広げる——キーボードが下半分を覆うため
  */
 
-import { type ReactNode } from 'react'
+import { type ReactNode, type RefObject } from 'react'
 import { PANEL_WIDTH_CSS } from '@/shared/constants'
 import { TRANSIT_SHEET_RATIO } from '@/components/map/padding'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
@@ -19,6 +19,8 @@ const SHEET_EXPANDED_RATIO = 0.88
 
 export type TransitFrameProps = {
   readonly labelJa: string
+  /** 札そのもの（まちを開いた・閉じたあと、フォーカスを受ける）。 */
+  readonly frameRef: RefObject<HTMLElement | null>
   /** 見出し（広い画面・携帯とも、中身を送っても残る）。 */
   readonly header?: ReactNode
   /** 携帯の引き出しを広げているか（広い画面では使わない）。 */
@@ -27,12 +29,14 @@ export type TransitFrameProps = {
   readonly children: ReactNode
 }
 
-function DesktopCard({ labelJa, header, children }: TransitFrameProps) {
+function DesktopCard({ labelJa, frameRef, header, children }: TransitFrameProps) {
   return (
     <aside
+      ref={frameRef}
+      tabIndex={-1}
       aria-label={labelJa}
       style={{ width: PANEL_WIDTH_CSS }}
-      className="pointer-events-auto absolute top-20 right-3 z-20 flex max-h-[calc(100%-7.25rem)] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200"
+      className="pointer-events-auto absolute top-20 right-3 z-20 flex max-h-[calc(100%-7.25rem)] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200 outline-none"
     >
       {header}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">{children}</div>
@@ -40,14 +44,23 @@ function DesktopCard({ labelJa, header, children }: TransitFrameProps) {
   )
 }
 
-function PhoneSheet({ labelJa, header, expanded, onExpand, children }: TransitFrameProps) {
+function PhoneSheet({
+  labelJa,
+  frameRef,
+  header,
+  expanded,
+  onExpand,
+  children,
+}: TransitFrameProps) {
   const gesture = useSheetGesture(expanded, onExpand)
   const ratio = expanded ? SHEET_EXPANDED_RATIO : TRANSIT_SHEET_RATIO
   return (
     <aside
+      ref={frameRef}
+      tabIndex={-1}
       aria-label={labelJa}
       style={{ height: `${ratio * 100}dvh` }}
-      className="pointer-events-auto fixed inset-x-0 bottom-0 z-20 flex flex-col rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgb(15_23_42/0.12)] ring-1 ring-slate-200 transition-[height] duration-300 motion-reduce:transition-none"
+      className="pointer-events-auto fixed inset-x-0 bottom-0 z-20 flex flex-col rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgb(15_23_42/0.12)] ring-1 ring-slate-200 outline-none transition-[height] duration-300 motion-reduce:transition-none"
     >
       <button
         type="button"

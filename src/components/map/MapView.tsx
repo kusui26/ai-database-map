@@ -53,6 +53,7 @@ import { addPointPicking, type PointPicking } from './pointPicking'
 import { samePointValue } from './selection'
 import { syncSelectedPointMarker } from './selectedPointMarker'
 import { useAreaColumn } from '@/components/figure/useAreaColumn'
+import { useBusScreen } from '@/components/transit/useBusScreen'
 import { useBusUrlState } from '@/components/transit/useBusUrlState'
 import { originSheetShown, useOriginCardFit } from '@/components/coloring/originPlacement'
 import { originOf } from '@/domain/style/origin'
@@ -421,8 +422,9 @@ export function MapView() {
   const pointOpen = point !== null
   // バスの画面の札は、駅詳細・地点のカードと同じ右の枠に出る（どちらかを開いているあいだは隠れる）。
   const { active: busOpen, openMunicipality } = useBusUrlState()
+  const { cardShown: busCardShown } = useBusScreen()
   const busOpenRef = useRef(busOpen)
-  const drawerOpen = grp !== null || pointOpen || busOpen
+  const drawerOpen = grp !== null || pointOpen || busCardShown
   // よく行く場所の札：携帯は下の引き出し、広い画面は右下の札（2026-12-12・札と同じ判定・`coloring/originPlacement.ts`）。
   const { coloring } = useColoringUrlState()
   const hasOrigin = originOf(coloring) !== null
@@ -540,6 +542,7 @@ export function MapView() {
     return headerBottomPx === undefined ? open : { ...open, headerBottomPx }
   }, [])
   const justPicked = useCallback(() => pickingRef.current?.justPicked() ?? false, [])
+  const selecting = useCallback(() => grpRef.current !== null || pointRef.current !== null, [])
   useTransitMap({
     mapRef,
     styled,
@@ -547,6 +550,7 @@ export function MapView() {
     coordsRef,
     openPanels: openPanelsNow,
     justPicked,
+    selecting,
     openMunicipality,
     openStation: setGrp,
   })
@@ -711,8 +715,8 @@ export function MapView() {
     })
   }, [ready, grp, pointKey, radiusM])
 
-  // 携帯のバスの画面は、下に札の引き出しがいつも出ている。地図の出典はその上に置く（`globals.css`）。
-  const transitSheet = busOpen && !isDesktop && !chatOpen && grp === null && !pointOpen
+  // 携帯のバスの画面の札は、下の引き出し。出ているあいだは、地図の出典をその上に置く（`globals.css`）。
+  const transitSheet = busCardShown && !isDesktop
   return (
     <div className="absolute inset-0" data-map-sheet={transitSheet ? 'transit' : undefined}>
       {/* 長押しで地点を選ぶので、iOS の長押しのメニュー（呼び出し）を出さない。 */}

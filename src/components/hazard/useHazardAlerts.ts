@@ -12,7 +12,8 @@
  * **何も操作していない人にもバナーを出す**ため——災害時にアプリを開いたとき、
  * 位置情報を許可しないと何も出ない、では役に立たない。
  *
- * 例外はバスの画面の全国の図（`/bus`・2026-12-31）：日本の全体を見ているときの「地図の中心」は、だれの場所でもないので使わない。
+ * 例外はバスの地図（`/bus`・2026-12-31）：全国の図の真ん中は、だれの場所でもない。まちの地図でも、札の裏まで入れた画面の真ん中は、
+ * 選んだまちの外になることが多い（携帯では海やとなりの市）。違う所の警報を出さないよう、現在地だけを見る。
  *
  * ## 取りに行く間隔は状況で変える
  *
@@ -57,9 +58,7 @@ function round(value: number): number {
  */
 export function useAlertTarget(): AlertTarget | null {
   const position = useGeoStore((state) => state.position)
-  const center = useMapStore(({ center: seen, transitView }) =>
-    transitView?.kind === 'nation' || transitView?.kind === 'waiting' ? null : seen,
-  )
+  const center = useMapStore((state) => (state.transitView === null ? state.center : null))
   const lon = position?.lon ?? center?.lon ?? null
   const lat = position?.lat ?? center?.lat ?? null
   const isCurrentPosition = position !== null

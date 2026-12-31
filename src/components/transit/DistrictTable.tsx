@@ -93,19 +93,21 @@ function Trips({ textJa }: { textJa: string }) {
 
 export function DistrictTable({
   districts,
+  withOperator,
   order,
   onOrder,
   selected,
   onSelect,
 }: {
   districts: readonly TransitDistrict[]
+  /** 行ごとに会社の名前を添えるか（まちの一覧の全部で、会社が 2 つ以上あるとき）。 */
+  withOperator: boolean
   order: DistrictOrder
   onOrder: (order: DistrictOrder) => void
   /** 地図で印を付けている地区の名前。 */
   selected: string | null
   onSelect: (district: TransitDistrict) => void
 }) {
-  const withOperator = onlyOperatorOf(districts) === null
   const sort = { current: order, onOrder }
   return (
     <table className="w-full table-fixed text-xs">

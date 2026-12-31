@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import ssl
 import sys
@@ -1186,11 +1187,13 @@ def check_squares(checks: Checks) -> None:
         (20, 0, "02201", "many", 0.7), (39, 19, "02201", "one", 0.3),  # 2 つ目：ちょうど 30%（浮動小数点では 29.999…）
         (20, 20, "01101", "none", 100.0), (21, 21, "02201", "one", 59.9), (22, 22, "02201", "rail", 0.1),  # 3 つ目：37.4%。人の多いまちは 01101
         (40, 0, "02201", "rail", 5.0),
+        (40, 20, "02201", "rail", 99.5), (41, 21, "02201", "one", 0.5),  # 5 つ目：0.5%（いるのに 0% と書かない）
     ])
     table = squares_map.squares(cells, 20)
-    checks.equal(table[["y", "x", "percent", "town"]].values.tolist(), [[0, 0, 65, "01101"], [1, 0, 30, "02201"], [1, 1, 37, "01101"], [2, 0, 0, "02201"]], "四角：割合は切り捨て・ちょうどの割合は下がらない・まちは人の多いほう（同じなら小さいコード）")
+    checks.equal(table[["y", "x", "percent", "town"]].values.tolist(), [[0, 0, 65, "01101"], [1, 0, 30, "02201"], [1, 1, 37, "01101"], [2, 0, 0, "02201"], [2, 1, 0.5, "02201"]], "四角：割合は切り捨て・ちょうどの割合は下がらない・1% に届かない割合は 0.5・まちは人の多いほう（同じなら小さいコード）")
     checks.add(abs(table["people"].sum() - cells["people"].sum()) < 1e-9 and abs(table["one"].sum() - cells["one"].sum()) < 1e-9, "四角：人の和が変わらない")
-    checks.equal(squares_map.squares_json(table, 20, "2026-12-27"), {"takenOn": "2026-12-27", "cellsPerSide": 20, "municipalities": {"01101": [0, 0, 65, 1, 1, 37], "02201": [1, 0, 30, 2, 0, 0]}}, "四角：まちごとに [行, 列, 割合] を並べる")
+    checks.equal(json.dumps(squares_map.squares_json(table, 20, "2026-12-27")["municipalities"]), json.dumps({"01101": [0, 0, 65, 1, 1, 37], "02201": [1, 0, 30, 2, 0, 0, 2, 1, 0.5]}), "四角：まちごとに [行, 列, 割合] を並べる（整数に小数点を付けない）")
+    checks.equal([squares_map.squares_json(table, 20, "2026-12-27")[key] for key in ("takenOn", "cellsPerSide")], ["2026-12-27", 20], "四角：時刻表を取った日と、四角の大きさ")
     spread = square_cells([(0, 0, "a", "many", 10.0), (0, 2, "a", "one", 30.0), (100, 100, "a", "many", 39.0), (0, 1, "b", "many", 1000.0)])
     points = squares_map.label_points(spread)
     checks.equal([round(float(points.at["a", "lon"]), 4), round(float(points.at["a", "lat"]), 4), int(points.at["b", "thousand"])], [round(100 + 2.0 / 320, 4), round(0.5 / 480, 4), 1], "まちの名前：人のいちばん多い四角の、住む人の重心（離れた集落に引っぱられない）・人口は千人")

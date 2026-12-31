@@ -3,7 +3,7 @@
 全国を 250m のセルに分け、歩いて行ける公共交通を数えて、「駅は遠く、バスは 1 路線だけ」の場所に何人が住むかを、市区町村・地区・路線ごとに出す。
 データの説明・数え方・わかっている限界をまとめる。作るのは `pipeline/`（`build_transit.py` ほか）、決まりは `pipeline/transit_rules.py` だけに置く。
 
-- 状態：データづくりまで（2026-12-31）。DB・API・画面には、まだ入れていない
+- 状態：DB の表と共通 API まで（2026-12-31・§10）。画面と AI には、まだ入れていない
 - 関連：[`bus_point.md`](./bus_point.md)（駅のまわりのバス停の数）・[`population_mesh.md`](./population_mesh.md)（将来推計人口 R6）・[`CRS.md`](./CRS.md)
 
 ---
@@ -39,6 +39,7 @@
 | 国土数値情報 250m メッシュ別将来推計人口（R6） | 住む人（2025〜2050 年・75 歳以上） | CC BY 4.0 |
 | 国勢調査 2020 年 小地域（基本単位区） | 地区の名前 | 政府標準利用規約 |
 | 国土数値情報 洪水浸水想定区域 | 1 路線だけの場所のうち、想定区域に住む人 | CC BY 4.0 ほか |
+| 国土交通省「交通空白」等リストアップ一覧表（地域の足・2026 年 5 月 15 日集計） | まちごとに、市区町村が国に届けた地区の数と人口（出どころつきで添える） | 公共データ利用規約（第1.0版） |
 | 国土数値情報 バス停留所（P11・2010 年度）・バスルート（N07・2011 年度） | 2010 年との比べ（§6）と、停留所の少ないまちの印（`few_stops`） | 非商用。計算した結果は、出典と加工者名を書けば使える |
 
 - 今回使ったのは 863 フィード（時刻表 848・予約制の交通 15）。時刻表は、バス 676 事業者・7,855 路線（停留所は、船と鉄道もふくめて 200,241）。1 つずつの許諾と出典は `feeds.csv`
@@ -166,7 +167,10 @@ python3 pipeline/fetch_transit_feeds.py --only national  # はじめに 1 回：
 python3 pipeline/build_transit.py                        # 数えて data/derived/transit/ へ（約 3 分）
 python3 pipeline/validate_transit.py                     # 別の数え方で確かめる（全 PASS で exit 0・約 2 分）
 python3 pipeline/backtest_transit.py                     # 昔との比べ（約 1 分）
+python3 pipeline/transit_official.py                     # はじめに 1 回：国の一覧表の PDF を読む（数秒・poppler の pdftotext を使う）
 python3 pipeline/transit_test.py                         # 部品の作り例（通信も本物のデータも使わない・数秒）
+python3 pipeline/load_transit.py                         # DB へ（§10・本番。手元の DB は --dsn）
+python3 pipeline/golden_transit_test.py --rest           # DB の関数の答えを、ファイルから別に作った答えと比べる
 ```
 
 ---
@@ -176,10 +180,13 @@ python3 pipeline/transit_test.py                         # 部品の作り例（
 | ファイル | 1 行 | 主な列 |
 |---|---|---|
 | `towns.csv` | まち | `people`・5 つの分け方・`booked_only`（定時のバス停が無く、予約制か船だけ）・`served`（駅か定時のバス停まで歩ける）・`one_<年>`・`one75_<年>`・`one_flood`・`one_timed`（本数の分かる人）・`one_weekday`（まん中の人の平日の本数）・`one_no_saturday`・`one_no_sunday`・`lines`・`zero`・`few_stops` |
-| `districts.csv` | 1 路線だけの場所の、地区 × 路線 | `people_<年>`・`people75_<年>`・`flood`・`km2`・`weekday`・`saturday`・`sunday` |
+| `districts.csv` | 1 路線だけの場所の、地区 × 路線 | `people_<年>`・`people75_<年>`・`flood`・`km2`・`weekday`・`saturday`・`sunday`・`row`・`col`（人がいちばん多いセル。地図に地区の名前を置く所） |
 | `lines.csv` | 路線 | `id`・`operator`・`line`・`source`（timetable／national／rail_bus）・`weekday` など（停留所でいちばん多い値）・`first`・`last`・`along`（500m 以内に住む人）・`far`（うち駅が遠い人）・`only_<年>`（その路線しか来ない場所の人）・`checked_on`（時刻表の無い路線が、いまも走っていると確かめた日） |
 | `cells.parquet` | セル | `kind`（分け方）・`lines`（来る路線の数）・`line`（1 路線だけのときの路線）・本数 |
 | `cell_lines.parquet` | セル × 来る路線 | 本数 |
+| `empty_cells.parquet`・`empty_cell_lines.parquet` | 人の住んでいないセルのうち、歩いて行ける公共交通のある所（51 万）・それに来る路線 | `cells`・`cell_lines` と同じ。**人は数えない。** 地図のどこを押しても、来る路線を答えるため（どちらの表にも無いセルは「見つからない」所） |
+| `closed_stations.csv` | 駅の一覧のうち、いま列車の来ない駅（385） | `grp`・`station_name`。「いちばん近い駅」に選ばない |
+| `official_list.csv` | 国の一覧表の市区町村（1,741。政令指定都市は市でまとめて 1 行） | 「交通空白」地区と要モニタリング地区の、数・人口（千人）・面積。数字の無い 36 の市区町村は空 |
 | `feeds.csv` | フィード | 許諾と URL・出典・停留所の一覧を外に出せるか（`redistribute`）・有効期間・取った日時・使わなかったわけ |
 | `meta.json`・`backtest.json` | — | 全国の値と数えた条件・昔との比べ |
 | `stops_internal.parquet` | 停留所 × 路線 | **外に出さない**（§2.1） |
@@ -230,7 +237,7 @@ python3 pipeline/transit_test.py                         # 部品の作り例（
 
 ## 7. 確かめたこと
 
-- **部品の作り例 325 件**（`transit_test.py`）。決まりや式を 1 か所ずつ 225 通りわざと壊し、どれもテストが落ちることを確かめた
+- **部品の作り例 366 件**（`transit_test.py`）。決まりや式を 1 か所ずつ 272 通りわざと壊し、どれもテストが落ちることを確かめた
 - **別の数え方**（`validate_transit.py`・全 PASS）：見本の 47 まち・30,222 セルの、駅の近さと来る路線を、経度緯度から球面の式で計り直して一致。見本の 25 フィードの便を csv から数え直すと、
   片道の本数は、上りと下りの合計の半分から全部のあいだに入る。1 度だけ、数え直せる 724 フィードの全部（179,263 停留所）でも見た：半分に届かないのは 78 停留所で、
   ほとんどが、向きが 3 つ以上に分かれる所か、ほとんど同じ便が 2 度載っている所（冬の便と夏の便など。1 本と数えるのが正しい）。国の調査（住宅・土地統計調査 2023 年）の「駅まで 1km 以上・バス停まで 500m 未満」の世帯 42% に対し、この表では 41.3%
@@ -294,3 +301,62 @@ python3 pipeline/transit_test.py                         # 部品の作り例（
 4. `build_transit.py` → `audit_links.csv` に判断の空いた会社があれば、確かめて `transit_operator_links.csv` に書く（いま空いているのは長岡市の「まちなかべんりバス」だけ。人の数には影響しない）。`audit_lines.csv` に走っている路線があれば、`transit_lines_checked.csv` に書く
 5. `transit_lines_checked.csv` を、確かめた日の古いものから見直す（市町村のバスは、年度の変わり目に変わりやすい）。いまの名前（`now`）に書いた会社や市町村が、時刻表を公開し始めていないかも見る（始めていれば、その行は listed にする。二重に数えないように）
 6. `validate_transit.py --before <前の出力>` → `backtest_transit.py`
+7. §3.2 の表（決まりを 1 つだけ変えたときの全国の値）を計算し直し、`src/domain/transit/notes.ts` の幅の文も替える
+8. `load_transit.py`（全部の表がいちどに入れ替わる）→ `golden_transit_test.py --rest`。国の一覧表の新しい版が出たら、`transit_rules.py` の URL と集計の日を替えて `transit_official.py` を流す
+
+---
+
+## 10. DB と API
+
+数えた結果を DB に入れ、画面と AI が同じ共通 API で読む。数え方の決まりは `pipeline/transit_rules.py`、言い方と割合は `src/domain/transit/` だけに置く。
+
+### 10.1 DB（migration `20261231200000_transit.sql`・投入 `load_transit.py`）
+
+| 表 | 1 行 | 行の数 |
+|---|---|---|
+| `transit_edition` | いま入っているデータの版（1 行だけ）：時刻表を取った日・全国の値（`meta.json`）・昔との比べ（`backtest.json`） | 1 |
+| `transit_municipalities` | まち（`towns.csv`） | 1,891 |
+| `transit_lines` | 路線（`lines.csv`） | 20,277 |
+| `transit_districts` | 1 路線だけの場所の、地区 × 路線（`districts.csv`） | 55,514 |
+| `transit_cells` | 250m のセル（人の住むセル 116 万と、住んでいないセル 51 万） | 1,669,647 |
+| `transit_sources` | 使った時刻表（`feeds.csv` のうち使ったもの） | 863 |
+| `transit_closed_stations` | いま列車の来ない駅 | 385 |
+| `transit_official_list` | 国の一覧表の市区町村 | 1,741 |
+
+- 新しい表と関数を足すだけで、既存の表・関数は変えない。大きさは合わせて約 260MB（ほとんどがセルの表。入れ替えると、次の入れ替えまで約 2 倍のまま残る）
+- **言葉**：DB の `town` は町丁目（`towns` 表）なので、まちは `municipality`・`muni_code` と呼ぶ。`transit_lines` は定時のバスの路線で、鉄道の路線（`lines` 表）とは別
+- セル × 路線（314 万の組）は、セルの行の配列 `arrivals` にまとめる：路線ごとに {路線の番号, 月〜金の本数の合計, 土曜, 日曜}。分からない本数は −1。書くのは `transit_db_tables.py`、読むのは関数 `transit_arrivals` だけ
+- 人の数は小数のまま持ち、四捨五入は API が出すときに 1 回だけ
+- 停留所の名前と位置は、どの表にも入れない（§2.1）。場所を聞かれたら、そのセルに来る路線で答える
+- 投入は 8 つの表をいちどに入れ替える。読み手は待たされず、確定まで前の値を読む（`load_readers_test.py --only transit` で確かめる）
+
+読むのは関数だけ（どれも jsonb 1 つを返す）：`transit_overview`（全国）・`transit_municipality_list`・`transit_municipality(コード)`・`transit_line(番号)`・`transit_point(経度, 緯度)`・`transit_source_list`。
+
+### 10.2 共通 API
+
+| エンドポイント | 答えるもの |
+|---|---|
+| `GET /api/transit` | 全国：5 つの分け方ごとの人・交通カバー率・1 路線だけの場所の人（75 歳以上・洪水の想定区域・年ごと・根拠・本数）・昔との比べ |
+| `GET /api/transit/municipalities?q=港北区` | まちを名前で探す（近い順。30 まで） |
+| `GET /api/transit/municipalities/14109` | まち：分け方ごとの人・1 路線だけの地区の一覧・来る路線・地図の色分けのマス・国の一覧表の行 |
+| `GET /api/transit/lines/c3f2b3be20` | 路線：沿線の人・この路線だけの場所の人（年ごと）・本数・根拠・この路線だけの地区・沿線のマス |
+| `GET /api/transit/point?lon=132.95&lat=32.78` | 場所：そのマスの分け方・来る路線と本数・いま列車の来る近い駅・まちと地区。日本のどこでも、路線の数か「見つからない」を返す |
+| `GET /api/transit/sources` | 使った時刻表の一覧：事業者・許諾・出典のページ・取った日時 |
+
+応答の形は `src/shared/transit.ts`。全国・まち・路線・場所の応答には、そのまま出せる文（`summaryJa`）・読むときの注意（`notesJa`）・出典（`sources`）・時刻表を取った日（`timetablesTakenOn`）が付く。
+
+- **全国の人の数は、有効数字 2 桁で書く**（「約 1,100 万人」・§3.2 の幅のため）。まちと路線は 1 人の位まで
+- 割合の分母：分け方と 1 路線だけの場所の人は人口、75 歳以上・洪水・根拠は 1 路線だけの場所の人、土日に来ない人は時刻表のある所の人。0 でないのに「0%」、全部でないのに「100%」とは書かない（「1% 未満」「99% 以上」）
+- 路線には根拠を付ける（`basis`）：`timetable` 時刻表・`checked` 国のデータの路線で、いまも走っていると確かめたもの（日つき）・`national` 2022 年度のまま
+- 本数は、週に何日かだけ走る路線では走る日の本数で書く（「週 2 日・4 本」）。時刻表の無い路線は「分からない」
+- まちを探した結果は、名前の近い順・コードの順に並べる。**人の数の順には並べない**（路線の分け方が会社によって違うので、まちの順位には使えない）
+- 国の一覧表は、「交通空白」地区と要モニタリング地区の両方を必ず書く。どちらも 0 と届けたまちは `listed` が false（数え方の考えが違うだけで、漏れではないので、画面には出さない）
+- 場所の分け方は、マス（250m 四方）のまん中から測ったもの。駅までの距離は、聞かれた所から測る
+
+### 10.3 確かめたこと
+
+- `golden_transit_test.py`：見本の 59 のまち・76 路線・404 か所で、関数の答えが、ファイルから pandas で別に作った答えと同じ。守り（RLS・権限）・入力の範囲・速さも見る
+- 手元の DB につないだアプリで、全部のまち（1,891）・全部の路線（20,277）・1 万の場所を読み、落ちるもの・合計の合わないもの・範囲のおかしいものが 0
+- 人の住んでいないセルと、表に無いセルの 8,000 か所で、駅と停留所までの距離を経度緯度から計り直し、来る路線が同じ（`validate_transit.py`）
+- DB の関数と権限を 39 通り、API の決まりを 94 通り、送ったデータを 12 通り、1 か所ずつわざと壊し、どれもテストか投入後の確認が見つけることを確かめた
+- 前からある 15 の表・43 の関数・権限は、当てる前と 1 つも変わらない

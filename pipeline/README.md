@@ -585,7 +585,7 @@ python3 pipeline/golden_search_test.py --quick   # 入れたあと：本物の D
 ## バスの時刻表と、まちごとの「来る路線の数」（261227）
 
 全国を 250m のセルに分け、歩いて行ける公共交通を数えて、「駅は遠く、バスは 1 路線だけ」の場所（予約制の乗り場が近くにあると分かる所は除く）に何人が住むかを、市区町村・地区・路線ごとに出す。
-データ・許諾・数え方・限界は `docs/transit_data.md`。**DB には、まだ入れていない**（作るのは `data/derived/transit/` まで）。
+データ・許諾・数え方・限界・DB と API は `docs/transit_data.md`。
 
 ```bash
 python3 pipeline/fetch_transit_feeds.py                  # いまの時刻表 → data/transit_raw/<今日>/（はじめは約 12 分。止めても続きから）
@@ -594,7 +594,11 @@ python3 pipeline/fetch_transit_feeds.py --only national  # はじめに 1 回：
 python3 pipeline/build_transit.py                        # 数えて data/derived/transit/ へ（約 3 分）
 python3 pipeline/validate_transit.py                     # 別の数え方で確かめる（全 PASS で exit 0・約 2 分。--before で前の結果と比べる）
 python3 pipeline/backtest_transit.py                     # 2010 年・2023 年との比べ → backtest.json（約 1 分）
+python3 pipeline/transit_official.py                     # はじめに 1 回：国の「交通空白」等リストアップ一覧表（PDF）→ official_list.csv（poppler の pdftotext を使う）
 python3 pipeline/transit_test.py                         # 部品の作り例（通信も本物のデータも使わない・数秒）
+python3 pipeline/load_transit.py --check-files           # DB につながず、入れるファイルのつじつまだけを見る
+python3 pipeline/load_transit.py                         # DB へ（本番。手元は --dsn "host=127.0.0.1 …"。migration 20261231200000_transit.sql を先に当てる）
+python3 pipeline/golden_transit_test.py --rest           # 投入後：関数の答えを、ファイルから別に作った答えと比べる（手元は --dsn。--rest は本番だけ）
 ```
 
 ODPT の登録の要る時刻表には `.env` の `ODPT_ACCESS_TOKEN` が要る。**許諾の一覧（`transit_rules.ALLOWED_LICENSES`）に無いものは取らない。**
@@ -611,10 +615,13 @@ ODPT の登録の要る時刻表には `.env` の `ODPT_ACCESS_TOKEN` が要る�
 | `transit_national.py`・`transit_lines_checked.csv` | 国のバス停データを、路線ごとに「使う・使わない」に分ける（時刻表にある・無くなった、など。わけも残す）／国のデータにだけある路線が、いまも走っているかを調べた表（6,181 路線・確かめた所と日つき） |
 | `transit_stations.py`・`transit_rail_changes.csv` | いま列車の来る駅と、列車の代わりのバスの乗り場／廃止・長い運休・新しい駅の表（確かめた所と日つき） |
 | `transit_match.py` | 時刻表・国のデータ・代わりのバスを 1 つの「停留所 × 路線」にする：重なるフィードを外す・離れた 2 つのまちの同じ番号を分ける |
-| `transit_cells.py`・`transit_places.py`・`transit_tables.py` | セルごとに来る路線を数えて 5 つに分ける／地区の名前（国勢調査のいちばん小さい区）／まち・地区 × 路線・路線の表 |
+| `transit_cells.py`・`transit_places.py`・`transit_tables.py` | セルごとに来る路線を数えて 5 つに分ける（人の住んでいないセルも、歩いて行ける公共交通があれば残す。人は数えない）／地区の名前（国勢調査のいちばん小さい区）／まち・地区 × 路線・路線の表 |
 | `build_transit.py` | 上をつなぎ、`data/derived/transit/` に書き出す。取れていない時刻表があれば止まる（`--allow-missing` で続ける） |
 | `transit_since_2010.py`・`transit_since_2023.py`・`backtest_transit.py` | 2010 年と（日曜に 1 本も来ない人の割合）・4 年前と（本数が減った人と、1 本も来なくなった人）の比べ |
 | `validate_transit.py` | 別の数え方での確かめ：許諾と sha256・鍵が出ていないこと・合計・見本のまちの距離（球面の式）・見本のフィードの便の数（csv モジュール）・国の調査との比べ |
+| `transit_official.py` | 国の一覧表（PDF・1,741 市区町村）を読み、県ごとと全国の合計の行で検算して、市区町村のコードを付ける |
+| `transit_db_tables.py`・`load_transit.py` | 出力を DB の 8 つの表の形にそろえ、つじつま（人の合計・表どうしのつながり）を見る／一時の表へ COPY → 本物の表を入れ替え（delete → insert・読み手を待たせない）→ 投入後の確認 → 確定 → vacuum |
+| `golden_transit_test.py` | DB の関数の答え（まち 59・路線 76・場所 404）＝ ファイルから pandas で別に作った答え・守り・入力の範囲・速さ・REST（anon） |
 | `transit_test.py` | 部品の作り例（境目の値・循環線・団地を一方通行で回る路線・予約の要る便・祝日の週・名前の違う同じ路線・国のデータの行の決まりの順・取り直し・鍵を出さないこと） |
 
 **取り直すとき**は `docs/transit_data.md` §9（消えた路線・廃止と運休の駅・判断の空いた会社と路線を見てから、`validate_transit.py --before <前の出力>`）。

@@ -1,14 +1,15 @@
 """投入のあいだ、アプリの読み手が失敗しないことを、手元の DB で確かめる（2026-12-23・261222 PR-1・計画書 §7.3・§13）。
 
 手元の DB（全 migration とデータを入れたもの）へ投入のスクリプトを流しながら、アプリと同じ役割（anon）と同じ上限（3 秒）で、
-3 つの読み方を続ける。1 回でも失敗するか、**途中の中身**（投入の前とも後とも違うもの）を読んだら落とす。
+5 つの読み方を続ける。1 回でも失敗するか、**途中の中身**（投入の前とも後とも違うもの）を読んだら落とす。
 
 - 駅の値：関数 `station_bundle`（駅の画面）
 - 地点のカード：関数 `point_mesh_values`
 - 区域の値：`area_values`（エリアの要約）
+- まちのバスと、場所のバス：関数 `transit_municipality`・`transit_point`
 
-    python3 pipeline/load_readers_test.py --dsn "host=127.0.0.1 port=5546 dbname=trial user=postgres"              # 3 つの投入を順に
-    python3 pipeline/load_readers_test.py --dsn "…" --only tail   # tail（駅の値の後ろ）・mesh（セル）・area（区域と沿線）
+    python3 pipeline/load_readers_test.py --dsn "host=127.0.0.1 port=5546 dbname=trial user=postgres"              # 4 つの投入を順に
+    python3 pipeline/load_readers_test.py --dsn "…" --only tail   # tail（駅の値の後ろ）・mesh（セル）・area（区域と沿線）・transit（バスの路線）
 
 本番では流さない（接続先が手元でなければ止まる）。表を空にしてから入れる投入（truncate）は、このテストで落ちる。
 """
@@ -44,9 +45,11 @@ READERS: dict[str, str] = {
     "駅の値": "select count(*) || '/' || sum(value)::numeric(20,2) from public.station_bundle('勝どき#0')",
     "地点のカード": "select md5((public.point_mesh_values(139.77748, 35.65917, 2000) -> 'values')::text)",
     "区域の値": "select count(*) || '/' || sum(value)::numeric(20,2) from public.area_values",
+    "まちのバス": "select md5(public.transit_municipality('22209')::text)",
+    "場所のバス": "select md5(public.transit_point(132.95, 32.78)::text)",
 }
 #: 投入の種類 → スクリプト。
-LOADERS: dict[str, str] = {"tail": "load_station_tail.py", "mesh": "load_mesh_cells.py", "area": "load_area_values.py"}
+LOADERS: dict[str, str] = {"tail": "load_station_tail.py", "mesh": "load_mesh_cells.py", "area": "load_area_values.py", "transit": "load_transit.py"}
 #: DB の列がカタログと同じとき（値だけの入れ替えを試すとき）に、tail が入れ替える最初の列。
 TAIL_FROM = "condo70"
 SEARCH_PATH = '"$user", public, extensions'
@@ -90,7 +93,7 @@ def one_value(dsn: str, sql: str) -> str:
 
 
 def run_while_reading(dsn: str, command: list[str]) -> tuple[int, dict[str, Reading]]:
-    """投入を流しながら、3 つの読み手を走らせる。投入の終了コードと、読み手の記録。"""
+    """投入を流しながら、読み手を走らせる。投入の終了コードと、読み手の記録。"""
     stop, records = threading.Event(), {name: Reading() for name in READERS}
     threads = [threading.Thread(target=read_until, args=(stop, dsn, READERS[name], record)) for name, record in records.items()]
     for thread in threads:

@@ -57,6 +57,11 @@ def to_albers(lon: np.ndarray, lat: np.ndarray) -> tuple[np.ndarray, np.ndarray]
     return _TO_ALBERS.transform(lon, lat)
 
 
+def from_albers(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """正積図法 → 経度緯度（`to_albers` の逆）。"""
+    return _TO_ALBERS.transform(x, y, direction="INVERSE")
+
+
 def _check_total(label: str, got: float, want: int) -> None:
     if round(got) != want:
         raise SystemExit(f"{label}の全国計 {got:,.0f} が公表値 {want:,} と合わない（読み方が崩れた）")

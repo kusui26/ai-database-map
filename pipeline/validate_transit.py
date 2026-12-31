@@ -6,7 +6,7 @@
 3. 合計：5 つの分け方の和＝人口・地区の和＝まち＝路線の和＝全国（`meta.json`）・年ごと・75 歳以上・路線の番号の重なり・国のデータの行が、使ったか
    使わなかったわけのどれか 1 つに入っている
 4. 分け方の数え直し：見本のまちで、いま列車の来る駅と停留所（時刻表・国のデータ・列車の代わりのバス）までの距離を**経度緯度から**（球面の式で）計り直し、
-   来る路線と 5 つの分け方を比べる
+   来る路線と 5 つの分け方を比べる。人の住んでいないセルと、表に無いセル（「見つからない」と答える所）も、くじで選んで計り直す
 5. 本数の数え直し：見本のフィードを csv モジュールで読み直し、停留所 × 路線ごとの便の数と比べる
 6. 国の調査：駅まで 1km 以上で、バス停まで 500m 未満の人の割合が、住宅・土地統計調査（2023 年）の世帯の割合 42% と近い
 7. 前に作った結果との比べ（`--before`）：人が大きく動いたまちを並べる（落とさない。わけを見るため）
@@ -59,7 +59,9 @@ EARTH_M = 6_371_008.8
 #: 遠く離れた所の同じ番号の路線に付く番号（`transit_match.apart`）。
 SPLIT_MARK = re.compile(r"＃\d+$")
 #: DB に入れる表。ほかの出力（`stops_internal.parquet` など）は手元だけに置く。
-PUBLIC_TABLES: tuple[str, ...] = ("towns.csv", "districts.csv", "lines.csv", "cells.parquet", "cell_lines.parquet", "feeds.csv", "meta.json")
+PUBLIC_TABLES: tuple[str, ...] = (
+    "towns.csv", "districts.csv", "lines.csv", "cells.parquet", "cell_lines.parquet", "empty_cells.parquet", "empty_cell_lines.parquet", "closed_stations.csv", "official_list.csv", "feeds.csv", "meta.json",
+)
 STOP_COLUMNS = re.compile(r"^(?:stop|stop_id|stop_name|lat|lon|x|y)$")
 CLASSES = ("rail", "many", "booked", "one", "none")
 #: 人の合計の、許す差（書き出すときの丸め：0.001 人 × 行の数）。
@@ -69,6 +71,8 @@ MARGIN = 0.02
 #: 数え直す見本：いつも見るまち（土佐清水市・高崎市・碧南市・丸亀市・津市・横浜市港北区・笛吹市）と、くじで選ぶまちの数。
 ALWAYS: tuple[str, ...] = ("39209", "10202", "23209", "37202", "24201", "14109", "19211")
 RANDOM_TOWNS, RANDOM_FEEDS, SEED = 40, 25, 20261227
+#: 人の住んでいないセルと、表に無いセルから、くじで選ぶ数と、表に無いセルを探す範囲（行・列）。
+RANDOM_EMPTY, BESIDE = 4000, 12
 #: 住宅・土地統計調査（2023 年）：駅まで 1km 以上・バス停まで 500m 未満の世帯の割合（%）と、許す差。
 SURVEY_PERCENT, SURVEY_MARGIN = 42.0, 4.0
 #: 片道の本数が、上下の合計の半分に届かない停留所の割合の上限。数え直せるフィードの全部では 0.05%（2026-12-27）。見本に当たるフィードで変わる。
@@ -238,6 +242,35 @@ def recount_places(cells: pd.DataFrame, stops: pd.DataFrame, stations: pd.DataFr
     return wrong, len(cells)
 
 
+def found_lines(pairs: pd.DataFrame, sample: pd.DataFrame, lines: pd.DataFrame) -> list[set[str]]:
+    """見本のセルごとに、表に書いてある来る路線（鍵。遠く離れた所の番号は取る）。"""
+    named = pairs.merge(sample[["row", "col"]], on=["row", "col"]).join(lines, on="line")
+    found = named.assign(key=named["key"].str.replace(SPLIT_MARK, "", regex=True)).groupby(["row", "col"])["key"].agg(set)
+    return [found.get((row, col), set()) for row, col in zip(sample["row"], sample["col"], strict=True)]
+
+
+def beside_cells(places: pd.DataFrame, chance: random.Random) -> pd.DataFrame:
+    """`places`（表にあるセルの全部）のそばの、どちらの表にも無いセル。"""
+    known = set(zip(places["row"], places["col"], strict=True))
+    near = places.iloc[chance.sample(range(len(places)), 3 * RANDOM_EMPTY)]
+    moved = [(int(row) + chance.randint(-BESIDE, BESIDE), int(col) + chance.randint(-BESIDE, BESIDE)) for row, col in zip(near["row"], near["col"], strict=True)]
+    return pd.DataFrame(sorted(set(moved) - known), columns=["row", "col"]).sample(RANDOM_EMPTY, random_state=SEED, ignore_index=True)
+
+
+def check_empty_cells(report: Report, out: Path, cells: pd.DataFrame) -> None:
+    """人の住んでいないセルと、表に無いセルの、駅の近さと来る路線を計り直す。"""
+    empties, lines = pd.read_parquet(out / "empty_cells.parquet"), pd.read_csv(out / "lines.csv", usecols=["id", "key"]).set_index("id")
+    places = pd.concat([cells[["row", "col"]], empties[["row", "col"]]], ignore_index=True)
+    report.add(not places.duplicated().any(), "人の住むセルと、住んでいないセルが重ならない", f"{len(cells):,}・{len(empties):,}")
+    chosen = lon_lat(empties.sample(RANDOM_EMPTY, random_state=SEED, ignore_index=True)).assign(town="住んでいない所")
+    chosen["found"] = found_lines(pd.read_parquet(out / "empty_cell_lines.parquet"), chosen, lines)
+    absent = lon_lat(beside_cells(places, random.Random(SEED))).assign(town="表に無い所", kind="none")
+    absent["found"] = [set() for _ in range(len(absent))]
+    stations = running_stations()
+    wrong, seen = recount_places(pd.concat([chosen, absent], ignore_index=True), line_stops(out, stations), stations[stations["now"] == "opened"])
+    report.add(not wrong, "人の住んでいないセルと、表に無いセルの、駅の近さと来る路線（球面の距離で）", f"{seen:,} セル" + (f"・違い {len(wrong)}: {wrong[:3]}" if wrong else ""))
+
+
 def expected_kind(cells: pd.DataFrame) -> pd.Series:
     """来る路線の数（`lines`）・駅の近さ・予約制から決まる分け方。"""
     kinds = np.select([cells["kind"] == "rail", cells["lines"] >= 2, (cells["lines"] == 1) & ~cells["booked"], cells["booked"]], ["rail", "many", "one", "booked"], "none")
@@ -248,9 +281,9 @@ def check_places(report: Report, out: Path, cells: pd.DataFrame) -> None:
     towns = sample_towns(cells)
     sample = lon_lat(cells[cells["town"].isin(towns)]).reset_index(drop=True)
     lines = pd.read_csv(out / "lines.csv", usecols=["id", "key", "bundled"]).set_index("id")
-    pairs = pd.read_parquet(out / "cell_lines.parquet").merge(sample[["row", "col"]], on=["row", "col"]).join(lines, on="line")
-    found = pairs.assign(key=pairs["key"].str.replace(SPLIT_MARK, "", regex=True)).groupby(["row", "col"])["key"].agg(set)
-    sample["found"] = [found.get((row, col), set()) for row, col in zip(sample["row"], sample["col"], strict=True)]
+    every = pd.read_parquet(out / "cell_lines.parquet")
+    pairs = every.merge(sample[["row", "col"]], on=["row", "col"]).join(lines, on="line")
+    sample["found"] = found_lines(every, sample, lines)
     stations = running_stations()
     wrong, seen = recount_places(sample, line_stops(out, stations), stations[stations["now"] == "opened"])
     report.add(not wrong, "見本のまちの、駅の近さと来る路線（球面の距離で）", f"{len(towns)} まち・{seen:,} セル" + (f"・違い {len(wrong)}: {wrong[:3]}" if wrong else ""))
@@ -383,6 +416,7 @@ def main() -> int:
     check_people(report, args.out, cells)
     check_lines(report, args.out)
     check_places(report, args.out, cells)
+    check_empty_cells(report, args.out, cells)
     check_trips(report, args.out, folder)
     check_survey(report, cells)
     if args.before is not None:

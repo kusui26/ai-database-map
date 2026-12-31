@@ -68,6 +68,10 @@ ODPT_TOKEN_NAME = "ODPT_ACCESS_TOKEN"
 ODPT_TOKEN_PARAM = "acl:consumerKey"
 #: 国のバスルート（N07・2011 年度）。バス停（P11）は手元にある（駅の値と同じもの）。
 NATIONAL_ROUTES_2011_URL = "https://nlftp.mlit.go.jp/ksj/gml/data/N07/N07-11/N07-11_GML.zip"
+#: 国の「交通空白」等リストアップ一覧表（地域の足・市区町村の届けを国土交通省がまとめた PDF）と、集計の日・行政区域と違う字の市区町村名。
+OFFICIAL_LIST_URL = "https://www.mlit.go.jp/sogoseisaku/transport/content/002005736.pdf"
+OFFICIAL_LIST_AS_OF = date(2026, 5, 15)
+OFFICIAL_NAMES: dict[tuple[str, str], str] = {("高知県", "梼原町"): "檮原町"}
 
 
 @dataclass(frozen=True)

@@ -4,7 +4,7 @@
  */
 
 import { z } from 'zod'
-import { MAX_AREAS } from './area-ref'
+import { MAX_AREAS, POINT_AREA_BOUNDS } from './area-ref'
 import { categorySchema, formatSchema, kindSchema, unitSchema } from './catalog'
 import {
   evacuationActionSchema,
@@ -520,6 +520,29 @@ export const hazardPointQuerySchema = z.object({
   placeJa: z.string().min(1).max(60).optional(),
 })
 export type HazardPointQuery = z.infer<typeof hazardPointQuerySchema>
+
+// --- バスが 1 路線だけの場所（GET /api/transit/*・2026-12-31・応答の形は `./transit`） -----------------
+
+/** 市区町村を探す言葉の長さの上限（いちばん長い「鹿児島県大島郡…町」の 2 倍ほど）。 */
+export const MUNICIPALITY_QUERY_MAX_CHARS = 30
+
+/** まちを探す（`?q=横浜`）。 */
+export const transitMunicipalityQuerySchema = z.object({
+  q: z
+    .string({ error: '市区町村の名前が必要です' })
+    .trim()
+    .min(1, '市区町村の名前が必要です')
+    .max(
+      MUNICIPALITY_QUERY_MAX_CHARS,
+      `市区町村の名前は ${MUNICIPALITY_QUERY_MAX_CHARS} 文字までです`,
+    ),
+})
+
+/** 場所に来る路線（`?lon=&lat=`）。日本の範囲だけ（DB の関数 `transit_point` と同じ）。 */
+export const transitPointQuerySchema = z.object({
+  lon: queryNumber(POINT_AREA_BOUNDS.west, POINT_AREA_BOUNDS.east),
+  lat: queryNumber(POINT_AREA_BOUNDS.south, POINT_AREA_BOUNDS.north),
+})
 
 /** 浸水ナビ（想定最大規模）の 1 河川。「どの川が・何 m・何分後に・何日続く」がここに揃う。 */
 export const hazardRiverSchema = z.object({

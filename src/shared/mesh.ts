@@ -168,9 +168,8 @@ function indicesOf(lon: number, lat: number): { latIndex: number; lonIndex: numb
   }
 }
 
-/** 緯度経度 → 1 次メッシュ内のセル位置（row/col は 0–319）。 */
-export function meshCellFromLonLat(lon: number, lat: number): MeshCell {
-  const { latIndex, lonIndex } = indicesOf(lon, lat)
+/** 全国通しの格子座標 → 1 次メッシュ内のセル位置。 */
+function cellOfIndices({ latIndex, lonIndex }: MeshIndices): MeshCell {
   const p = Math.floor(latIndex / CELLS_PER_PRIMARY)
   const q = Math.floor(lonIndex / CELLS_PER_PRIMARY)
   return {
@@ -178,6 +177,11 @@ export function meshCellFromLonLat(lon: number, lat: number): MeshCell {
     row: latIndex % CELLS_PER_PRIMARY,
     col: lonIndex % CELLS_PER_PRIMARY,
   }
+}
+
+/** 緯度経度 → 1 次メッシュ内のセル位置（row/col は 0–319）。 */
+export function meshCellFromLonLat(lon: number, lat: number): MeshCell {
+  return cellOfIndices(indicesOf(lon, lat))
 }
 
 /** 親区画内の位置から 4 次・5 次の区画番号（1–4）を作る。 */
@@ -310,6 +314,21 @@ export type MeshIndices = {
 /** 緯度経度 → 全国通しの格子座標。 */
 export function meshIndicesFromLonLat(lon: number, lat: number): MeshIndices {
   return indicesOf(lon, lat)
+}
+
+/** 全国通しの格子座標 → 250m（5 次）メッシュコード（10 桁）。 */
+export function meshCodeFromIndices(indices: MeshIndices): MeshCode {
+  return meshCodeFromCell(cellOfIndices(indices))
+}
+
+/** 全国通しの格子座標の範囲（両端のセルを含む） → 経度緯度の範囲。 */
+export function meshBoundsOfIndices(southWest: MeshIndices, northEast: MeshIndices): MeshBounds {
+  return {
+    west: southWest.lonIndex / CELLS_PER_DEG_LON + PRIMARY_LON_ORIGIN_DEG,
+    south: southWest.latIndex / CELLS_PER_DEG_LAT,
+    east: (northEast.lonIndex + 1) / CELLS_PER_DEG_LON + PRIMARY_LON_ORIGIN_DEG,
+    north: (northEast.latIndex + 1) / CELLS_PER_DEG_LAT,
+  }
 }
 
 /** 全国通しの格子座標 → そのセルの中心（代表点）。 */

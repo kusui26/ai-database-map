@@ -1,0 +1,126 @@
+/**
+ * バスが 1 路線だけの場所：住む人の束（まちと全国で同じ形・純関数・2026-12-31）。
+ */
+
+import { type TransitCellKeys, type TransitYearRow } from '@/db/transit'
+import {
+  TRANSIT_BASE_YEAR,
+  TRANSIT_CLASSES,
+  type TransitBasisId,
+  type TransitBasisPeople,
+  type TransitClass,
+  type TransitClassId,
+  type TransitClassPeople,
+  type TransitOneLine,
+  type TransitYear,
+} from '@/shared/transit'
+import { BASIS_LABELS_JA } from './lines'
+import { afterShare, peopleJa, peopleOf, shareJa, tripCount, type WritePeople } from './numbers'
+
+/** 分け方の名前・決まり・色（`TRANSIT_CLASSES`）。 */
+export function classOf(id: TransitClassId): TransitClass {
+  const found = TRANSIT_CLASSES.find((each) => each.id === id)
+  if (found === undefined) throw new Error(`知らない分け方: ${id}`)
+  return found
+}
+
+/** 5 つの分け方ごとの人（割合の分母は人口）。 */
+export function classPeopleOf(
+  byClass: Readonly<Record<TransitClassId, number>>,
+  population: number,
+  write: WritePeople = peopleJa,
+): TransitClassPeople[] {
+  return TRANSIT_CLASSES.map((each) => ({
+    ...each,
+    ...peopleOf(byClass[each.id], population, write),
+  }))
+}
+
+export function yearsOf(rows: readonly TransitYearRow[]): TransitYear[] {
+  return rows.map(({ year, people, people75 }) => ({
+    year,
+    people: Math.round(people),
+    over75: Math.round(people75),
+  }))
+}
+
+/** ある年の行（無ければ落とす。DB の関数は 6 つの年を全部返す）。 */
+export function yearRowOf(rows: readonly TransitYearRow[], year: number): TransitYearRow {
+  const found = rows.find((row) => row.year === year)
+  if (found === undefined) throw new Error(`${year} 年の人が無い`)
+  return found
+}
+
+/** 路線の根拠ごとの人（人のいるものだけ・時刻表 → 確かめた → 国のデータのまま）。 */
+export function basisPeopleOf(
+  byBasis: Readonly<Record<TransitBasisId, number>>,
+  oneLinePeople: number,
+  write: WritePeople,
+): TransitBasisPeople[] {
+  const order: readonly TransitBasisId[] = ['timetable', 'checked', 'national']
+  return order
+    .map((id) => ({
+      id,
+      labelJa: BASIS_LABELS_JA[id],
+      ...peopleOf(byBasis[id], oneLinePeople, write),
+    }))
+    .filter(({ people }) => people > 0)
+}
+
+/** 本数の束のもと（時刻表のある所の人・まん中の人の平日の本数・土曜と日曜に 1 本も来ない人）。 */
+export type TripFacts = {
+  readonly timed: number
+  readonly weekdayMedian: number | null
+  readonly noSaturday: number | null
+  readonly noSunday: number | null
+}
+
+export function tripSummaryOf(
+  facts: TripFacts,
+  oneLinePeople: number,
+  write: WritePeople,
+): TransitOneLine['trips'] {
+  const { timed, weekdayMedian, noSaturday, noSunday } = facts
+  if (weekdayMedian === null || noSaturday === null || noSunday === null) return null
+  const known =
+    Math.round(timed) < Math.round(oneLinePeople)
+      ? `時刻表のある所（1 路線だけの場所に住む人の ${shareJa(timed, oneLinePeople)}）では、`
+      : ''
+  return {
+    timed: peopleOf(timed, oneLinePeople, write),
+    weekdayMedian,
+    noSaturday: peopleOf(noSaturday, timed, write),
+    noSunday: peopleOf(noSunday, timed, write),
+    textJa: `${known}平日に来るバスは片道 ${tripCount(weekdayMedian)} 本ほどです（本数の順に並べた、まん中の人の所）。日曜に 1 本も来ない所に住む人は ${afterShare(shareJa(noSunday, timed), 'です。')}`,
+  }
+}
+
+/** 1 路線だけの場所に住む人の束のもと。 */
+export type OneLineFacts = {
+  readonly byYear: readonly TransitYearRow[]
+  readonly flood: number
+  readonly byBasis: Readonly<Record<TransitBasisId, number>>
+  readonly trips: TripFacts
+}
+
+/** 1 路線だけの場所に住む人の束。全国の値は `write` におおよその書き方を渡す。 */
+export function oneLineOf(
+  facts: OneLineFacts,
+  population: number,
+  write: WritePeople = peopleJa,
+): TransitOneLine {
+  const now = yearRowOf(facts.byYear, TRANSIT_BASE_YEAR)
+  return {
+    ...peopleOf(now.people, population, write),
+    over75: peopleOf(now.people75, now.people, write),
+    flood: peopleOf(facts.flood, now.people, write),
+    byYear: yearsOf(facts.byYear),
+    basis: basisPeopleOf(facts.byBasis, now.people, write),
+    trips: tripSummaryOf(facts.trips, now.people, write),
+  }
+}
+
+/** 分け方ごとのセルの番号の並び（範囲を出すため）。 */
+export function allKeysOf(cells: TransitCellKeys): readonly (readonly number[])[] {
+  return TRANSIT_CLASSES.map(({ id }) => cells[id])
+}

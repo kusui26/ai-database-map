@@ -14,10 +14,11 @@ import pandas as pd
 from scipy.spatial import cKDTree
 
 from age_rules import CELL_N03_CACHE
-from block_cells import M_PER_DEG_LAT, M_PER_DEG_LON, codes_of_keys, keys_of
+from area_mesh import from_albers, to_albers
+from block_cells import KEY_STRIDE, M_PER_DEG_LAT, M_PER_DEG_LON, codes_of_keys, keys_of, rows_cols
 from block_cells import centers as key_centers
 from mesh_cells_common import GRID_250
-from mesh_grid import CELLS_PER_DEG_LAT, CELLS_PER_DEG_LON
+from mesh_grid import CELLS_PER_DEG_LAT, CELLS_PER_DEG_LON, PRIMARY_LON_ORIGIN_DEG
 from transit_match import Network
 from transit_rules import (
     BASE_YEAR,
@@ -37,6 +38,8 @@ HAZARD_CSV = DERIVED_DIR / "hazard_mesh.csv"
 FLOOD_COLUMN = "flood_l2_cov"
 #: 1 度に近さを調べるセルの数（メモリを使いすぎない大きさ）。
 CHUNK = 100_000
+#: 点のまわりのセルを拾うときの、1 セルの辺の長さ（m）。日本でいちばん短い辺（約 231m）より短く取り、漏れを無くす。
+SHORTEST_SIDE_M = 225.0
 
 
 # --- セル ----------------------------------------------------------------------------------------
@@ -58,6 +61,11 @@ def with_people(places: pd.DataFrame, people: str) -> pd.DataFrame:
     return places.merge(mesh.assign(**{people: mesh[people].fillna(0.0).astype(float)}), on=["row", "col"], how="left")
 
 
+def nearest_m(cells: pd.DataFrame, points: np.ndarray) -> np.ndarray:
+    """セルの重心から、いちばん近い点までの距離（m）。"""
+    return cKDTree(points).query(centers(cells))[0]
+
+
 def read_cells(people: Sequence[str], stations: pd.DataFrame) -> pd.DataFrame:
     """`people` のはじめの列の人がいるセル：行・列・重心・人・市区町村・いちばん近い駅（`stations` の x・y）までの距離。"""
     cells = pd.read_parquet(GRID_250.parquet, columns=["row", "col", "cx", "cy", *people])
@@ -65,7 +73,7 @@ def read_cells(people: Sequence[str], stations: pd.DataFrame) -> pd.DataFrame:
     cells = cells[cells[people[0]] > 0].reset_index(drop=True)
     codes = codes_of_keys(keys_of(cells["row"].to_numpy(), cells["col"].to_numpy()))
     towns = pd.read_parquet(CELL_N03_CACHE, columns=["code", "n03"]).set_index("code")["n03"]
-    cells = cells.assign(town=towns.reindex(codes).to_numpy(), station_m=cKDTree(stations[["x", "y"]].to_numpy(dtype=float)).query(centers(cells))[0])
+    cells = cells.assign(town=towns.reindex(codes).to_numpy(), station_m=nearest_m(cells, stations[["x", "y"]].to_numpy(dtype=float)))
     if cells["town"].isna().any():
         raise ValueError(f"市区町村の分からないセルが {int(cells['town'].isna().sum())} ある")
     return cells
@@ -130,4 +138,46 @@ def within(cells: pd.DataFrame, points: np.ndarray, radius_m: float) -> np.ndarr
     """セルの中心から `radius_m` 以内に、点が 1 つでもあるか。"""
     if len(points) == 0:
         return np.zeros(len(cells), dtype=bool)
-    return cKDTree(points).query(centers(cells))[0] <= radius_m
+    return nearest_m(cells, points) <= radius_m
+
+
+# --- 人の住んでいないセル ------------------------------------------------------------------------------
+
+
+def keys_around(points: np.ndarray, radius_m: float) -> np.ndarray:
+    """重心が点（正積図法）から `radius_m` 以内にありうるセルの鍵（多めに拾う・重なりを除いて昇順）。"""
+    lon, lat = from_albers(points[:, 0], points[:, 1])
+    here = np.unique(keys_of(np.floor(lat * CELLS_PER_DEG_LAT), np.floor((lon - PRIMARY_LON_ORIGIN_DEG) * CELLS_PER_DEG_LON)))
+    reach = int(np.ceil(radius_m / SHORTEST_SIDE_M))
+    steps = range(-reach, reach + 1)
+    return np.unique(np.concatenate([here + row * KEY_STRIDE + col for row in steps for col in steps]))
+
+
+def corner_means(keys: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """セルの重心（正積図法・4 隅を投影した平均）。人のいるセルの `cx`・`cy`（`GRID_250`）と同じ式。"""
+    rows, cols = rows_cols(keys)
+    corners = [to_albers(PRIMARY_LON_ORIGIN_DEG + (cols + east) / CELLS_PER_DEG_LON, (rows + north) / CELLS_PER_DEG_LAT) for east in (0, 1) for north in (0, 1)]
+    return np.mean([x for x, _ in corners], axis=0), np.mean([y for _, y in corners], axis=0)
+
+
+def empty_cells(cells: pd.DataFrame, stations: np.ndarray, network: Network) -> pd.DataFrame:
+    """人の住んでいないセルのうち、駅・停留所・予約制の乗り場・船の港のどれかが近くにありうる所：行・列・重心・いちばん近い駅までの距離。"""
+    stops = network.points[["x", "y"]].drop_duplicates().to_numpy(dtype=float)
+    places = ((stations, STATION_WALK_M), (stops, STOP_WALK_M), (network.booked, BOOKED_WALK_M), (network.ports, FERRY_WALK_M))
+    around = np.concatenate([keys_around(points, radius_m) for points, radius_m in places if len(points)])
+    keys = np.setdiff1d(around, keys_of(cells["row"].to_numpy(), cells["col"].to_numpy()))
+    (rows, cols), (cx, cy) = rows_cols(keys), corner_means(keys)
+    table = pd.DataFrame({"row": rows.astype(np.int16), "col": cols.astype(np.int16), "cx": cx, "cy": cy})
+    return table.assign(station_m=nearest_m(table, stations))
+
+
+def reached_empty_cells(cells: pd.DataFrame, stations: np.ndarray, network: Network) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """人の住んでいないセルのうち、歩いて行ける公共交通のある所の分け方と、セル × 路線。**人は数えない。** 地図のどこを押しても、来る路線を
+    答えるためのもの（ここにも `cells` にも無いセルは、「見つからない」所）。平日に来ない路線だけの所も残す。"""
+    every = empty_cells(cells, stations, network)
+    pairs = cell_lines(every, network.points)
+    kinds = classify(every, network, pairs)
+    reached = (kinds["kind"] != CLASSES[-1]).to_numpy()
+    reached[pairs["cell"].to_numpy()] = True
+    number = np.cumsum(reached) - 1
+    return kinds[reached].reset_index(drop=True), pairs.assign(cell=number[pairs["cell"].to_numpy()])

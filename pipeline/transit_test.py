@@ -10,6 +10,7 @@
   7. 合わせ方（`transit_match.py`・`transit_stations.py`）：重なるフィード・まとめた路線名・離れた所の同じ番号・いま列車の来る駅・代わりのバス
   8. 分け方とまとめ（`transit_cells.py`・`transit_tables.py`・`build_transit.py`）：1km と 500m の境目・5 つの分け方・本数・合計・まん中の値
   9. 昔との比べ（`transit_since_2010.py`・`transit_since_2023.py`・`backtest_transit.py`）：1 路線だけの選び方・土日・減った人と無くなった人
+ 10. DB へ（`transit_cells.py`・`transit_official.py`・`transit_db_tables.py`）：人の住んでいないセル・国の一覧表の読み方と検算・来る路線の配列・入れる前の確かめ
 
     python3 pipeline/transit_test.py
 """
@@ -39,17 +40,20 @@ import gtfs_counts as counts  # noqa: E402
 import gtfs_days as days  # noqa: E402
 import gtfs_tables as gtfs  # noqa: E402
 import transit_cells as tcells  # noqa: E402
+import transit_db_tables as db_tables  # noqa: E402
 import transit_links as links  # noqa: E402
 import transit_match as match  # noqa: E402
 import transit_names as names  # noqa: E402
 import transit_national as national_data  # noqa: E402
+import transit_official as official  # noqa: E402
 import transit_places as places  # noqa: E402
 import transit_since_2010 as since_2010  # noqa: E402
 import transit_since_2023 as since_2023  # noqa: E402
 import transit_sources as sources  # noqa: E402
 import transit_stations as stations  # noqa: E402
 import transit_tables as tables  # noqa: E402
-from transit_rules import CHECKED_LINES_CSV, CITY_BUSES_2010, ODPT_TOKEN_NAME, ODPT_TOKEN_PARAM, WINDOW, elderly_column, people_column  # noqa: E402
+from block_cells import KEY_STRIDE, keys_of, rows_cols  # noqa: E402
+from transit_rules import CHECKED_LINES_CSV, CITY_BUSES_2010, ODPT_TOKEN_NAME, ODPT_TOKEN_PARAM, PEOPLE_YEARS, WINDOW, elderly_column, people_column  # noqa: E402
 
 Tables = Mapping[str, str]
 MONDAY = date(2027, 1, 18)
@@ -945,6 +949,8 @@ def check_classes(checks: Checks) -> None:
     checks.equal((float(towns["booked_only"]), float(towns["served"]), float(towns["one_flood"]), float(towns["one_no_sunday"])), (50.0, 170.0, 10.0, 20.0), "予約制だけの人・駅か定時のバスまで歩ける人・洪水・日曜 0 本")
     districts = tables.district_table(timed, network)
     checks.equal(districts[["district", "line", "people_2025", "flood", "weekday"]].values.tolist(), [["中浜", "c0", 20.0, 10.0, 5.0]], "地区 × 路線の表")
+    crowded = tables.district_table(pd.concat([timed.loc[[1]], timed.loc[[1]].assign(row=8, col=9, **{people_column(2025): 21.0}), timed.loc[[1]].assign(row=2, col=3)], ignore_index=True), network)
+    checks.equal(crowded[["row", "col", "cells", "people_2025"]].values.tolist(), [[8, 9, 3, 61.0]], "地区の名前を置く所は、人がいちばん多いセル")
     lines = tables.line_output(timed, network, pairs).set_index("id")
     checks.equal((float(lines.loc["c0", "only_2025"]), float(lines.loc["c0", "along"]), float(lines.loc["c0", "far"])), (20.0, 100.0, 90.0), "路線ごとの人：沿線・駅の遠い人・その路線しか来ない人")
 
@@ -1034,13 +1040,144 @@ def check_shares(checks: Checks) -> None:
     checks.add(low <= 70.0 <= high and (low, high) == tuple(backtest.drawn_range(sums)), "まちの引き直しの幅は、同じ種で同じ値")
 
 
+# --- 10. DB へ ---------------------------------------------------------------------------------------------------
+
+
+def cell_center(row: int, col: int) -> tuple[float, float]:
+    """セルの重心（正積図法）。"""
+    (x,), (y,) = tcells.corner_means(np.array([row * KEY_STRIDE + col]))
+    return float(x), float(y)
+
+
+def check_empty_cells(checks: Checks) -> None:
+    """綱島のあたりの 1 セルだけに人が住み、停留所（1 路線・土日だけの路線）・駅・予約制の乗り場・港が、離れて 1 つずつある。"""
+    row, col = 17058, 12681
+    x, y = cell_center(row, col)
+    spots = {"one": (x, y), "weekend": (x + 8000, y), "rail": (x, y + 8000), "booked": (x, y - 8000), "port": (x - 8000, y)}
+    points = pd.DataFrame([(*spots["one"], 0, 5.0, 0.0, 0.0), (*spots["weekend"], 1, 0.0, 2.0, 2.0)], columns=list(match.POINT_COLUMNS))
+    network = match.Network(points, line_rows(["timetable", "timetable"]), np.array([spots["booked"]]), np.array([spots["port"]]), pd.Series(dtype=object), pd.Series(dtype=object))
+    home = pd.DataFrame({"row": [row], "col": [col]})
+    found, pairs = tcells.reached_empty_cells(home, np.array([spots["rail"]]), network)
+    around = np.array([(row + a) * KEY_STRIDE + col + b for a in range(-45, 46) for b in range(-45, 46)])
+    cx, cy = tcells.corner_means(around)
+
+    def within_of(name: str, radius_m: float) -> set[int]:
+        return set(around[np.hypot(cx - spots[name][0], cy - spots[name][1]) <= radius_m].tolist()) - {row * KEY_STRIDE + col}
+
+    expected = {"one": within_of("one", 500), "none": within_of("weekend", 500), "rail": within_of("rail", 1000), "booked": within_of("booked", 1000) | within_of("port", 1000)}
+    keys = found.assign(key=keys_of(found["row"].to_numpy(), found["col"].to_numpy())).groupby("kind")["key"].agg(set).to_dict()
+    checks.equal(keys, expected, "人の住んでいないセル：停留所 500m・駅 1km・予約制と港 1km の中の全部。人の住むセルは入れない。土日だけの路線の所も残す")
+    checks.add(len(expected["one"]) > 8 and len(expected["rail"]) > 30, "人の住んでいないセル：作り例が空でない")
+    checks.equal((set(pairs["cell"]), pairs["cell"].max() < len(found)), (set(np.flatnonzero(found["kind"].isin(["one", "none"]))), True), "人の住んでいないセル × 路線：番号が、残したセルを指す")
+    checks.equal(tcells.keys_around(np.array([[x, y]]), 1.0).tolist(), sorted((row + a) * KEY_STRIDE + col + b for a in (-1, 0, 1) for b in (-1, 0, 1)), "点のまわりのセルは、多めに拾う")
+    checks.equal([part.tolist() for part in rows_cols(np.array([row * KEY_STRIDE + col]))], [[row], [col]], "セルの鍵の行き来")
+    middle = tcells.to_albers(100 + (col + 0.5) / 320, (row + 0.5) / 480)
+    checks.add(math.hypot(x - middle[0], y - middle[1]) < 1.0, "セルの重心（4 隅の平均）は、まん中の経度緯度を写した点から 1m 以内")
+
+
+OFFICIAL_TEXT = """
+ 都道府県名     市町村名    総数    実施中     準備中      検討中                     総計
+ 高知県      高知市       2    1           0    1        2    1,002     0        0      0
+ 高知県      梼原町       1    0           1    0       10       31     1        3      7     〇
+ 高知県      馬路村       -    -           -    -        -        -     -        -      -      -
+   高知県 自治体計       3     1         1     1      12   1,033    1       3     7    1
+ 徳島県      徳島市       0    0           0    0        0        0     2        5     10     ○
+   徳島県 自治体計       0     0         0     0       0       0    2       5    10    1
+     合計          3     1         1     1      12   1,033    3       8    17    2
+                                              20 / 20 ページ
+"""
+
+
+def official_units() -> pd.DataFrame:
+    rows = [("municipality", "39201", "高知市", "高知県"), ("municipality", "39405", "檮原町", "高知県"), ("municipality", "39303", "馬路村", "高知県"), ("city", "36201", "徳島市", "徳島県"), ("ward", "99999", "ある市北区", "徳島県"),
+            ("prefecture", "39", "高知県", "高知県")]
+    return pd.DataFrame(rows, columns=["kind", "code", "name", "prefecture"])
+
+
+def check_official_list(checks: Checks) -> None:
+    units = official_units()
+    table = official.official_list(OFFICIAL_TEXT, units)
+    checks.equal(table["muni_code"].tolist(), ["36201", "39201", "39303", "39405"], "国の一覧表：コードを付ける（字の違う名前もそろえる・政令指定都市は市）")
+    checks.equal(table.set_index("muni_code").loc["39201", ["gap_areas", "gap_considering", "gap_km2", "watch_areas"]].tolist(), [2, 1, 1002, 0], "国の一覧表：桁区切りの数を読む")
+    checks.equal((bool(table["gap_areas"].isna().tolist()[2]), table["planned"].isna().tolist(), table["planned"].fillna(False).tolist()), (True, [False, False, True, False], [True, False, False, True]),
+                 "国の一覧表：数字の無い市区町村は、印もふくめて空")
+    for changed, wanted in ((OFFICIAL_TEXT.replace("合計          3 ", "合計          4 "), "全国 gap_areas"), (OFFICIAL_TEXT.replace("自治体計       3 ", "自治体計       2 "), "高知県 gap_areas"),
+                            (OFFICIAL_TEXT.replace("2    1           0    1 ", "2    1           0    0 "), "内訳の和と違う: 高知市"), (OFFICIAL_TEXT.replace("1,033    1 ", "1,039    1 "), "高知県 gap_km2"),
+                            (OFFICIAL_TEXT.replace("   徳島県 自治体計", "   ある県のまとめ"), "合計の行が足りない"), (OFFICIAL_TEXT.replace("17    2\n", "17    3\n"), "全国 planned")):
+        checks.add(wanted in raises(lambda text=changed: official.official_list(text, units), ValueError), f"国の一覧表：つじつまが合わなければ止まる（{wanted}）")
+    checks.add("檮原町" in raises(lambda: official.with_codes(pd.DataFrame({"prefecture": ["高知県"], "name": ["高知市"]}), units), ValueError), "国の一覧表：行政区域と 1 つずつ対応しなければ止まる")
+    checks.equal(official.problems_of(*(lambda t: (t[~t["name"].isin(["自治体計", "合計"])], t[t["name"].isin(["自治体計", "合計"])]))(official.parse(OFFICIAL_TEXT.replace("12   1,033    3", "13   1,033    3")))), [],
+                 "国の一覧表：人口と面積は、丸めの分だけの差を許す")
+
+
+def small_outputs() -> db_tables.Outputs:
+    """2 つのまち・3 つの路線・4 つのセル（1 つは人が住んでいない）の出力。"""
+    years = {f"one_{year}": [30.0, 0.0] for year in PEOPLE_YEARS} | {f"one75_{year}": [3.0, 0.0] for year in PEOPLE_YEARS}
+    towns = pd.DataFrame({"town": ["39209", "01101"], "people": [100.0, 50.0], "people75": 10.0, "rail": 0.0, "many": 0.0, "booked": 0.0, "one": [30.0, 0.0], "none": [70.0, 50.0], "booked_only": 0.0, "served": 30.0, **years,
+                          "one_flood": 1.0, "one_timed": 30.0, "lines": [2, 0], "timed_lines": [1, 0], "one_weekday": [0.8, np.nan], "one_no_saturday": [0.0, np.nan], "one_no_sunday": [0.0, np.nan], "zero": [np.nan, "other"], "few_stops": [False, True]})
+    lines = pd.DataFrame({"id": ["cc00000000", "aa00000000", "bb00000000"], "operator": "甲", "line": ["南線 ", "北線", "東線"], "source": ["timetable", "national", "timetable"], "stops": 1, "weekday": [0.8, np.nan, 0.0], "saturday": [0.0, np.nan, 3.0],
+                          "sunday": [0.0, np.nan, 3.0], "days": [2.0, np.nan, 0.0], "bundled": False, "checked_on": [np.nan, "2026-12-28", np.nan], "first": ["08:00:00", np.nan, "09:00:00"], "last": ["18:00:00", np.nan, "19:00:00"], "along": 30.0, "far": 30.0, "towns": 1,
+                          **{f"only_{year}": [30.0, 0.0, 0.0] for year in PEOPLE_YEARS}, **{f"only75_{year}": [3.0, 0.0, 0.0] for year in PEOPLE_YEARS}})
+    districts = pd.DataFrame({"town": ["39209"], "district": ["中浜"], "line": ["cc00000000"], **{f"people_{year}": [30.0] for year in PEOPLE_YEARS}, **{f"people75_{year}": [3.0] for year in PEOPLE_YEARS}, "flood": 1.0, "km2": 0.07, "cells": 1,
+                              "weekday": 0.8, "saturday": 0.0, "sunday": 0.0, "row": 10, "col": 20})
+    cells = pd.DataFrame({"row": [11, 10, 12], "col": [20, 20, 20], "town": ["39209", "39209", "01101"], "district": ["中浜", "中浜", "南一条"], "kind": ["none", "one", "none"], "lines": [0, 1, 0], "booked": False, "line": ["", "cc00000000", ""]})
+    pairs = pd.DataFrame([(10, 20, "cc00000000", 0.8, 0.0, 0.0), (10, 20, "bb00000000", 0.0, 3.0, 3.0)], columns=["row", "col", "line", "weekday", "saturday", "sunday"])
+    empties = pd.DataFrame({"row": [10], "col": [21], "kind": ["one"], "lines": [1], "booked": [False], "line": ["aa00000000"]})
+    empty_pairs = pd.DataFrame([(10, 21, "aa00000000", np.nan, np.nan, np.nan)], columns=pairs.columns)
+    feeds = pd.DataFrame([("repo__b", build.USED), ("flex__a", build.STOPS_USED), ("repo__c", "同じ中身: repo__b")], columns=["key", "used"]).assign(
+        **{name: "" for name in ("source", "operator", "name", "license", "license_url", "credit_url", "page", "valid_from", "valid_to", "fetched_at", "basis", "stops", "lines")})
+    listed = pd.DataFrame({"muni_code": ["39209"], **{name: [1] for name in db_tables.COLUMNS["transit_official_list"][1:-1]}, "planned": [True]})
+    national = {"towns": 2, "people": 150, "oneByYear": {str(year): 30 for year in PEOPLE_YEARS}}
+    return db_tables.Outputs(f'{{"snapshot": "20261227", "national": {db_tables.json.dumps(national)}}}', '{"snapshot": "20261227"}', towns, lines, districts, cells, pairs, empties, empty_pairs, feeds, pd.DataFrame({"grp": ["a#0"], "station_name": ["a"]}), listed)
+
+
+def check_db_tables(checks: Checks) -> None:
+    out = small_outputs()
+    made = db_tables.tables_of(out)
+    checks.equal({name: tuple(table.columns) for name, table in made.items()}, dict(db_tables.COLUMNS), "DB の表：列が決まりの並び・入れる順（参照される表が先）")
+    checks.equal(made["transit_lines"][["line_no", "id", "name"]].values.tolist(), [[1, "aa00000000", "北線"], [2, "bb00000000", "東線"], [3, "cc00000000", "南線"]], "DB の表：路線の番号は id の順・名前の前後の空白を取る")
+    cells = made["transit_cells"]
+    checks.equal(cells[["muni_code", "row", "col"]].values.tolist(), [["01101", 12, 20], ["39209", 10, 20], ["39209", 11, 20], [None, 10, 21]], "DB の表：まちのセルが続けて並び、人の住んでいないセルは最後")
+    checks.equal(cells["arrivals"].tolist(), [None, "{{2,0,3,3},{3,4,0,0}}", None, "{{1,-1,-1,-1}}"], "DB の表：来る路線の配列（路線の番号の順・月〜金の合計・分からない本数は −1・無ければ空）")
+    checks.equal([None if pd.isna(value) else int(value) for value in cells["line_no"]], [None, 3, None, 1], "DB の表：1 路線だけのセルの路線")
+    checks.equal((made["transit_municipalities"]["zero"].tolist(), made["transit_edition"][["taken_on", "id"]].values.tolist()), ([None, "other"], [["2026-12-27", 1]]), "DB の表：空の欄は null・取った日")
+    checks.equal(made["transit_sources"][["key", "booked_only", "credit_url"]].values.tolist(), [["flex__a", True, None], ["repo__b", False, None]], "DB の表：使った時刻表だけ")
+    checks.equal(db_tables.problems_of(made), [], "DB の表：つじつまが合う")
+    check_db_problems(checks, out, made)
+
+
+def check_db_problems(checks: Checks, out: db_tables.Outputs, made: Mapping[str, pd.DataFrame]) -> None:
+    """入れる前の確かめが、崩れた表を見つける。"""
+    cells, towns, districts, lines = (made[f"transit_{name}"] for name in ("cells", "municipalities", "districts", "lines"))
+    broken: tuple[tuple[str, dict[str, pd.DataFrame], str], ...] = (
+        ("知らないまちのセル", {"transit_cells": cells.assign(muni_code=["01101", "39209", "99999", None])}, "セルのまちが、まちの表に無い"),
+        ("セルの無いまち", {"transit_cells": cells.iloc[1:]}, "セルの無いまちがある"),
+        ("同じセルが 2 つ", {"transit_cells": pd.concat([cells, cells.iloc[[0]]], ignore_index=True)}, "同じ行が 2 つある: transit_cells"),
+        ("路線の無い 1 路線だけのセル", {"transit_cells": cells.assign(line_no=pd.array([None, 9, None, 1], dtype="Int64"))}, "1 路線だけのセルの路線"),
+        ("知らない路線の地区", {"transit_districts": districts.assign(line_no=[7])}, "地区の路線が、路線の表に無い"),
+        ("地区の和が違うまち", {"transit_districts": districts.assign(people_2025=29.0)}, "2025 年：地区の和がまちと違う"),
+        ("路線の和が違う", {"transit_lines": lines.assign(only_2050=20.0)}, "2050 年：まちの和が、全国か路線の和と違う"),
+        ("まちが足りない", {"transit_municipalities": towns.iloc[1:]}, "まちの数か人口が、全国の値と違う"),
+        ("全国の年ごとの値が違う", {"transit_edition": made["transit_edition"].assign(meta=[made["transit_edition"]["meta"].iloc[0].replace('"2030":30', '"2030":33')])}, "2030 年：まちの和が、全国か路線の和と違う"),
+        ("列の並びが違う", {"transit_lines": lines[list(lines.columns)[::-1]]}, "transit_lines の列が決まりと違う"),
+    )
+    for name, change, wanted in broken:
+        checks.add(any(wanted in problem for problem in db_tables.problems_of({**made, **change})), f"入れる前の確かめ：{name}")
+    pairs = out.pairs
+    checks.add("整数" in raises(lambda: db_tables.whole_trips(pairs.assign(weekday=[0.7, 0.0])), ValueError), "本数が整数にならなければ止まる（月〜金の合計）")
+    checks.add("一部だけ" in raises(lambda: db_tables.whole_trips(pairs.assign(sunday=[np.nan, 3.0])), ValueError), "平日・土曜・日曜の一部だけ分からなければ止まる")
+    checks.add("両方にある" in raises(lambda: db_tables.cell_rows(db_tables.Outputs(**{**out.__dict__, "empty_pairs": pairs.iloc[[0]]}), db_tables.line_numbers(out.lines)), ValueError), "人の住むセルと、住んでいないセルが重なれば止まる")
+    checks.add("backtest" in raises(lambda: db_tables.edition(db_tables.Outputs(**{**out.__dict__, "history": '{"snapshot": "20261220"}'})), ValueError), "昔との比べが、別の日の時刻表のものなら止まる")
+    checks.add("重なっている" in raises(lambda: db_tables.line_numbers(pd.DataFrame({"id": ["a", "a"]})), ValueError), "路線の id が重なれば止まる")
+
+
 def main() -> int:
     checks = Checks()
     for check in (check_companies, check_line_names, check_versions, check_repository, check_licenses, check_fetch, check_tables, check_calendar, check_days, check_one_way, check_direction,
                   check_trips, check_doubles, check_stop_names, check_booked, check_long_haul, check_variants, check_links, check_same_companies, check_listed_twice, check_merged,
                   check_national_rows, check_decisions, check_checked_days, check_stopped,
                   check_audit, check_checked_lines, check_repeated, check_network, check_apart, check_stations, check_classes, check_summary, check_build, check_since_2010, check_since_2023,
-                  check_shares):
+                  check_shares, check_empty_cells, check_official_list, check_db_tables):
         check(checks)
     print(f"\n{checks.total - checks.failed}/{checks.total} PASS")
     return 1 if checks.failed else 0

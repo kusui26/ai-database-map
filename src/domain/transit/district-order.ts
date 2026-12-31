@@ -9,6 +9,13 @@ import { type TransitDistrict } from '@/shared/transit'
 export const DISTRICT_ORDERS = ['people', 'over75', 'trips'] as const
 export type DistrictOrder = (typeof DISTRICT_ORDERS)[number]
 
+/** 並べ方の言い方（表の見出しと、並べ替えのボタン）。 */
+export const DISTRICT_ORDER_LABELS_JA: Readonly<Record<DistrictOrder, string>> = {
+  people: '人の多い順',
+  over75: '75 歳以上の割合の高い順',
+  trips: '平日の本数の少ない順',
+}
+
 /** 地区に来る路線の、平日の本数のいちばん少ないもの。時刻表の無い路線しか来なければ null。 */
 export function fewestTripsOf({ lines }: Pick<TransitDistrict, 'lines'>): number | null {
   const known = lines.flatMap(({ trips }) => (trips.weekday === null ? [] : [trips.weekday]))

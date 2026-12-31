@@ -12,9 +12,6 @@ import { SHARE_STEPS } from '@/shared/transit-map'
 const BOX =
   'pointer-events-none absolute z-10 rounded-lg bg-white/90 text-[11px] text-slate-700 sm:hidden'
 
-/** 凡例の並び：見てほしい順（1 路線だけが先頭）。 */
-const STRIP_ORDER = ['one', 'many', 'booked', 'none', 'rail'] as const
-
 function Swatch({ color }: { color: string }) {
   return (
     <span
@@ -29,8 +26,8 @@ export function NationMapLegend() {
   return (
     <div className={`${BOX} top-18 left-3 px-2 py-1.5`}>
       <p className="font-semibold">
-        <span className="block">1 路線だけの場所に</span>
-        <span className="block">住む人の割合</span>
+        <span className="block">四角に住む人のうち</span>
+        <span className="block">1 路線だけの場所の人</span>
       </p>
       <ul className="mt-0.5">
         {[...SHARE_STEPS].reverse().map(({ labelJa, color }) => (
@@ -45,13 +42,12 @@ export function NationMapLegend() {
 }
 
 export function MunicipalityMapLegend() {
-  const classes = STRIP_ORDER.flatMap((id) => TRANSIT_CLASSES.filter((each) => each.id === id))
   return (
     <ul
       data-transit-strip
       className={`${BOX} inset-x-3 top-17 flex flex-wrap justify-center gap-x-2.5 px-1.5 py-1`}
     >
-      {classes.map(({ id, shortJa, color }) => (
+      {TRANSIT_CLASSES.map(({ id, shortJa, color }) => (
         <li key={id} className="flex items-center gap-1 whitespace-nowrap">
           <Swatch color={color} />
           {shortJa}

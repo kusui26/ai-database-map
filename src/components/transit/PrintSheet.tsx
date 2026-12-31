@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils'
 import { formatNumber } from '@/shared/format'
 import { type TransitDistrict, type TransitMunicipality } from '@/shared/transit'
 import { type MapImage } from '@/stores/mapStore'
-import { ClassBand } from './ClassBand'
+import { ClassBand, classesOnMap } from './ClassBand'
 import { NOT_ABOLITION_JA } from './NationFigures'
 import { TransitNotesBody } from './TransitNotes'
 
@@ -128,7 +128,7 @@ export function PrintSheet({
       window.removeEventListener('afterprint', onDone)
     }
   }, [onDone])
-  const { classes, coverage, districts, official, fewStopsJa } = municipality
+  const { coverage, districts, official, fewStopsJa } = municipality
   return createPortal(
     <div className="transit-print space-y-3 text-[9pt] text-slate-900">
       <style>{PAGE_CSS}</style>
@@ -150,7 +150,7 @@ export function PrintSheet({
           </figcaption>
         </figure>
       )}
-      <ClassBand classes={classes} coverage={coverage} />
+      <ClassBand classes={classesOnMap(municipality)} coverage={coverage} />
       {districts.length > 0 && (
         <DistrictsOnPaper districts={districtsInOrder(districts, job.order)} />
       )}

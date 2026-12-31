@@ -104,7 +104,7 @@ function zeroSentences(row: TransitMunicipalityRow): string[] {
       ]
     : [
         none,
-        `予約制の交通か船がある場所に、${peopleJa(booked)}が住んでいます（人口の ${shareJa(booked, row.people)}）。`,
+        `予約制の乗り物か定期船がある場所に、${peopleJa(booked)}が住んでいます（人口の ${shareJa(booked, row.people)}）。`,
       ]
 }
 

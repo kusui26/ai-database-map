@@ -41,14 +41,20 @@ export type TransitClass = {
   readonly color: string
 }
 
-/** 5 つの分け方（名前・決まり・色の単一の真実）。並びは判定の順。 */
+/**
+ * 5 つの分け方（名前・決まり・色の単一の真実）。並びは判定の順。
+ *
+ * 色は、青の仲間が「選べる足がある」（駅の近く・2 路線以上）、オレンジの仲間が「1 路線だけか、予約制」、灰色が「見つからない」。どの組も、
+ * 地図に重ねた色の差が、1 型・2 型・3 型の色覚でも 10 以上（OKLab・×100）。駅の近くを薄い灰色にしていたときは、見た人が 2 人とも
+ * 「見つからない」の灰色と見分けられなかった（2026-12-31）。
+ */
 export const TRANSIT_CLASSES: readonly TransitClass[] = [
   {
     id: 'rail',
     labelJa: '駅の近く',
     shortJa: '駅の近く',
     descriptionJa: 'いま列車の来る駅まで 1km 以内。',
-    color: '#e2e8f0',
+    color: '#b9d3f4',
   },
   {
     id: 'many',
@@ -59,8 +65,8 @@ export const TRANSIT_CLASSES: readonly TransitClass[] = [
   },
   {
     id: 'booked',
-    labelJa: '予約制の交通か船がある',
-    shortJa: '予約制か船',
+    labelJa: '予約制の乗り物か定期船がある',
+    shortJa: '予約制か定期船',
     descriptionJa:
       '駅は 1km より遠く、定時のバスは 1 路線か 0 で、1km 以内に予約制の交通の乗り場か船の港がある（公開データで分かるもの）。',
     color: '#f9b893',
@@ -78,7 +84,7 @@ export const TRANSIT_CLASSES: readonly TransitClass[] = [
     shortJa: '見つからない',
     descriptionJa:
       '駅は 1km より遠く、500m 以内にバス停が見つからない（公開データに載っていないバスがあるかもしれない）。',
-    color: '#94a3b8',
+    color: '#78716c',
   },
 ]
 
@@ -195,7 +201,7 @@ export const transitOneLineSchema = transitPeopleSchema.extend({
       noSaturday: transitPeopleSchema,
       noSunday: transitPeopleSchema,
       textJa: z.string(),
-      /** 札の 1 行：「平日に来るのは片道 7 本ほど。日曜に 1 本も来ない所に住む人が 31%（時刻表のある所）。」 */
+      /** 札の 1 行：「その 1 路線は、平日に片道 7 本ほど。日曜に 1 本も来ない所に住む人が 31%（時刻表のある所）。」 */
       shortJa: z.string(),
     })
     .nullable(),

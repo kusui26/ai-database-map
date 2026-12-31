@@ -21,8 +21,8 @@ function CloseIcon() {
 
 /** 名前の下の 1 行。 */
 function profileJa({ prefectureJa, populationJa, lines }: TransitMunicipality): string {
-  const buses = lines.length === 0 ? 'バスの路線は見つからない' : `バス ${lines.length} 路線`
-  return `${prefectureJa}・人口 ${populationJa}（${TRANSIT_BASE_YEAR} 年の推計）・${buses}`
+  const buses = lines.length === 0 ? 'バスの路線は見つからない' : `バス全 ${lines.length} 路線`
+  return `${prefectureJa}・人口 ${populationJa}（${TRANSIT_BASE_YEAR} 年推計）・${buses}`
 }
 
 export function MunicipalityHeader({

@@ -21,7 +21,7 @@ function ShareLegend() {
   return (
     <section className="max-sm:hidden">
       <h2 className="text-xs font-semibold text-slate-700">
-        地図の色：バスが 1 路線だけの場所に住む人の割合
+        地図の色：四角に住む人のうち、1 路線だけの場所の人の割合
       </h2>
       <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
         {SHARE_STEPS.map(({ labelJa, color }) => (

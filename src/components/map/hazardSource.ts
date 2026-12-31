@@ -12,6 +12,7 @@ import type maplibregl from 'maplibre-gl'
 import { getHazardLayer } from '@/shared/hazard'
 import { hazardDrawOrder, hazardOpacityFor } from '@/domain/hazard/catalog'
 import { needsTileTime } from '@/domain/hazard/tile-time'
+import { STATION_LAYER_ID as TRANSIT_STATION_LAYER_ID } from './transitSource'
 
 /** ハザード由来の source / layer に付ける接頭辞（既存レイヤと衝突させない）。 */
 const HAZARD_ID_PREFIX = 'hazard-'
@@ -19,9 +20,9 @@ const HAZARD_ID_PREFIX = 'hazard-'
 /**
  * ハザードを挿す位置＝アプリのレイヤ群の先頭（`MapView.addLayers` の最初）。
  * こうするとハザードは**ベースマップの直上・駅と駅名ラベルの直下**に入り、
- * 塗りつぶしても駅名が読めなくならない（§7.6）。
+ * 塗りつぶしても駅名が読めなくならない（§7.6）。バスの地図（`/bus`・2026-12-31）があれば、その駅と名前の下に挿す（マスの上）。
  */
-const APP_FIRST_LAYER_ID = 'radius-fill'
+const APP_FIRST_LAYER_IDS = [TRANSIT_STATION_LAYER_ID, 'radius-fill'] as const
 
 /** レイヤ key → MapLibre の source / layer id。 */
 function idOf(layerKey: string): string {
@@ -49,12 +50,7 @@ function tileUrlOf(layerKey: string, resolved: HazardTileUrls): string | null {
 }
 
 /** 1 レイヤを追加する（source の attribution は MapLibre の出典表示にそのまま出る）。 */
-function addHazardLayer(
-  map: maplibregl.Map,
-  layerKey: string,
-  opacity: number,
-  url: string,
-): void {
+function addHazardLayer(map: maplibregl.Map, layerKey: string, opacity: number, url: string): void {
   const layer = getHazardLayer(layerKey)
   if (layer?.tile === undefined || layer.tile === null) return
   const id = idOf(layerKey)
@@ -75,7 +71,7 @@ function addHazardLayer(
       source: id,
       paint: { 'raster-opacity': hazardOpacityFor(layerKey, opacity) },
     },
-    map.getLayer(APP_FIRST_LAYER_ID) === undefined ? undefined : APP_FIRST_LAYER_ID,
+    APP_FIRST_LAYER_IDS.find((first) => map.getLayer(first) !== undefined),
   )
 }
 

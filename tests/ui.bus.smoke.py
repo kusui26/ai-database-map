@@ -49,7 +49,7 @@ HEADER_SEARCH = "市区町村・駅名・住所で検索…"
 CHAT = "AI チャットを開閉（⌘K）"
 #: 地図の色（四角・マスの色を、濃さ〈0.95・0.82〉で背景 #f4f6f9 に重ねたもの）。
 SQUARES = {"60%": (182, 73, 22), "30%": (244, 121, 58), "10%": (249, 180, 137), "0%": (218, 224, 232)}
-CELLS = {"one": (244, 138, 84), "many": (74, 147, 229), "booked": (248, 195, 165), "none": (165, 178, 196)}
+CELLS = {"one": (244, 138, 84), "many": (74, 147, 229), "booked": (248, 195, 165), "none": (142, 137, 133), "rail": (196, 217, 245)}
 COLOR_TOLERANCE = 10
 CONTACT = "ai.database.map@gmail.com"
 
@@ -284,13 +284,14 @@ def searching(browser: Browser) -> None:
 def town_values(browser: Browser) -> None:
     print("== まちの値と地図")
     context, page, errors = open_context(browser, WIDE)
-    for code, seen in ((TOSA, ["one", "many", "booked", "none"]), (SHIMADA, ["one", "many", "none"])):
+    for code, seen in ((TOSA, ["one", "many", "booked", "none"]), (SHIMADA, ["one", "many", "none", "rail"])):
         town = open_town(page, code)
         one, text = town["oneLine"], card(page).inner_text()
         future = next(year["people"] for year in one["byYear"] if year["year"] == 2050)
-        parts = [one["peopleJa"], f"人口の {one['shareJa']}", one["over75"]["shareJa"], f"{comma(future)} 人", town["populationJa"], f"バス {len(town['lines'])} 路線", town["coverage"]["shareJa"], one["trips"]["shortJa"], "廃止の予定という意味ではありません。"]
+        parts = [one["peopleJa"], f"人口の {one['shareJa']}", one["over75"]["shareJa"], f"{comma(future)} 人", town["populationJa"], f"バス全 {len(town['lines'])} 路線", town["coverage"]["shareJa"], one["trips"]["shortJa"], "廃止の予定という意味ではありません。"]
         check(f"{town['nameJa']}：数がどれも API と同じ", all(part in text for part in parts), str([part for part in parts if part not in text]))
-        check(f"{town['nameJa']}：内訳の 5 つの人と割合", all(f"{each['labelJa']}\n{each['peopleJa']}\n{each['shareJa']}" in text for each in town["classes"]))
+        shown = {each["id"] for each in town["classes"] if f"{each['labelJa']}\n{each['peopleJa']}\n{each['shareJa']}" in text}
+        check(f"{town['nameJa']}：内訳は、地図に出ている分け方だけ（人と割合は API と同じ）", shown == {name for name, cells in town["cells"].items() if cells}, str(sorted(shown)))
         untimed = town["timetabledLineCount"] < len(town["lines"])
         check(f"{town['nameJa']}：時刻表の無い路線の断りは、あるまちだけ", ("2022 年度の国のデータで数えています" in text) == untimed, f"無い路線 {len(town['lines']) - town['timetabledLineCount']}")
         found = wait_colors(page, CELLS, LEFT_MAP, seen, 60)
@@ -512,7 +513,7 @@ def phone(browser: Browser) -> None:
         check("札は画面の下半分", abs(sheet["y"] - height / 2) <= 2 and abs(sheet["y"] + sheet["height"] - height) <= 2, str(sheet))
         box = card(page).get_by_placeholder(SEARCH).bounding_box() or {"y": 0, "height": 0}
         check("開いてすぐ、入力欄が見える", box["y"] + box["height"] <= height + (0 if height > 600 else 12), f"下端 {box['y'] + box['height']:.0f} / {height}")
-        legend = page.get_by_text("住む人の割合", exact=True).first
+        legend = page.get_by_text("1 路線だけの場所の人", exact=True).first
         credit = page.locator(".maplibregl-ctrl-attrib").bounding_box() or {"y": 0, "height": 0}
         check("地図の上に、色の見方と地図の出典が見える", legend.is_visible() and credit["height"] > 0 and credit["y"] + credit["height"] <= sheet["y"], str(credit))
         found = wait_colors(page, SQUARES, (0.34, 0.12, 1.0, 0.45), ["30%", "10%"], 60)

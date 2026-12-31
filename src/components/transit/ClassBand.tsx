@@ -3,10 +3,19 @@
  * 名前・決まり・色・数の書き方は共通 API のもの。
  */
 
-import { type TransitClassPeople, type TransitPeople } from '@/shared/transit'
+import {
+  type TransitClassPeople,
+  type TransitMunicipality,
+  type TransitPeople,
+} from '@/shared/transit'
 
 /** 帯の中で、人のいる区分が消えないための最小の幅（px）。 */
 const MIN_SEGMENT_PX = 3
+
+/** まちの地図に出ている分け方だけ（1 つも無い分け方は、凡例にも「0 人」とも書かない——公開データに無いだけのことがある）。 */
+export function classesOnMap({ classes, cells }: TransitMunicipality): TransitClassPeople[] {
+  return classes.filter(({ id }) => cells[id].length > 0)
+}
 
 export function ClassBand({
   classes,
@@ -18,7 +27,9 @@ export function ClassBand({
   const present = classes.filter(({ people }) => people > 0)
   return (
     <section>
-      <h3 className="text-sm font-semibold text-slate-900">歩いて行ける公共交通で分けると</h3>
+      <h3 className="text-sm font-semibold text-slate-900">
+        まちの人を、歩いて行ける公共交通で分けると
+      </h3>
       <div aria-hidden className="mt-1.5 flex h-4 w-full gap-0.5 overflow-hidden rounded">
         {present.map(({ id, share, color }) => (
           <div key={id} style={{ flex: `${share} 0 ${MIN_SEGMENT_PX}px`, background: color }} />

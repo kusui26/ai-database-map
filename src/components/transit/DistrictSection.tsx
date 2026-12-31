@@ -6,7 +6,11 @@
  */
 
 import { useCallback, useState } from 'react'
-import { type DistrictOrder, districtsInOrder } from '@/domain/transit/district-order'
+import {
+  DISTRICT_ORDER_LABELS_JA,
+  type DistrictOrder,
+  districtsInOrder,
+} from '@/domain/transit/district-order'
 import { type TransitDistrict, type TransitMunicipality } from '@/shared/transit'
 import { useMapStore } from '@/stores/mapStore'
 import { DistrictTable, onlyOperatorOf } from './DistrictTable'
@@ -49,15 +53,25 @@ function Actions({
   )
 }
 
-function Heading({ districts }: { districts: readonly TransitDistrict[] }) {
+/** 見出しと、いまの並べ方（会社が 1 つだけなら、その名前も）。 */
+function Heading({
+  districts,
+  order,
+}: {
+  districts: readonly TransitDistrict[]
+  order: DistrictOrder
+}) {
   const operator = onlyOperatorOf(districts)
   return (
-    <h3 className="text-sm font-semibold text-slate-900">
-      バスが 1 路線だけの地区（{districts.length}）
-      {operator !== null && (
-        <span className="ml-1 text-xs font-normal text-slate-500">運行：{operator}</span>
-      )}
-    </h3>
+    <div>
+      <h3 className="text-sm font-semibold text-slate-900">
+        バスが 1 路線だけの地区（{districts.length}）
+      </h3>
+      <p className="text-[11px] text-slate-500">
+        {DISTRICT_ORDER_LABELS_JA[order]}
+        {operator !== null && `・運行はどれも${operator}`}
+      </p>
+    </div>
   )
 }
 
@@ -96,7 +110,7 @@ export function DistrictSection({
   return (
     <section>
       <div className="mb-1 flex items-baseline justify-between gap-2">
-        <Heading districts={districts} />
+        <Heading districts={districts} order={order} />
         <Actions municipality={municipality} order={order} />
       </div>
       <DistrictTable

@@ -10,7 +10,7 @@ import { PHRASE_WRAP_CLASS } from '@/components/panels/phraseWrap'
 import { cn } from '@/lib/utils'
 import { formatNumber } from '@/shared/format'
 import { TRANSIT_FUTURE_YEAR, type TransitMunicipality } from '@/shared/transit'
-import { ClassBand } from './ClassBand'
+import { ClassBand, classesOnMap } from './ClassBand'
 import { DistrictSection } from './DistrictSection'
 import { NOT_ABOLITION_JA } from './NationFigures'
 import { TransitNotes } from './TransitNotes'
@@ -37,8 +37,9 @@ function OneLineFigures({ municipality }: { municipality: TransitMunicipality })
         <span className="text-base font-bold text-[#b3400a]">人口の {oneLine.shareJa}</span>
       </p>
       <p className="mt-1 text-sm text-slate-700">
-        うち 75 歳以上 <b className="font-semibold">{oneLine.over75.shareJa}</b>・
-        {TRANSIT_FUTURE_YEAR} 年の推計 <b className="font-semibold">{futurePeopleJa(oneLine)}</b>
+        うち 75 歳以上は <b className="font-semibold">{oneLine.over75.shareJa}</b>。
+        {TRANSIT_FUTURE_YEAR} 年の推計は <b className="font-semibold">{futurePeopleJa(oneLine)}</b>
+        。
       </p>
       {oneLine.trips !== null && (
         <p className="mt-0.5 text-sm text-slate-700">{oneLine.trips.shortJa}</p>
@@ -75,7 +76,7 @@ export function MunicipalityBody({
   /** 地図を見せる（携帯の、広げた引き出しをたたむ）。 */
   onShowMap: () => void
 }) {
-  const { fewStopsJa, zeroReason, classes, coverage, districts, official } = municipality
+  const { fewStopsJa, zeroReason, coverage, districts, official } = municipality
   return (
     <div className={cn('space-y-4', PHRASE_WRAP_CLASS)}>
       {fewStopsJa !== null && (
@@ -88,7 +89,7 @@ export function MunicipalityBody({
       ) : (
         <ZeroFigures municipality={municipality} />
       )}
-      <ClassBand classes={classes} coverage={coverage} />
+      <ClassBand classes={classesOnMap(municipality)} coverage={coverage} />
       {districts.length > 0 && (
         <DistrictSection municipality={municipality} onShowMap={onShowMap} />
       )}

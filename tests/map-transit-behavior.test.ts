@@ -99,10 +99,10 @@ describe('指したときの言い方', () => {
   it('四角：まちの名前・そのあたりの割合・押せること', () => {
     expect(hoverTextOf({ code: '22209', percent: 42, color: '#fff' }, places)).toEqual({
       name: '静岡県島田市',
-      detailJa: `このあたりで 1 路線だけの場所に住む人 42%\n${OPEN_HINT_JA}`,
+      detailJa: `この四角に住む人の 42% が、1 路線だけの場所\n${OPEN_HINT_JA}`,
     })
     expect(hoverTextOf({ code: '22209', percent: 0, color: '#fff' }, places)?.detailJa).toContain(
-      ' 0%',
+      'の 0% が',
     )
   })
 

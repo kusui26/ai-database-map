@@ -37,7 +37,7 @@ export function hoverTextOf(
   const place = places?.municipalities[code]
   if (place === undefined) return null
   const shareJa =
-    typeof percent === 'number' ? [`このあたりで 1 路線だけの場所に住む人 ${percent}%`] : []
+    typeof percent === 'number' ? [`この四角に住む人の ${percent}% が、1 路線だけの場所`] : []
   return { name: `${place[0]}${place[1]}`, detailJa: [...shareJa, OPEN_HINT_JA].join('\n') }
 }
 

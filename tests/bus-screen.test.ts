@@ -88,7 +88,7 @@ describe('まちの札', () => {
     expect(text).toContain('バスが 1 路線だけの場所に住む人')
     expect(text).toContain('1,303 人')
     expect(text).toContain('人口の 12%')
-    expect(text).toContain('うち 75 歳以上 31% ・2050 年の推計 652 人')
+    expect(text).toContain('うち 75 歳以上は 31% 。2050 年の推計は 652 人 。')
     expect(text).toContain(NOT_ABOLITION_JA)
   })
 
@@ -106,7 +106,7 @@ describe('まちの札', () => {
       )
     const town = municipalityOf(townRow())
     expect(header({ municipality: town })).toContain(
-      `高知県・人口 10,962 人（2025 年の推計）・バス ${town.lines.length} 路線`,
+      `高知県・人口 10,962 人（2025 年推計）・バス全 ${town.lines.length} 路線`,
     )
     expect(header({})).toContain('読み込み中…')
     expect(header({ failed: true })).toContain('まちを開けませんでした')
@@ -123,10 +123,15 @@ describe('まちの札', () => {
     expect(textOf(body(row([line])))).not.toContain(note)
   })
 
-  it('内訳は 5 つとも出し、交通カバー率を添える', () => {
-    const text = textOf(body())
+  it('内訳は、地図に出ている分け方だけ（無いものを「0 人」と書かない）。交通カバー率を添える', () => {
+    const { one } = townRow().cells
+    const all = { rail: one, many: one, booked: one, one, none: one }
+    const text = textOf(body(townRow({ cells: all })))
     for (const { labelJa } of TRANSIT_CLASSES) expect(text).toContain(labelJa)
     expect(text).toMatch(/住む人は 60% （交通カバー率）/)
+    const some = textOf(body(townRow({ cells: { ...all, booked: [] } })))
+    expect(some).not.toContain('予約制の乗り物か定期船がある')
+    expect(some).toContain('歩いて行けるバス停が見つからない')
   })
 
   it.each([

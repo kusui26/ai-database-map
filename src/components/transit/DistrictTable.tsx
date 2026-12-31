@@ -5,7 +5,7 @@
  */
 
 import { type ReactNode } from 'react'
-import { type DistrictOrder } from '@/domain/transit/district-order'
+import { DISTRICT_ORDER_LABELS_JA, type DistrictOrder } from '@/domain/transit/district-order'
 import { shortLineNameJa } from '@/domain/transit/lines'
 import { cn } from '@/lib/utils'
 import { formatNumber } from '@/shared/format'
@@ -22,13 +22,11 @@ function OrderHeader({
   order,
   current,
   onOrder,
-  hintJa,
   children,
 }: {
   order: DistrictOrder
   current: DistrictOrder
   onOrder: (order: DistrictOrder) => void
-  hintJa: string
   children: ReactNode
 }) {
   const chosen = order === current
@@ -41,7 +39,7 @@ function OrderHeader({
       <button
         type="button"
         onClick={() => onOrder(order)}
-        title={`${hintJa}に並べる`}
+        title={`${DISTRICT_ORDER_LABELS_JA[order]}に並べる`}
         className={cn(
           'rounded px-0.5 whitespace-nowrap transition-colors hover:text-slate-900',
           chosen ? 'font-semibold text-slate-900' : 'text-slate-500',
@@ -126,13 +124,13 @@ export function DistrictTable({
           <th scope="col" className="py-1 text-left font-medium">
             来る路線
           </th>
-          <OrderHeader {...sort} order="people" hintJa="人の多い順">
+          <OrderHeader {...sort} order="people">
             人
           </OrderHeader>
-          <OrderHeader {...sort} order="over75" hintJa="75 歳以上の割合の高い順">
+          <OrderHeader {...sort} order="over75">
             75歳〜
           </OrderHeader>
-          <OrderHeader {...sort} order="trips" hintJa="平日の本数の少ない順">
+          <OrderHeader {...sort} order="trips">
             平日
           </OrderHeader>
         </tr>

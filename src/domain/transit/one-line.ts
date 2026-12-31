@@ -115,7 +115,7 @@ export function tripSummaryOf(
     noSaturday: peopleOf(noSaturday, timed, write),
     noSunday: peopleOf(noSunday, timed, write),
     textJa: `${known}平日に来るバスは${medianTripsJa(weekdayMedian)}です（本数の順に並べた、まん中の人の所）。日曜に 1 本も来ない所に住む人は ${afterShare(shareJa(noSunday, timed), 'です。')}`,
-    shortJa: `平日に来るのは${medianTripsJa(weekdayMedian)}。${sundayJa(noSunday, timed)}${partly ? '（時刻表のある所）' : ''}。`,
+    shortJa: `その 1 路線は、平日に${medianTripsJa(weekdayMedian)}。${sundayJa(noSunday, timed)}${partly ? '（時刻表のある所）' : ''}。`,
   }
 }
 

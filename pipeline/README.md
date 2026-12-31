@@ -595,6 +595,7 @@ python3 pipeline/build_transit.py                        # 数えて data/derive
 python3 pipeline/validate_transit.py                     # 別の数え方で確かめる（全 PASS で exit 0・約 2 分。--before で前の結果と比べる）
 python3 pipeline/backtest_transit.py                     # 2010 年・2023 年との比べ → backtest.json（約 1 分）
 python3 pipeline/transit_official.py                     # はじめに 1 回：国の「交通空白」等リストアップ一覧表（PDF）→ official_list.csv（poppler の pdftotext を使う）
+python3 pipeline/transit_squares.py                      # 全国の地図（/bus）の四角とまちの名前 → public/transit/（コミットする・--check でいまのファイルと比べる）
 python3 pipeline/transit_test.py                         # 部品の作り例（通信も本物のデータも使わない・数秒）
 python3 pipeline/load_transit.py --check-files           # DB につながず、入れるファイルのつじつまだけを見る
 python3 pipeline/load_transit.py                         # DB へ（本番。手元は --dsn "host=127.0.0.1 …"。migration 20261231200000_transit.sql を先に当てる）
@@ -620,6 +621,7 @@ ODPT の登録の要る時刻表には `.env` の `ODPT_ACCESS_TOKEN` が要る�
 | `transit_since_2010.py`・`transit_since_2023.py`・`backtest_transit.py` | 2010 年と（日曜に 1 本も来ない人の割合）・4 年前と（本数が減った人と、1 本も来なくなった人）の比べ |
 | `validate_transit.py` | 別の数え方での確かめ：許諾と sha256・鍵が出ていないこと・合計・見本のまちの距離（球面の式）・見本のフィードの便の数（csv モジュール）・国の調査との比べ |
 | `transit_official.py` | 国の一覧表（PDF・1,741 市区町村）を読み、県ごとと全国の合計の行で検算して、市区町村のコードを付ける |
+| `transit_squares.py` | 引いた地図のための四角（一辺 10km・5km・2.5km ほど）ごとの割合と、まちの名前の置き場所・列車の来ない駅を、画面が読む JSON にする |
 | `transit_db_tables.py`・`load_transit.py` | 出力を DB の 8 つの表の形にそろえ、つじつま（人の合計・表どうしのつながり）を見る／一時の表へ COPY → 本物の表を入れ替え（delete → insert・読み手を待たせない）→ 投入後の確認 → 確定 → vacuum |
 | `golden_transit_test.py` | DB の関数の答え（まち 59・路線 76・場所 404）＝ ファイルから pandas で別に作った答え・守り・入力の範囲・速さ・REST（anon） |
 | `transit_test.py` | 部品の作り例（境目の値・循環線・団地を一方通行で回る路線・予約の要る便・祝日の週・名前の違う同じ路線・国のデータの行の決まりの順・取り直し・鍵を出さないこと） |

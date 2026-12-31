@@ -371,6 +371,55 @@ case "$BASE" in
   *) echo "  · ハザードの上限はローカルのみ（本番は実利用者を巻き込む）" ;;
 esac
 
+# 18b) バスが 1 路線だけの場所（/api/transit/*・docs/transit_data.md §10）。値は時刻表を取り直すと動くので、つじつまだけを見る。
+get "$BASE/api/transit"
+{ [ "$HTTP" = 200 ] &&
+  [ "$(echo "$BODY" | jq '((.population - ([.classes[].people] | add)) | fabs) <= 5')" = true ] &&
+  [ "$(echo "$BODY" | jq '.oneLine.share > 0.05 and .oneLine.share < 0.15')" = true ] &&
+  [ "$(echo "$BODY" | jq -r '.summaryJa[0] | test("約 .+ 万人")')" = true ]; } &&
+  ok "transit：全国（$(echo "$BODY" | jq -r '.oneLine.peopleJa')・$(echo "$BODY" | jq -r '.timetablesTakenOn') の時刻表）" || ng "transit nation"
+
+get "$BASE/api/transit/municipalities" "q=土佐清水"
+MUNI=$(echo "$BODY" | jq -r '.municipalities[0].code')
+{ [ "$HTTP" = 200 ] && [ "$MUNI" = 39209 ]; } && ok "transit：まちを名前で探す（土佐清水 → ${MUNI}）" || ng "transit municipality search"
+
+get "$BASE/api/transit/municipalities/$MUNI"
+TRANSIT_LINE=$(echo "$BODY" | jq -r '.districts[0].lines[0].id')
+TRANSIT_LON=$(echo "$BODY" | jq -r '.districts[0].lon')
+TRANSIT_LAT=$(echo "$BODY" | jq -r '.districts[0].lat')
+{ [ "$HTTP" = 200 ] &&
+  [ "$(echo "$BODY" | jq '((.oneLine.people - ([.districts[].people] | add)) | fabs) <= (.districts | length)')" = true ] &&
+  [ "$(echo "$BODY" | jq '(.cells.one | length) >= (.districts | length)')" = true ] &&
+  [ "$(echo "$BODY" | jq '[.lines[].id] as $ids | all(.districts[].lines[].id; . as $id | $ids | index($id) != null)')" = true ]; } &&
+  ok "transit：まち（$(echo "$BODY" | jq -r '.summaryJa[0]' | cut -c1-80)…・地区の和が合う）" || ng "transit municipality"
+
+# 地区の名前を置く所を押すと、そこは「1 路線だけ」で、来る路線も同じ（まちの表と、場所の答えが食い違わない）。
+get "$BASE/api/transit/point" "lon=$TRANSIT_LON" "lat=$TRANSIT_LAT"
+{ [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq -r '.class.id')" = one ] && [ "$(echo "$BODY" | jq -r '.place.code')" = "$MUNI" ] &&
+  [ "$(echo "$BODY" | jq --arg id "$TRANSIT_LINE" 'any(.lines[]; .id == $id)')" = true ]; } &&
+  ok "transit：場所（$(echo "$BODY" | jq -r '.place.districtJa')・$(echo "$BODY" | jq -r '.lineCountJa')）" || ng "transit point"
+
+get "$BASE/api/transit/lines/$TRANSIT_LINE"
+{ [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq '.onlyThis.people <= .along.people and .onlyThis.people > 0')" = true ] &&
+  [ "$(echo "$BODY" | jq --arg code "$MUNI" 'any(.municipalities[]; .code == $code)')" = true ]; } &&
+  ok "transit：路線（$(echo "$BODY" | jq -r '.nameJa')・$(echo "$BODY" | jq -r '.trips.textJa')）" || ng "transit line"
+
+# 何も無い所（十勝岳の東の山の中）でも、答えを返す。
+get "$BASE/api/transit/point" "lon=142.9" "lat=43.5"
+{ [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq -r '.lineCountJa')" = 見つからない ]; } && ok "transit：山の中は「見つからない」" || ng "transit point in the mountains"
+
+get "$BASE/api/transit/sources"
+{ [ "$HTTP" = 200 ] && [ "$(echo "$BODY" | jq '.total == (.timetables | length) and .total > 500')" = true ] &&
+  [ "$(echo "$BODY" | jq '[.timetables[] | select(.pageUrl | test("consumerKey"))] | length')" = 0 ]; } &&
+  ok "transit：使った時刻表の一覧（$(echo "$BODY" | jq -r '.total') 件）" || ng "transit sources"
+
+get "$BASE/api/transit/point" "lon=100" "lat=35"
+[ "$HTTP" = 400 ] && ok "transit：日本の範囲の外 → 400" || ng "transit point outside Japan should 400"
+get "$BASE/api/transit/municipalities/14100"
+[ "$HTTP" = 404 ] && ok "transit：政令指定都市の市のコード → 404（区ごと）" || ng "transit city code should 404"
+get "$BASE/api/transit/lines/nope"
+[ "$HTTP" = 400 ] && ok "transit：形の違う路線の番号 → 400" || ng "transit bad line id should 400"
+
 # 19) キャッシュ指示（260916 G1）
 #     **本番とローカルで見える文字列が違う**——Vercel の CDN は下流へ返すときに
 #     `s-maxage` と `stale-while-revalidate` を落とす。だから「max-age があるか／無いか」だけを見る。

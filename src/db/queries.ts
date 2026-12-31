@@ -19,7 +19,8 @@ import { nearestFirst } from '@/shared/nearby-stations'
 import { type Viewport } from '@/shared/viewport'
 import { db, DbError } from './client'
 
-async function rpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+/** RPC を呼び、返ったものをそのまま返す（形は呼び出し側が Zod で確かめる）。`src/db/transit.ts` も使う。 */
+export async function rpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
   const { data, error } = await db().rpc(fn, args)
   if (error) throw new DbError(error.message, error.code)
   return data

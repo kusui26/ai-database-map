@@ -15,11 +15,12 @@ export const PANEL_ROWS_MAX = 60
 
 function rowOf(district: ListedDistrict): BusDistrictsPanel['rows'][number] {
   const { nameJa, people, over75, areaKm2, lines, weekdayTripsJa, reasonJa, lon, lat } = district
+  const { wholePeople } = district
   return {
     ...{ nameJa, people, areaKm2, weekdayTripsJa, reasonJa, lon, lat },
     over75Ja: over75.shareJa,
     linesJa: lines.map((line) => shortLineNameJa(line.nameJa)),
-    partlyJa: partlyJa(district),
+    ...{ wholePeople, partlyJa: partlyJa(district) },
   }
 }
 

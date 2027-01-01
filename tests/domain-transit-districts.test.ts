@@ -503,6 +503,7 @@ describe('会話の中の表', () => {
       ['川根町下', null],
       ['足摺岬', '地区の 121 人のうち、条件に合う路線の来る所の人だけ'],
     ])
+    expect(panel.rows.map(({ wholePeople }) => wholePeople)).toEqual([null, null, 121])
   })
 
   it('「2 地区だけ」と頼まれた一覧は、全部の数と、そこまでの数を言う', () => {

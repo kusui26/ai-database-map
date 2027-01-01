@@ -90,20 +90,6 @@ const DRAFT_HEADERS = [
 
 type RowProps = { readonly row: Row; readonly onFocus: TableProps['onFocus'] }
 
-/** 1 地区の行の下に、横いっぱいで添える 1 行（わけ・断り）。 */
-function UnderRow({ columns, textJa }: { columns: number; textJa: string }) {
-  return (
-    <tr>
-      <td
-        colSpan={columns}
-        className={cn('pt-0.5 pb-1.5 text-[11px] text-slate-600', PHRASE_WRAP_CLASS)}
-      >
-        {textJa}
-      </td>
-    </tr>
-  )
-}
-
 /** 下書きの 1 地区（2 段：名前・人口・面積と、その下のわけ）。 */
 function DraftRow({ row, onFocus }: RowProps) {
   return (
@@ -117,7 +103,14 @@ function DraftRow({ row, onFocus }: RowProps) {
         </td>
         <td className={cn(NUMBER, 'pb-0 text-slate-700')}>{row.areaKm2} km²</td>
       </tr>
-      <UnderRow columns={DRAFT_HEADERS.length} textJa={row.reasonJa} />
+      <tr>
+        <td
+          colSpan={DRAFT_HEADERS.length}
+          className={cn('pt-0.5 pb-1.5 text-[11px] text-slate-600', PHRASE_WRAP_CLASS)}
+        >
+          {row.reasonJa}
+        </td>
+      </tr>
     </tbody>
   )
 }
@@ -141,31 +134,36 @@ const LIST_HEADERS = [
   { nameJa: '平日', right: true },
 ] as const
 
-/** 一覧の 1 地区。地区の一部の人だけを数えた行は、その下に断りを添える（となりの札の人の数と違って見えるため）。 */
+/**
+ * 一覧の 1 地区。地区の一部の人だけを数えた行は、名前の下に地区の全部の人を添える（「5,562 人のうち」・となりの札の人の数と違って見える
+ * ため。わけは、表の上の文が言う）。
+ */
 function ListRow({ row, onFocus }: RowProps) {
   return (
-    <tbody className="border-b border-slate-100">
-      <tr className="align-top">
-        <th scope="rowgroup" className={cn(NAME, 'py-1.5')}>
-          <DistrictName row={row} onFocus={onFocus} />
-        </th>
-        <td className="py-1.5 pr-1 text-slate-700">
-          <ul>
-            {row.linesJa.map((lineJa, index) => (
-              <li key={index}>{lineJa}</li>
-            ))}
-          </ul>
-        </td>
-        <td className={cn(NUMBER, 'font-semibold text-slate-900')}>
-          {formatNumber(row.people, 'int')}
-        </td>
-        <td className={cn(NUMBER, 'text-slate-700')}>{row.over75Ja}</td>
-        <td className={cn(NUMBER, 'pl-2 text-slate-700')}>
-          <TripsText textJa={row.weekdayTripsJa} />
-        </td>
-      </tr>
-      {row.partlyJa !== null && <UnderRow columns={LIST_HEADERS.length} textJa={row.partlyJa} />}
-    </tbody>
+    <tr className="border-b border-slate-100 align-top">
+      <th scope="row" className={cn(NAME, 'py-1.5')}>
+        <DistrictName row={row} onFocus={onFocus} />
+        {row.wholePeople !== null && (
+          <span className="block text-[10px] leading-3.5 font-normal text-slate-500">
+            {formatNumber(row.wholePeople, 'int')} 人のうち
+          </span>
+        )}
+      </th>
+      <td className="py-1.5 pr-1 text-slate-700">
+        <ul>
+          {row.linesJa.map((lineJa, index) => (
+            <li key={index}>{lineJa}</li>
+          ))}
+        </ul>
+      </td>
+      <td className={cn(NUMBER, 'font-semibold text-slate-900')}>
+        {formatNumber(row.people, 'int')}
+      </td>
+      <td className={cn(NUMBER, 'text-slate-700')}>{row.over75Ja}</td>
+      <td className={cn(NUMBER, 'pl-2 text-slate-700')}>
+        <TripsText textJa={row.weekdayTripsJa} />
+      </td>
+    </tr>
   )
 }
 
@@ -173,9 +171,11 @@ function ListRow({ row, onFocus }: RowProps) {
 function ListTable({ rows, onFocus }: TableProps) {
   return (
     <TableFrame widths={['w-[26%]', null, 'w-12', 'w-12', 'w-17']} headers={LIST_HEADERS}>
-      {rows.map((row) => (
-        <ListRow key={row.nameJa} row={row} onFocus={onFocus} />
-      ))}
+      <tbody>
+        {rows.map((row) => (
+          <ListRow key={row.nameJa} row={row} onFocus={onFocus} />
+        ))}
+      </tbody>
     </TableFrame>
   )
 }

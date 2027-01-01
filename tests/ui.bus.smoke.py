@@ -909,8 +909,8 @@ def chatting(browser: Browser) -> None:
     chat_of(page).get_by_role("button", name=re.compile("地区を見る")).last.click()
     whole = {each["nameJa"]: each["people"] for each in partly["districts"]}
     some = [each for each in api(f"/api/transit/municipalities/{NAKATSUGAWA}/districts?sunday=none")["districts"] if each["wholePeople"] is not None]
-    under = [row[0] for row in chat_rows(page) if len(row) == 1]
-    check("地区の一部だけが条件に合う行は、札の一覧と同じ、地区の全部の人の数も書く", len(some) > 0 and under == [f"地区の {whole[each['nameJa']]:,} 人のうち、条件に合う路線の来る所の人だけ" for each in some] and spilling(page) == [], str(under))
+    under = [row[0] for row in chat_rows(page) if "人のうち" in row[0]]
+    check("地区の一部だけが条件に合う行は、札の一覧と同じ、地区の全部の人の数も書く", len(some) > 0 and under == [f"{each['nameJa']} {whole[each['nameJa']]:,} 人のうち" for each in some] and spilling(page) == [], str(under))
     last_answer(page).get_by_role("button", name="印刷").click()
     wait_until(page, lambda: page.locator(".transit-print tbody tr").count() > 0)
     paper = page.locator(".transit-print").text_content() or ""
@@ -956,7 +956,7 @@ def chat_origins(browser: Browser) -> None:
     page.wait_for_timeout(800)
     check("AI の答えが、まちを開く操作を何度送っても、積む履歴は 1 つ", opened and page.evaluate("history.length") == length + 1, f"{page.url} {page.evaluate('history.length') - length}")
     top = api(f"/api/transit/municipalities/{FUJIEDA}/districts?limit=5")
-    table = {"type": "busDistricts", "title": "藤枝市：候補の一覧（下書き）", "draft": True, "code": FUJIEDA, "nameJa": "藤枝市", "conditionsJa": None, "orderJa": top["orderJa"], "countJa": f"{top['total']} 地区のうち、{top['orderJa']}に 5 地区・{top['shown']['peopleJa']}", "total": top["total"], "listed": 5, "rows": [{"nameJa": each["nameJa"], "people": each["people"], "over75Ja": each["over75"]["shareJa"], "areaKm2": each["areaKm2"], "linesJa": [line["nameJa"] for line in each["lines"]], "weekdayTripsJa": each["weekdayTripsJa"], "reasonJa": each["reasonJa"], "partlyJa": None, "lon": each["lon"], "lat": each["lat"]} for each in top["districts"]], "notesJa": [], "queryString": "?limit=5"}
+    table = {"type": "busDistricts", "title": "藤枝市：候補の一覧（下書き）", "draft": True, "code": FUJIEDA, "nameJa": "藤枝市", "conditionsJa": None, "orderJa": top["orderJa"], "countJa": f"{top['total']} 地区のうち、{top['orderJa']}に 5 地区・{top['shown']['peopleJa']}", "total": top["total"], "listed": 5, "rows": [{"nameJa": each["nameJa"], "people": each["people"], "over75Ja": each["over75"]["shareJa"], "areaKm2": each["areaKm2"], "linesJa": [line["nameJa"] for line in each["lines"]], "weekdayTripsJa": each["weekdayTripsJa"], "reasonJa": each["reasonJa"], "wholePeople": None, "partlyJa": None, "lon": each["lon"], "lat": each["lat"]} for each in top["districts"]], "notesJa": [], "queryString": "?limit=5"}
     context.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
     replies.append(stream({"type": "data-map", "id": "map", "data": {"messages": [], "mapActions": [], "panels": [table]}}, {"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "5 地区の下書き"}, {"type": "text-end", "id": "a"}, {"type": "data-origin", "id": "origin", "data": "read"}))
     box.fill("人の多い順に 5 地区だけで、候補の一覧を作って")

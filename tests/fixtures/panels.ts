@@ -391,6 +391,7 @@ export const PANEL_FIXTURES: readonly Panel[] = [
         linesJa: ['窪津線'],
         weekdayTripsJa: '5 本',
         reasonJa: 'バスは「窪津線」だけ・平日は片道 5 本・75 歳以上 22%',
+        wholePeople: null,
         partlyJa: null,
         lon: 132.98,
         lat: 32.79,

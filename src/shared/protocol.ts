@@ -613,7 +613,8 @@ export const panelSchema = z.discriminatedUnion('type', [
         linesJa: z.array(z.string()),
         weekdayTripsJa: z.string(),
         reasonJa: z.string(),
-        /** 地区の一部の人だけを数えた行の断り（`reasonJa` にも入っている）。全部を数えていれば null。 */
+        /** 地区の一部の人だけを数えた行の、地区の全部の人と、その断り（`reasonJa` にも入っている）。全部を数えていれば null。 */
+        wholePeople: z.number().int().nullable(),
         partlyJa: z.string().nullable(),
         lon: z.number(),
         lat: z.number(),

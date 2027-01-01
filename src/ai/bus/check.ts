@@ -8,6 +8,7 @@
 
 import { claimViolations } from './check-claims'
 import { numberViolations } from './check-numbers'
+import { withLineNames } from './line-numbers'
 import { givenNames, mentionsIn, withoutNames } from './names'
 import { plainText } from './text-numbers'
 import { type CheckInput, type Violation } from './violation'
@@ -74,8 +75,9 @@ function languageViolations({ answer, language }: CheckInput): Violation[] {
 }
 
 /** 答えを照らす。合わないことが無ければ空。 */
-export function checkAnswer(input: CheckInput): Violation[] {
-  if (input.answer.trim() === '') return [{ kind: 'empty', detail: '' }]
+export function checkAnswer(given: CheckInput): Violation[] {
+  if (given.answer.trim() === '') return [{ kind: 'empty', detail: '' }]
+  const input = { ...given, answer: withLineNames(given.answer, given.facts) }
   return [
     ...numberViolations(input),
     ...claimViolations(input),

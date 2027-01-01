@@ -9,7 +9,7 @@ import { type FactLine, type TownNames } from './facts'
 import { plainText } from './text-numbers'
 
 /** 数字だけの路線の名前（「43」）は、かぎかっこの中だけで見る——「43 人」を路線の名前にしない。 */
-function writtenName(nameJa: string): string {
+export function writtenName(nameJa: string): string {
   return /^[\d\s-]+$/.test(nameJa) ? `「${nameJa}」` : nameJa
 }
 

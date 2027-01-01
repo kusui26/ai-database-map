@@ -3,8 +3,8 @@
  * 各地にある）。政令指定都市は区ごとに数えているので、市の名前で聞かれたら、全部の区から探す。
  */
 
-import { lineNamed } from '@/domain/transit/district-conditions'
 import { loadTransitLine } from '@/domain/transit/line'
+import { linesAsked } from '@/domain/transit/line-name'
 import { namedLineJa } from '@/domain/transit/lines'
 import { peopleJa } from '@/domain/transit/numbers'
 import { type TransitArea } from '@/domain/transit/place'
@@ -143,13 +143,12 @@ function townOfLine({ towns }: Searched, id: string): Town | null {
   )
 }
 
-/** 名前に当たる路線を探して答える。名前がぴったり同じものが 1 つなら、それ。 */
+/** 名前か番号に当たる路線を探して答える。 */
 async function lineAmong(askedJa: string, searched: Searched, asker: BusAsker): Promise<BusAnswer> {
-  const found = searched.lines.filter(({ operatorJa, nameJa }) =>
-    lineNamed({ operator: operatorJa, name: nameJa }, askedJa),
-  )
-  const exact = found.filter(({ nameJa }) => nameJa === askedJa)
-  const [only, ...others] = exact.length === 1 ? exact : found
+  const rows = searched.towns.flatMap(({ row }) => row.lines)
+  const ids = new Set(linesAsked(rows, askedJa).map(({ id }) => id))
+  const found = searched.lines.filter(({ id }) => ids.has(id))
+  const [only, ...others] = found
   if (only === undefined || others.length > 0) return unclearLine(askedJa, searched, found)
   const [line, town] = [await loadTransitLine(only.id), townOfLine(searched, only.id)]
   return line === null || town === null

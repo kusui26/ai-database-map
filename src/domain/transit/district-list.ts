@@ -12,7 +12,7 @@ import {
   type TransitDistrict,
   type TransitDistrictList,
 } from '@/shared/transit'
-import { conditionsJa, districtMatches, lineNamed, tripsMatch } from './district-conditions'
+import { conditionsJa, districtMatches, tripsMatch } from './district-conditions'
 import { DISTRICT_ORDER_LABELS_JA, districtsInOrder } from './district-order'
 import {
   draftSentences,
@@ -25,6 +25,7 @@ import {
   reasonJa,
 } from './district-sentences'
 import { districtsOf } from './districts'
+import { linesAsked } from './line-name'
 import { shortLineNameJa } from './lines'
 import { municipalityNotes, municipalitySources } from './municipality'
 import { peopleOf } from './numbers'
@@ -37,7 +38,7 @@ type Rows = TransitMunicipalityRow['districts']
 /** 条件に出てくる路線の行（路線で絞っていなければ全部）。 */
 function rowsOfLine(row: TransitMunicipalityRow, part: string | undefined): Rows {
   if (part === undefined) return row.districts
-  const ids = new Set(row.lines.filter((line) => lineNamed(line, part)).map(({ id }) => id))
+  const ids = new Set(linesAsked(row.lines, part).map(({ id }) => id))
   return row.districts.filter(({ lineId }) => ids.has(lineId))
 }
 

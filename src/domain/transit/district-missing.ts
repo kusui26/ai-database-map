@@ -6,8 +6,9 @@
  */
 
 import { type TransitMunicipalityRow } from '@/db/transit'
-import { conditionsJa, lineNamed } from './district-conditions'
+import { conditionsJa } from './district-conditions'
 import { type ListFacts, type NamedOnly } from './district-sentences'
+import { linesAsked } from './line-name'
 import { namedLineJa } from './lines'
 import { tripsJa } from './numbers'
 
@@ -91,6 +92,6 @@ export function missingSentences(row: TransitMunicipalityRow, facts: ListFacts):
     return found === null ? unlistedDistrict(row, query.districts) : unmatchedDistrict(facts, found)
   }
   const asked = query.line ?? ''
-  const lines = row.lines.filter((line) => lineNamed(line, asked))
+  const lines = linesAsked(row.lines, asked)
   return found === null ? unlistedLine(row, asked, lines) : unmatchedLine(row, facts, found, lines)
 }

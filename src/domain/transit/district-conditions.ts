@@ -7,7 +7,7 @@
  */
 
 import { type TransitMunicipalityRow } from '@/db/transit'
-import { foldedText, townKey } from '@/domain/towns/key'
+import { townKey } from '@/domain/towns/key'
 import { formatNumber } from '@/shared/format'
 import { type DistrictConditions, type DistrictQuery, type TransitDistrict } from '@/shared/transit'
 import { tripCount } from './numbers'
@@ -15,17 +15,6 @@ import { tripCount } from './numbers'
 const PERCENT = 100
 
 type Row = TransitMunicipalityRow['districts'][number]
-type Line = TransitMunicipalityRow['lines'][number]
-
-/** 名前の一部が当たるか（全角・空白・ゆれる字をそろえて比べる）。 */
-function named(name: string, part: string): boolean {
-  return foldedText(name).includes(foldedText(part))
-}
-
-/** 路線の名前か、会社の名前が当たるか（「足摺線」「高知西南交通」「高知西南交通 足摺線」）。 */
-export function lineNamed(line: Pick<Line, 'operator' | 'name'>, part: string): boolean {
-  return named(`${line.operator}${line.name}`, part)
-}
 
 /** 地区の名前そのものか（丁目は省いてもよい：「豊島」と「豊島五丁目」）。 */
 const BLOCK_ENDING = /[一二三四五六七八九十]+丁目$/

@@ -65,7 +65,7 @@ const districtsInput = z.object({
 type DistrictsInput = z.infer<typeof districtsInput>
 
 const lineInput = z.object({
-  line: z.string().describe('路線の名前（「足摺線」）'),
+  line: z.string().describe('路線の名前か番号（「足摺線」「205系統」）'),
   place: z.string().optional().describe(PLACE_DESCRIPTION),
 })
 

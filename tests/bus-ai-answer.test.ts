@@ -473,6 +473,14 @@ describe('路線を聞かれたとき', () => {
     expect(answer.final).toBe('never')
   })
 
+  it('番号で聞かれても探せる。番号がぴったりのものがあれば、聞き返さない', async () => {
+    await line('王40甲系統')
+    expect(db.transitLine).toHaveBeenLastCalledWith('ou400')
+    expect(textOf(await line('40番'))).toContain('「40番」に当たるのは 2 路線あります')
+    // 無い番号で、別の番号の路線を答えない
+    expect(textOf(await line('4系統'))).toContain('「4系統」という名前の路線は見つかりません。')
+  })
+
   it('見つからなければ、来る路線を並べる', async () => {
     const answer = await line('ない線')
     expect(textOf(answer)).toContain('「ない線」という名前の路線は見つかりません。')

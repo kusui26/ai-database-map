@@ -5,10 +5,11 @@
  * 渡すと、文・表か図・AI に渡す値を、共通 API と同じ `src/domain/transit/` の値から作る。**AI は、聞かれたことを `BusAsk` に直すだけ。**
  */
 
-import { districtNamed, isNarrowed, lineNamed } from '@/domain/transit/district-conditions'
+import { districtNamed, isNarrowed } from '@/domain/transit/district-conditions'
 import { districtListOf } from '@/domain/transit/district-list'
 import { leaderJa } from '@/domain/transit/district-sentences'
 import { districtsPanel } from '@/domain/transit/district-panel'
+import { linesAsked } from '@/domain/transit/line-name'
 import { loadTransitNation } from '@/domain/transit/nation'
 import { outlookPanel, outlookSentences } from '@/domain/transit/outlook'
 import { municipalityRows } from '@/domain/transit/search'
@@ -107,15 +108,19 @@ function focusedDistrict(list: TransitDistrictList, { districts }: DistrictQuery
 }
 
 /** 名前で聞かれた地区と路線の値（条件に合う地区が無いときの文は、その地区と路線の、本当の数と本数を言う）。 */
-function namedFacts({ municipality }: Town, { districts = [], line }: DistrictQuery): FactLine[] {
+function namedFacts(
+  { row, municipality }: Town,
+  { districts = [], line }: DistrictQuery,
+): FactLine[] {
   const named = municipality.districts.filter(({ nameJa }) =>
     districts.some((part) => districtNamed(nameJa, part)),
   )
-  const lines = municipality.lines.filter(
-    ({ operatorJa, nameJa }) =>
-      line !== undefined && lineNamed({ operator: operatorJa, name: nameJa }, line),
-  )
-  return [...districtFacts(named), ...townLineFacts(lines)]
+  const asked = line === undefined ? [] : linesAsked(row.lines, line)
+  const ids = new Set(asked.map(({ id }) => id))
+  return [
+    ...districtFacts(named),
+    ...townLineFacts(municipality.lines.filter(({ id }) => ids.has(id))),
+  ]
 }
 
 function listFacts(list: TransitDistrictList, { municipality }: Town): FactLine[] {

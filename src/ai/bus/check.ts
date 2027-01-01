@@ -46,17 +46,23 @@ const LINES_IN_TEXT = 15
 /** 「・」でつないだ長い列挙（データに無いものの一覧を、丸ごと写した答えがあった）。 */
 const LONG_LIST = /(?:[^。・\n]{1,20}・){7,}/
 
-/** 地区か路線を並べすぎていないか・長い列挙になっていないか（路線の名前を「・」でつないだものは、路線の数で見る）。 */
+/** 渡した名前と、かぎかっこの中を除いた文（「・」の入った名前〔「宮若市・宗像市」「千21・千22・千23」〕を、列挙と取り違えない）。 */
+function besidesNames(text: string, facts: CheckInput['facts']): string {
+  return givenNames(facts)
+    .sort((a, b) => b.length - a.length)
+    .reduce((rest, name) => rest.replaceAll(name, ''), text.replaceAll(/「[^」]*」/g, ''))
+}
+
+/** 地区か路線を並べすぎていないか・長い列挙になっていないか。 */
 function lengthViolations({ answer, facts }: CheckInput): Violation[] {
   const text = plainText(answer)
   const lines = new Set(listedNames(facts, 'lines'))
   const names = facts.flatMap(({ subjectJa }) => (subjectJa === null ? [] : [plainText(subjectJa)]))
   const listed = [...new Set(mentionsIn(text, names).map(({ nameJa }) => nameJa))]
   const lineCount = listed.filter((name) => lines.has(name)).length
-  const rest = listed.reduce((left, name) => left.replaceAll(name, ''), text)
   return lineCount > LINES_IN_TEXT ||
     listed.length - lineCount > DISTRICTS_IN_TEXT ||
-    LONG_LIST.test(rest)
+    LONG_LIST.test(besidesNames(text, facts))
     ? [{ kind: 'long', detail: String(listed.length) }]
     : []
 }

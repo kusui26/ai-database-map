@@ -325,6 +325,25 @@ describe('出していない表・長い列挙', () => {
     const items = ['運賃', '遅れ', '混み具合', '行き方', '時刻', '停留所', '予約', '費用']
     expect(kinds(`${items.join('・')}は、このデータに入っていません。`)).toEqual(['long'])
     expect(kinds(`${items.slice(0, 6).join('・')}は、このデータに入っていません。`)).toEqual([])
+    // 名前の中の「・」は数えない：いくつもの市町村の共同の会社・番号を並べた路線の名前
+    const operators = [
+      '宮若市',
+      'JR九州バス',
+      '宮若市・宗像市',
+      '宮若市・飯塚市共同運行バス',
+      '鞍手町・直方市バス',
+    ]
+    const lines = operators.map((operatorJa) => ({
+      operatorJa,
+      nameJa: '千21・千22・千23・千24・八28・八29・八30',
+    }))
+    const facts = withNames(namesOfTown({ districts: [], lines }), generalFacts(['要点']))
+    expect(
+      kinds(`宮若市のバスを走らせているのは、${operators.join('・')}です。`, { facts }),
+    ).toEqual([])
+    expect(
+      kinds('来るのは「千21・千22・千23・千24・八28・八29・八30」だけです。', { facts }),
+    ).toEqual([])
   })
 })
 

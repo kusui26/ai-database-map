@@ -89,6 +89,18 @@ describe('割合', () => {
     expect(peopleOf(10.0004, 10).share).toBe(1)
   })
 
+  it('並べ方と条件に使う数も、書き方と同じ分け方（「0%」「—」と書く所が、高い順の先頭に来ない）', () => {
+    const shareOf = (part: number, whole: number) => {
+      const { share, shareJa: written } = peopleOf(part, whole)
+      return [share, written]
+    }
+    expect(shareOf(0.49, 0.52)).toEqual([0, '0%'])
+    expect(shareOf(0.3, 0.4)).toEqual([0, '—'])
+    expect(shareOf(1.1, 1.2)).toEqual([1, '100%'])
+    expect(shareOf(0, 0)).toEqual([0, '—'])
+    expect(shareOf(1, 3)).toEqual([0.3333, '33%'])
+  })
+
   it('続ける言葉は、% のあとだけ 1 字あける', () => {
     expect(afterShare('31%', 'です。')).toBe('31% です。')
     expect(afterShare('1% 未満', 'です。')).toBe('1% 未満です。')

@@ -17,14 +17,30 @@ import {
   TRANSIT_BASE_YEAR,
   TRANSIT_FUTURE_YEAR,
   type TransitDistrict,
+  type TransitDistrictList,
   type TransitPeople,
 } from '@/shared/transit'
-import { conditionsJa, lineNamed } from './district-conditions'
+import { conditionsJa } from './district-conditions'
+import { eitherJa, missingSentences } from './district-missing'
 import { DISTRICT_ORDER_LABELS_JA, fewestTripsOf } from './district-order'
 import { onlyLinesJa, topDistrictJa } from './districts'
 import { shortLineNameJa } from './lines'
 import { officialShortSentences, zeroSentences } from './municipality'
 import { peopleJa, shareJa } from './numbers'
+
+/**
+ * 条件で絞った一覧の地区。`wholePeople` は、条件に合う路線の来る所の人だけを数えたときの、地区の全部の人（全部を数えていれば null）。
+ */
+export type NarrowedDistrict = TransitDistrict & { readonly wholePeople: number | null }
+/** 文にする地区（まちの札の地区は、いつも全部を数えている）。 */
+export type ToldDistrict = TransitDistrict & Partial<Pick<NarrowedDistrict, 'wholePeople'>>
+
+/** 住む人（四捨五入する前）：いま・2050 年・洪水の浸水想定区域の中。 */
+export type ExactPeople = {
+  readonly people: number
+  readonly people2050: number
+  readonly flood: number
+}
 
 export type ListFacts = {
   readonly query: DistrictQuery
@@ -33,12 +49,33 @@ export type ListFacts = {
   readonly total: number
   readonly matched: TransitPeople
   /** 数を決めて頼まれたとき（「多い順に 3 つ」）の、はじめからの地区の数と、そこに住む人。全部なら null。 */
-  readonly shown: { readonly count: number; readonly people: TransitPeople } | null
+  readonly shown: {
+    readonly count: number
+    readonly people: TransitPeople
+    readonly exact: ExactPeople
+  } | null
   readonly unknownTrips: number
-  /** 条件に合う所のうち、洪水の浸水想定区域に住む人（四捨五入する前）。 */
-  readonly floodPeople: number
+  /** 条件に合う所に住む人。 */
+  readonly exact: ExactPeople
   /** 条件に合う地区の全部（並べた順）。 */
-  readonly districts: readonly TransitDistrict[]
+  readonly districts: readonly NarrowedDistrict[]
+  /**
+   * 条件に合う地区が 1 つも無いとき、**名前（地区か路線）だけで引き直したもの**。「見つからない」のか、あるが条件に合わないのかを
+   * 分ける。名前で聞かれていない・名前のほかに条件が無いなら null。
+   */
+  readonly byName: NamedOnly | null
+}
+
+/** 名前だけで引いた地区の、数・住む人・その文。 */
+export type NamedOnly = Pick<ListFacts, 'total' | 'matched'> & {
+  readonly sentencesJa: readonly string[]
+}
+
+/** 住む人の言い方。地区の一部だけを数えていれば「5,562 人のうち 448 人」。 */
+function livingJa({ people, wholePeople = null }: ToldDistrict): string {
+  return wholePeople === null
+    ? peopleJa(people)
+    : `${peopleJa(wholePeople)}のうち ${peopleJa(people)}`
 }
 
 /** 平日の本数の言い方（「平日は片道 5 本」「平日は週 2 日・4 本」「平日は分からない」）。 */
@@ -69,25 +106,34 @@ function tripsLeaderJa(
   return `${knownScopeJa(all)}平日の本数がいちばん${word}のは、${names}（${weekdayJa(top)}${line}）です。`
 }
 
+/** 「75 歳以上の割合がいちばん高い地区」に挙げる、住む人の下限（1〜2 人の地区の「100%」を、いちばんと言わない）。 */
+const SHARE_LEADER_MIN_PEOPLE = 10
+
+/** 75 歳以上の割合がいちばん高い地区。表の先頭が、人のごく少ない地区なら、外したことを言う。 */
+function over75LeaderJa(first: ToldDistrict, all: readonly ToldDistrict[]): string {
+  const top = all.find(({ people }) => people >= SHARE_LEADER_MIN_PEOPLE) ?? first
+  const scope = top === first ? '' : `${SHARE_LEADER_MIN_PEOPLE} 人以上が住む地区の中で、`
+  return `${scope}75 歳以上の割合がいちばん高い地区は、${top.nameJa}の ${top.over75.shareJa}（住んでいる人は ${livingJa(top)}）です。`
+}
+
 /** 並べ方ごとの、いちばんの地区の文。 */
 const LEADERS: Readonly<
-  Record<DistrictOrder, (top: TransitDistrict, all: readonly TransitDistrict[]) => string>
+  Record<DistrictOrder, (top: ToldDistrict, all: readonly ToldDistrict[]) => string>
 > = {
-  people: topDistrictJa,
-  over75: (top) =>
-    `75 歳以上の割合がいちばん高い地区は、${top.nameJa}の ${top.over75.shareJa}（住んでいる人は ${peopleJa(top.people)}）です。`,
+  people: (top) => topDistrictJa(top, livingJa(top)),
+  over75: over75LeaderJa,
   trips: (top, all) => tripsLeaderJa('少ない', top, all),
   mostTrips: (top, all) => tripsLeaderJa('多い', top, all),
   future: (top) =>
-    `${TRANSIT_FUTURE_YEAR} 年の推計がいちばん多い地区は、${top.nameJa}の ${peopleJa(top.people2050)}（${TRANSIT_BASE_YEAR} 年は ${peopleJa(top.people)}）です。`,
+    `${TRANSIT_FUTURE_YEAR} 年の推計がいちばん多い地区は、${top.nameJa}の ${peopleJa(top.people2050)}（${TRANSIT_BASE_YEAR} 年は ${livingJa(top)}）です。`,
   flood: (top) =>
     top.flood === 0
       ? '洪水の浸水想定区域に住む人は、どの地区にも見つかりません。'
-      : `洪水の浸水想定区域に住む人がいちばん多い地区は、${top.nameJa}の ${peopleJa(top.flood)}（住んでいる人は ${peopleJa(top.people)}）です。`,
+      : `洪水の浸水想定区域に住む人がいちばん多い地区は、${top.nameJa}の ${peopleJa(top.flood)}（住んでいる人は ${livingJa(top)}）です。`,
 }
 
 /** 並べた一覧の、いちばんの地区の文（`districts` は `order` の順に並べた、1 つ以上の地区）。 */
-export function leaderJa(order: DistrictOrder, districts: readonly TransitDistrict[]): string {
+export function leaderJa(order: DistrictOrder, districts: readonly ToldDistrict[]): string {
   const [top] = districts
   if (top === undefined) throw new Error('地区が 1 つも無い')
   return LEADERS[order](top, districts)
@@ -99,7 +145,17 @@ function leaderSentences({ order, districts }: ListFacts): string[] {
   if (top === undefined) return []
   if (others.length > 0) return [leaderJa(order, districts)]
   return [
-    `その地区は、${top.nameJa}（${peopleJa(top.people)}・${onlyLinesJa(top.lines)}・${weekdayJa(top)}）です。`,
+    `その地区は、${top.nameJa}（${livingJa(top)}・${onlyLinesJa(top.lines)}・${weekdayJa(top)}）です。`,
+  ]
+}
+
+/** 地区の一部の人だけを数えた地区があるときの断り（同じ地区の人の数が、まちの札の一覧と違って見えるため）。 */
+function partlySentences({ districts }: ListFacts): string[] {
+  const partly = districts.filter(({ wholePeople }) => wholePeople !== null).length
+  if (partly === 0) return []
+  const which = districts.length === 1 ? 'この地区' : `このうち ${partly} 地区`
+  return [
+    `${which}は、場所によって来る路線が違うので、条件に合う路線の来る所の人だけを数えました。`,
   ]
 }
 
@@ -112,6 +168,11 @@ function unknownSentences({ unknownTrips }: ListFacts): string[] {
     : [
         `本数の分からない地区が ${unknownTrips} か所あり、この中には入っていません（時刻表のオープンデータが見つからないため）。`,
       ]
+}
+
+/** 何を数えたかの断り（地区の一部だけを数えた地区・本数が分からずに外した地区）。 */
+export function scopeSentences(facts: ListFacts): string[] {
+  return [...partlySentences(facts), ...unknownSentences(facts)]
 }
 
 /** 地区の数と、そこに住む人（割合の分母は、絞っていなければ人口、絞っていれば 1 路線だけの場所の人）。 */
@@ -132,29 +193,10 @@ function shownSentences({ order, shown }: ListFacts): string[] {
       ]
 }
 
-/** 名前で聞かれた地区が一覧に無いとき。 */
-function districtNotFoundJa(row: TransitMunicipalityRow, asked: readonly string[]): string[] {
-  return [
-    `「${asked.join('・')}」は、${row.label}の、バスが 1 路線だけの地区の一覧に見つかりません。`,
-    '駅の近く・2 路線以上のバスが来る・予約制の交通がある・バス停が見つからない、のどれかの所か、地区の名前の書き方が違うのかもしれません。',
-  ]
-}
-
-/** 名前で聞かれた路線だけが来る地区が無いとき（路線が来ないのか、来るが 1 路線だけの所が無いのかを分ける）。 */
-function lineNotFoundJa(row: TransitMunicipalityRow, asked: string): string[] {
-  return row.lines.some((line) => lineNamed(line, asked))
-    ? [
-        `${row.label}に「${asked}」は来ますが、この路線だけが来る地区は見つかりませんでした。`,
-        '沿線のどの場所にも、歩いて行ける駅か、ほかのバスか、予約制の交通があります。',
-      ]
-    : [`${row.label}に来るバスの中に、「${asked}」という路線は見つかりません。`]
-}
-
 /** 条件に合う地区が 1 つも無いとき。 */
 function noMatchSentences(row: TransitMunicipalityRow, facts: ListFacts): string[] {
   const { districts, line } = facts.query
-  if (districts !== undefined) return districtNotFoundJa(row, districts)
-  if (line !== undefined) return lineNotFoundJa(row, line)
+  if (districts !== undefined || line !== undefined) return missingSentences(row, facts)
   return [
     `${row.label}では、条件（${facts.conditionsJa ?? ''}）に合う地区は見つかりませんでした。`,
     ...unknownSentences(facts),
@@ -176,13 +218,13 @@ function floodSentences(facts: ListFacts): string[] {
 
 /** 洪水を聞かれたときの、想定区域の中に住む人。 */
 function floodPeopleSentences(facts: ListFacts): string[] {
-  const { floodPeople } = facts
-  return asksFlood(facts) && Math.round(floodPeople) > 0
-    ? [`そのうち、洪水の浸水想定区域の中に住む人は ${peopleJa(floodPeople)}です。`]
+  const { flood } = facts.exact
+  return asksFlood(facts) && Math.round(flood) > 0
+    ? [`そのうち、洪水の浸水想定区域の中に住む人は ${peopleJa(flood)}です。`]
     : []
 }
 
-/** 名前で聞かれた 1 つの地区。 */
+/** 名前だけで聞かれた 1 つの地区。 */
 function districtSentences(district: TransitDistrict): string[] {
   const { nameJa, people, over75, people2050, lines } = district
   const [only, ...others] = lines
@@ -224,19 +266,24 @@ function weekdayOfAllJa(districts: readonly TransitDistrict[]): string {
 /** 名前だけで聞かれた、いくつかの地区（「川根のほう」）。どの路線が何本来るかまで言う。 */
 function namedSentences(
   { label }: TransitMunicipalityRow,
-  { districts, matched, total }: ListFacts,
+  { districts, matched, total, exact }: ListFacts,
   asked: readonly string[],
 ): string[] {
-  const names = asked.map((each) => `「${each}」`).join('か')
   return [
-    `${label}で、名前に${names}の付く、バスが 1 路線だけの地区は ${total} か所あり、合わせて ${matched.peopleJa}が住んでいます。`,
+    `${label}で、名前に${eitherJa(asked)}の付く、バスが 1 路線だけの地区は ${total} か所あり、合わせて ${matched.peopleJa}が住んでいます。`,
     `来るのは、${onlyLinesJa(linesOfAll(districts))}です（${weekdayOfAllJa(districts)}）。`,
+    `${TRANSIT_FUTURE_YEAR} 年の推計は、合わせて ${peopleJa(exact.people2050)}です。`,
   ]
 }
 
-/** 条件が、地区の名前だけか。 */
-function asksOnlyNames({ query, conditionsJa: words, shown }: ListFacts): boolean {
-  return shown === null && words === conditionsJa({ districts: query.districts })
+/** 条件が、地区の名前だけか（数を決めて頼まれてもいない）。 */
+export function asksOnlyNames({
+  query,
+  conditionsJa: words,
+  shown,
+}: Pick<ListFacts, 'query' | 'conditionsJa' | 'shown'>): boolean {
+  const { districts } = query
+  return districts !== undefined && shown === null && words === conditionsJa({ districts })
 }
 
 /** 地区を聞かれたときの文。 */
@@ -244,15 +291,17 @@ export function listSentences(row: TransitMunicipalityRow, facts: ListFacts): st
   if (row.districts.length === 0) return zeroSentences(row, row.label)
   const [first, ...others] = facts.districts
   if (first === undefined) return noMatchSentences(row, facts)
-  const asked = facts.query.districts
-  if (asked?.length === 1 && others.length === 0) return districtSentences(first)
-  if (asked !== undefined && asksOnlyNames(facts)) return namedSentences(row, facts, asked)
+  if (asksOnlyNames(facts)) {
+    return others.length === 0
+      ? districtSentences(first)
+      : namedSentences(row, facts, facts.query.districts ?? [])
+  }
   return [
     countSentence(row, facts),
     ...shownSentences(facts),
     ...floodPeopleSentences(facts),
     ...leaderSentences(facts),
-    ...unknownSentences(facts),
+    ...scopeSentences(facts),
     ...floodSentences(facts),
   ]
 }
@@ -282,24 +331,56 @@ export function draftSentences(row: TransitMunicipalityRow, facts: ListFacts): s
     : [draftLeadJa(row, facts), ...officialShortSentences(row)]
 }
 
+/** 地区の一部の人だけを数えた行の断り（写した先でも、地区の全部の人と取り違えられないように）。全部を数えていれば null。 */
+export function partlyJa({ wholePeople = null }: ToldDistrict): string | null {
+  return wholePeople === null
+    ? null
+    : `地区の ${peopleJa(wholePeople)}のうち、条件に合う路線の来る所の人だけ`
+}
+
 /** 下書きの 1 行の「わけ」（「バスは「窪津線」だけ・平日は片道 5 本・75 歳以上 22%」）。 */
-export function reasonJa(district: TransitDistrict): string {
+export function reasonJa(district: ToldDistrict): string {
   const { lines, over75 } = district
   const [only, ...others] = lines.map(({ nameJa }) => shortLineNameJa(nameJa))
   const line =
     others.length === 0
       ? `バスは「${only ?? ''}」だけ`
       : `場所によって違う ${lines.length} 路線の 1 つだけ`
-  return `${line}・${weekdayJa(district)}・75 歳以上 ${over75.shareJa}`
+  const partly = partlyJa(district)
+  return [
+    line,
+    weekdayJa(district),
+    `75 歳以上 ${over75.shareJa}`,
+    ...(partly === null ? [] : [partly]),
+  ].join('・')
 }
 
-/** この一覧に入っていない所（バス停の見つからない所と、予約制の交通のある所）の断り。どちらも 0 人なら null。 */
+/**
+ * 一覧の見出しに添える、地区の数と人（「118 地区・55,847 人（人の多い順）」）。数を決めて頼まれた一覧では、そこまでの数を言う
+ * （「118 地区のうち、人の多い順に 5 地区・9,628 人」）。
+ */
+export function listCountJa({
+  total,
+  matched,
+  shown,
+  orderJa,
+  districts,
+}: Pick<TransitDistrictList, 'total' | 'matched' | 'shown' | 'orderJa' | 'districts'>): string {
+  return shown === null
+    ? `${total} 地区・${matched.peopleJa}（${orderJa}）`
+    : `${total} 地区のうち、${orderJa}に ${districts.length} 地区・${shown.peopleJa}`
+}
+
+/**
+ * この一覧（1 路線だけの所）のほかに、歩いて行ける定時のバスも駅も無い所に住む人。どちらも 0 人なら null。
+ * 「入っていないのは、〜です」とは書かない——条件で絞った一覧には、1 路線だけの所のほかの地区も入っていない。
+ */
 export function notListedJa(row: TransitMunicipalityRow): string | null {
   const parts = [
     { people: row.byClass.none, whereJa: '歩いて行けるバス停が見つからない場所' },
     { people: row.byClass.booked, whereJa: '予約制の乗り物か定期船がある場所' },
   ]
     .filter(({ people }) => Math.round(people) > 0)
-    .map(({ people, whereJa }) => `${whereJa}に住む ${peopleJa(people)}`)
-  return parts.length === 0 ? null : `この一覧に入っていないのは、${parts.join('と、')}です。`
+    .map(({ people, whereJa }) => `${whereJa}に ${peopleJa(people)}`)
+  return parts.length === 0 ? null : `このほかに、${parts.join('、')}が住んでいます。`
 }

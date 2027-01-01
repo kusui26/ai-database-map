@@ -11,12 +11,12 @@ import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { dateJa } from '@/domain/transit/numbers'
 import { districtsInOrder } from '@/domain/transit/district-order'
+import { listCountJa, type ToldDistrict } from '@/domain/transit/district-sentences'
 import { shortLineNameJa } from '@/domain/transit/lines'
 import { cn } from '@/lib/utils'
 import { formatNumber } from '@/shared/format'
 import {
   type DistrictOrder,
-  type TransitDistrict,
   type TransitDistrictList,
   type TransitMunicipality,
 } from '@/shared/transit'
@@ -42,15 +42,23 @@ const PAGE_CSS = `
 const NUMBER_CELL = 'py-1 pl-3 text-right whitespace-nowrap'
 const AREA_DECIMALS = 2
 
-function DistrictRow({ district, memo }: { district: TransitDistrict; memo: boolean }) {
+function DistrictRow({ district, memo }: { district: ToldDistrict; memo: boolean }) {
   const { nameJa, lines, people, over75, people2050, flood, areaKm2, weekdayTripsJa } = district
+  const { wholePeople = null } = district
   return (
     <tr className="border-b border-slate-200 align-top">
       <td className="py-1 pr-2 font-medium">{nameJa}</td>
       <td className="py-1 pr-2">
         {lines.map((line) => `${line.operatorJa} ${shortLineNameJa(line.nameJa)}`).join('／')}
       </td>
-      <td className={cn(NUMBER_CELL, 'font-semibold')}>{formatNumber(people, 'int')}</td>
+      <td className={cn(NUMBER_CELL, 'font-semibold')}>
+        {formatNumber(people, 'int')}
+        {wholePeople !== null && (
+          <span className="block text-[7pt] font-normal text-slate-600">
+            {formatNumber(wholePeople, 'int')} 人のうち
+          </span>
+        )}
+      </td>
       <td className={NUMBER_CELL}>{over75.shareJa}</td>
       <td className={NUMBER_CELL}>{formatNumber(people2050, 'int')}</td>
       <td className={NUMBER_CELL}>{formatNumber(flood, 'int')}</td>
@@ -63,16 +71,18 @@ function DistrictRow({ district, memo }: { district: TransitDistrict; memo: bool
 
 /** 一覧の題（下書き・条件で絞ったもの・まちの全部）。 */
 function listTitleJa(count: number, narrowed: PrintJob['narrowed']): string {
-  const title = narrowed?.draft === true ? '候補の一覧（下書き）' : 'バスが 1 路線だけの地区'
-  const conditions = narrowed?.list.conditionsJa ?? null
-  return `${title}（${count} 地区${conditions === null ? '' : `・条件：${conditions}`}）`
+  if (narrowed === undefined) return `バスが 1 路線だけの地区（${count} 地区）`
+  const { draft, list } = narrowed
+  const title = draft ? '候補の一覧（下書き）' : 'バスが 1 路線だけの地区'
+  const conditions = list.conditionsJa === null ? '' : `・条件：${list.conditionsJa}`
+  return `${title}：${listCountJa(list)}${conditions}`
 }
 
 function DistrictsOnPaper({
   districts,
   narrowed,
 }: {
-  districts: readonly TransitDistrict[]
+  districts: readonly ToldDistrict[]
   narrowed: PrintJob['narrowed']
 }) {
   const memo = narrowed?.draft === true

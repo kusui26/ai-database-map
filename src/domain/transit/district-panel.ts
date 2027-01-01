@@ -7,7 +7,7 @@
 import { type BusDistrictsPanel } from '@/shared/protocol'
 import { type DistrictQuery, type ListedDistrict, type TransitDistrictList } from '@/shared/transit'
 import { districtQueryString } from '@/shared/transit-query'
-import { CHOICE_JA } from './district-sentences'
+import { CHOICE_JA, listCountJa, partlyJa } from './district-sentences'
 import { shortLineNameJa } from './lines'
 
 /** 会話の中の表に載せる地区の数の上限（いちばん多いまちは 416 地区）。 */
@@ -19,6 +19,7 @@ function rowOf(district: ListedDistrict): BusDistrictsPanel['rows'][number] {
     ...{ nameJa, people, areaKm2, weekdayTripsJa, reasonJa, lon, lat },
     over75Ja: over75.shareJa,
     linesJa: lines.map((line) => shortLineNameJa(line.nameJa)),
+    partlyJa: partlyJa(district),
   }
 }
 
@@ -28,13 +29,14 @@ export function districtsPanel(
   query: DistrictQuery,
   draft: boolean,
 ): BusDistrictsPanel {
-  const { code, nameJa, conditionsJa, orderJa, total, matched, notListedJa, districts } = list
+  const { code, nameJa, conditionsJa, orderJa, total, notListedJa, districts } = list
   return {
     type: 'busDistricts',
     title: draft ? `${nameJa}：候補の一覧（下書き）` : `${nameJa}：バスが 1 路線だけの地区`,
     draft,
     ...{ code, nameJa, conditionsJa, orderJa, total },
-    peopleJa: matched.peopleJa,
+    countJa: listCountJa(list),
+    listed: districts.length,
     rows: districts.slice(0, PANEL_ROWS_MAX).map(rowOf),
     notesJa: [...(notListedJa === null ? [] : [notListedJa]), ...(draft ? [CHOICE_JA] : [])],
     queryString: districtQueryString(query),

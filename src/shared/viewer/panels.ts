@@ -571,8 +571,8 @@ function areaSummaryNode(panel: AreaSummaryPanel): VNode {
 
 /** バスが 1 路線だけの地区の一覧（地区・人・わけ）。 */
 function busDistrictsNode(panel: BusDistrictsPanel): VNode {
-  const count = `${panel.orderJa}・全部で ${panel.total} 地区・${panel.peopleJa}`
-  const scope = panel.conditionsJa === null ? count : `条件：${panel.conditionsJa}・${count}`
+  const { conditionsJa, countJa } = panel
+  const scope = conditionsJa === null ? countJa : `条件：${conditionsJa}・${countJa}`
   return panelBox([
     titleNode(panel.title),
     el('div', { cls: 'muted', text: scope }),

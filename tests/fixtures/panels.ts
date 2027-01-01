@@ -379,8 +379,9 @@ export const PANEL_FIXTURES: readonly Panel[] = [
     nameJa: '土佐清水市',
     conditionsJa: '平日の本数が片道 5 本以下',
     orderJa: '人の多い順',
+    countJa: '8 地区・1,593 人（人の多い順）',
     total: 8,
-    peopleJa: '1,593 人',
+    listed: 8,
     rows: [
       {
         nameJa: 'グリーンハイツ',
@@ -390,12 +391,13 @@ export const PANEL_FIXTURES: readonly Panel[] = [
         linesJa: ['窪津線'],
         weekdayTripsJa: '5 本',
         reasonJa: 'バスは「窪津線」だけ・平日は片道 5 本・75 歳以上 22%',
+        partlyJa: null,
         lon: 132.98,
         lat: 32.79,
       },
     ],
     notesJa: [
-      'この一覧に入っていないのは、歩いて行けるバス停が見つからない場所に住む 277 人です。',
+      'このほかに、歩いて行けるバス停が見つからない場所に 277 人が住んでいます。',
       '候補を選ぶのは市区町村です。',
     ],
     queryString: '?maxTrips=5',

@@ -207,6 +207,37 @@ describe('CSV', () => {
     )
   })
 
+  it('「2 地区だけ」と頼まれた一覧は、全部のうちのいくつかだと、名前と行の注意に書く', () => {
+    const query: DistrictQuery = { limit: 2 }
+    const [, ...rows] = csvOf(townRow(), query)
+    expect(rows).toHaveLength(3) // 2 地区と、最後の空の行
+    expect(rows[0]?.at(-1)).toMatch(/^3 地区のうち、人の多い順に 2 地区。人は国の将来推計人口/)
+    expect(districtsCsvName(fileOf(townRow(), query))).toBe(
+      'バスが1路線だけの地区_土佐清水市_人の多い順に2地区_2026-12-27.csv',
+    )
+    const both = fileOf(townRow(), { limit: 1, sunday: 'some' })
+    expect(districtsCsvName(both)).toContain('_条件つき_人の多い順に1地区_')
+  })
+
+  it('地区の一部の人だけを数えた一覧には、地区の全部の人の列を足す（全部を数えた行は、同じ数）', () => {
+    const lines = [KUBOTSU, townLine()]
+    const districts = [
+      townDistrict({ district: '足摺岬', lineId: KUBOTSU.id, people: 300, weekday: 5 }),
+      townDistrict({ district: '足摺岬', people: 200, weekday: 9 }),
+      townDistrict({ district: '中浜', lineId: KUBOTSU.id, people: 100, weekday: 5 }),
+    ]
+    const whole = '地区の全部の人（条件に合わない路線の来る所もふくむ・2025年）'
+    const [header = [], ...rows] = csvOf(townRow({ lines, districts }), { maxTrips: 5 })
+    const columns = ['地区', '住んでいる人（2025年）', whole].map((name) => header.indexOf(name))
+    expect(rows.slice(0, 2).map((row) => columns.map((at) => row[at]))).toEqual([
+      ['足摺岬', '300', '500'],
+      ['中浜', '100', '100'],
+    ])
+    expect(rows[0]).toHaveLength(header.length)
+    // 全部を数えた一覧には、足さない
+    expect(csvOf(townRow({ lines, districts }))[0]).not.toContain(whole)
+  })
+
   it('わけの欄は、下書きの 1 行と同じ', () => {
     const [header = [], row = []] = csvOf(townRow())
     expect(row[header.indexOf('わけ')]).toBe('バスは「窪津線」だけ・平日は片道 5 本・75 歳以上 22%')

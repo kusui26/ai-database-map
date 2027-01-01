@@ -5,6 +5,7 @@
  * 文と図（積み上げの棒：75 歳以上とそれより若い人）は、画面と AI が同じものを使う。
  */
 
+import { type TransitMunicipalityRow } from '@/db/transit'
 import { type TrendChartPanel } from '@/shared/protocol'
 import {
   TRANSIT_BASE_YEAR,
@@ -12,6 +13,9 @@ import {
   type TransitMunicipality,
   type TransitYear,
 } from '@/shared/transit'
+import { eitherJa } from './district-missing'
+import { DISTRICT_ORDER_LABELS_JA } from './district-order'
+import { asksOnlyNames, type ListFacts, listSentences, scopeSentences } from './district-sentences'
 import { afterShare, peopleJa, shareJa } from './numbers'
 
 /** 図の 2 つの区分の色（1 路線だけの場所の色と、その薄い色）。 */
@@ -72,6 +76,35 @@ export function outlookSentences(municipality: TransitMunicipality, asked?: numb
     ]
   }
   return [...comparedJa(labelJa, now, then), ...yearNoteJa(asked, then), ASSUMPTION_JA]
+}
+
+/** 絞った地区の人の呼び方（「高知県土佐清水市の中浜で、バスが 1 路線だけの場所に住む人」）。 */
+function whoseJa({ label }: TransitMunicipalityRow, facts: ListFacts): string {
+  const { query, districts, total, shown, order, conditionsJa: words } = facts
+  const places = 'バスが 1 路線だけの場所に住む人'
+  if (asksOnlyNames(facts)) {
+    const [only, ...others] = districts
+    return others.length === 0
+      ? `${label}の${only?.nameJa ?? ''}で、${places}`
+      : `${label}で、名前に${eitherJa(query.districts ?? [])}の付く ${total} 地区の、${places}`
+  }
+  const among = words === null ? '' : `条件（${words}）に合う`
+  if (shown !== null) {
+    const tail = words === null ? '' : `${among}所のうち、`
+    return `${label}で、${tail}${DISTRICT_ORDER_LABELS_JA[order]}に ${shown.count} 地区に住む人`
+  }
+  return words === null ? `${label}の、${places}` : `${label}で、${among} ${total} 地区に住む人`
+}
+
+/** 条件で絞った地区の、これからを聞かれたときの文（地区ごとの推計は 2050 年だけ）。 */
+export function futureSentences(row: TransitMunicipalityRow, facts: ListFacts): string[] {
+  if (facts.total === 0) return listSentences(row, facts)
+  const { people, people2050 } = facts.shown?.exact ?? facts.exact
+  return [
+    `${whoseJa(row, facts)}は、${TRANSIT_BASE_YEAR} 年の ${peopleJa(people)}から、${TRANSIT_FUTURE_YEAR} 年には ${peopleJa(people2050)}になる推計です（${changeJa(people, people2050)}）。`,
+    ...scopeSentences(facts),
+    ASSUMPTION_JA,
+  ]
 }
 
 /** 図の 1 つの区分（年ごとの人）。 */

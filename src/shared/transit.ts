@@ -427,10 +427,17 @@ export const transitDistrictListSchema = z.object({
   unknownTrips: z.number().int().min(0),
   /** 下書きとして出すときの文（`summaryJa` は、地区を聞かれたときの文）。 */
   draftJa: z.array(z.string()),
-  /** この一覧に入っていない場所の断り（バス停の見つからない所など）。無ければ null。 */
+  /** 2050 年を聞かれたときの文（条件に合う地区を合わせた推計。地区ごとの推計は 2050 年だけ）。 */
+  futureJa: z.array(z.string()),
+  /** この一覧のほかに、気をつけて見る場所（バス停の見つからない所など）に住む人。無ければ null。 */
   notListedJa: z.string().nullable(),
   districts: z.array(
     transitDistrictSchema.extend({
+      /**
+       * 場所によって違う路線が来る地区で、条件（路線・本数・日曜）に合う路線の来る所の人だけを数えたときの、その地区の全部の人（2050 年や
+       * 洪水の数も、合う所だけのもの）。地区の全部を数えていれば null。
+       */
+      wholePeople: z.number().int().min(0).nullable(),
       /** 候補に挙げたわけ（「バスは「窪津線」だけ・平日は片道 5 本・75 歳以上 22%」）。 */
       reasonJa: z.string(),
     }),

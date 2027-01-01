@@ -90,6 +90,20 @@ const DRAFT_HEADERS = [
 
 type RowProps = { readonly row: Row; readonly onFocus: TableProps['onFocus'] }
 
+/** 1 地区の行の下に、横いっぱいで添える 1 行（わけ・断り）。 */
+function UnderRow({ columns, textJa }: { columns: number; textJa: string }) {
+  return (
+    <tr>
+      <td
+        colSpan={columns}
+        className={cn('pt-0.5 pb-1.5 text-[11px] text-slate-600', PHRASE_WRAP_CLASS)}
+      >
+        {textJa}
+      </td>
+    </tr>
+  )
+}
+
 /** 下書きの 1 地区（2 段：名前・人口・面積と、その下のわけ）。 */
 function DraftRow({ row, onFocus }: RowProps) {
   return (
@@ -103,14 +117,7 @@ function DraftRow({ row, onFocus }: RowProps) {
         </td>
         <td className={cn(NUMBER, 'pb-0 text-slate-700')}>{row.areaKm2} km²</td>
       </tr>
-      <tr>
-        <td
-          colSpan={DRAFT_HEADERS.length}
-          className={cn('pt-0.5 pb-1.5 text-[11px] text-slate-600', PHRASE_WRAP_CLASS)}
-        >
-          {row.reasonJa}
-        </td>
-      </tr>
+      <UnderRow columns={DRAFT_HEADERS.length} textJa={row.reasonJa} />
     </tbody>
   )
 }
@@ -134,28 +141,31 @@ const LIST_HEADERS = [
   { nameJa: '平日', right: true },
 ] as const
 
-/** 一覧の 1 地区。 */
+/** 一覧の 1 地区。地区の一部の人だけを数えた行は、その下に断りを添える（となりの札の人の数と違って見えるため）。 */
 function ListRow({ row, onFocus }: RowProps) {
   return (
-    <tr className="border-b border-slate-100 align-top">
-      <th scope="row" className={cn(NAME, 'py-1.5')}>
-        <DistrictName row={row} onFocus={onFocus} />
-      </th>
-      <td className="py-1.5 pr-1 text-slate-700">
-        <ul>
-          {row.linesJa.map((lineJa, index) => (
-            <li key={index}>{lineJa}</li>
-          ))}
-        </ul>
-      </td>
-      <td className={cn(NUMBER, 'font-semibold text-slate-900')}>
-        {formatNumber(row.people, 'int')}
-      </td>
-      <td className={cn(NUMBER, 'text-slate-700')}>{row.over75Ja}</td>
-      <td className={cn(NUMBER, 'pl-2 text-slate-700')}>
-        <TripsText textJa={row.weekdayTripsJa} />
-      </td>
-    </tr>
+    <tbody className="border-b border-slate-100">
+      <tr className="align-top">
+        <th scope="rowgroup" className={cn(NAME, 'py-1.5')}>
+          <DistrictName row={row} onFocus={onFocus} />
+        </th>
+        <td className="py-1.5 pr-1 text-slate-700">
+          <ul>
+            {row.linesJa.map((lineJa, index) => (
+              <li key={index}>{lineJa}</li>
+            ))}
+          </ul>
+        </td>
+        <td className={cn(NUMBER, 'font-semibold text-slate-900')}>
+          {formatNumber(row.people, 'int')}
+        </td>
+        <td className={cn(NUMBER, 'text-slate-700')}>{row.over75Ja}</td>
+        <td className={cn(NUMBER, 'pl-2 text-slate-700')}>
+          <TripsText textJa={row.weekdayTripsJa} />
+        </td>
+      </tr>
+      {row.partlyJa !== null && <UnderRow columns={LIST_HEADERS.length} textJa={row.partlyJa} />}
+    </tbody>
   )
 }
 
@@ -163,18 +173,16 @@ function ListRow({ row, onFocus }: RowProps) {
 function ListTable({ rows, onFocus }: TableProps) {
   return (
     <TableFrame widths={['w-[26%]', null, 'w-12', 'w-12', 'w-17']} headers={LIST_HEADERS}>
-      <tbody>
-        {rows.map((row) => (
-          <ListRow key={row.nameJa} row={row} onFocus={onFocus} />
-        ))}
-      </tbody>
+      {rows.map((row) => (
+        <ListRow key={row.nameJa} row={row} onFocus={onFocus} />
+      ))}
     </TableFrame>
   )
 }
 
 /** 見出し・条件・合計と、コピー・CSV・印刷。 */
 function Heading({ panel }: { panel: BusDistrictsPanel }) {
-  const { title, conditionsJa, orderJa, total, peopleJa } = panel
+  const { title, conditionsJa, countJa } = panel
   return (
     <div className="mb-1.5">
       <div className="flex items-baseline justify-between gap-2">
@@ -189,9 +197,7 @@ function Heading({ panel }: { panel: BusDistrictsPanel }) {
           {conditionsJa}
         </p>
       )}
-      <p className="mt-0.5 text-[11px] text-slate-500">
-        {total} 地区・{peopleJa}（{orderJa}）
-      </p>
+      <p className="mt-0.5 text-[11px] text-slate-500">{countJa}</p>
     </div>
   )
 }
@@ -213,9 +219,9 @@ function ShowAll({ all, count, onToggle }: { all: boolean; count: number; onTogg
 export function BusDistricts({ panel }: { panel: BusDistrictsPanel }) {
   const [all, setAll] = useState(false)
   const focus = useDistrictFocus(panel.code)
-  const { rows, total, notesJa, draft } = panel
+  const { rows, listed, notesJa, draft } = panel
   const DistrictRows = draft ? DraftTable : ListTable
-  const beyond = total - rows.length
+  const beyond = listed - rows.length
   return (
     <section className={PHRASE_WRAP_CLASS}>
       <Heading panel={panel} />

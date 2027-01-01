@@ -8,6 +8,7 @@
 import { transitMunicipality, type TransitMunicipalityRow } from '@/db/transit'
 import {
   type DistrictQuery,
+  TRANSIT_FUTURE_YEAR,
   type TransitDistrict,
   type TransitDistrictList,
 } from '@/shared/transit'
@@ -15,14 +16,19 @@ import { conditionsJa, districtMatches, lineNamed, tripsMatch } from './district
 import { DISTRICT_ORDER_LABELS_JA, districtsInOrder } from './district-order'
 import {
   draftSentences,
+  type ExactPeople,
   type ListFacts,
   listSentences,
+  type NamedOnly,
+  type NarrowedDistrict,
   notListedJa,
   reasonJa,
 } from './district-sentences'
 import { districtsOf } from './districts'
 import { municipalityNotes, municipalitySources } from './municipality'
 import { peopleOf } from './numbers'
+import { yearRowOf } from './one-line'
+import { futureSentences } from './outlook'
 import { odptNoticesJa } from './sources'
 
 type Rows = TransitMunicipalityRow['districts']
@@ -34,45 +40,127 @@ function rowsOfLine(row: TransitMunicipalityRow, part: string | undefined): Rows
   return row.districts.filter(({ lineId }) => ids.has(lineId))
 }
 
+type Summed = 'people' | 'people2050' | 'flood'
+
 /** 地区に住む人の合計（四捨五入する前の行を足す）。 */
-function totalOf(
-  rows: Rows,
-  districts: readonly TransitDistrict[],
-  name: 'people' | 'flood',
-): number {
+function totalOf(rows: Rows, districts: readonly TransitDistrict[], name: Summed): number {
   const names = new Set(districts.map(({ nameJa }) => nameJa))
   return rows
     .filter(({ district }) => names.has(district))
     .reduce((sum, each) => sum + each[name], 0)
 }
 
-/** 本数か日曜で絞ったとき、時刻表が見つからず、比べられずに外した地区の数（ほかの条件に合うものだけ）。 */
-function unknownTripsOf(row: TransitMunicipalityRow, rows: Rows, query: DistrictQuery): number {
+/** 地区の全部の人：条件に合う路線の来る所だけを数えた（行の一部だけが残った）地区なら、その数。全部を数えていれば null。 */
+function wholePeopleOf(all: Rows, kept: Rows, nameJa: string): number | null {
+  const [whole, some] = [all, kept].map((rows) => rows.filter((each) => each.district === nameJa))
+  if (whole === undefined || whole.length === some?.length) return null
+  return Math.round(whole.reduce((sum, { people }) => sum + people, 0))
+}
+
+/** 条件に合う地区（並べた順）。 */
+function matchingOf(
+  row: TransitMunicipalityRow,
+  kept: Rows,
+  query: DistrictQuery,
+): NarrowedDistrict[] {
+  const matching = districtsOf(kept, row.lines).filter((each) => districtMatches(each, query))
+  return districtsInOrder(matching, query.order ?? 'people').map((each) => ({
+    ...each,
+    wholePeople: wholePeopleOf(row.districts, kept, each.nameJa),
+  }))
+}
+
+/**
+ * 本数か日曜で絞ったとき、時刻表が見つからず、比べられずに外した地区の数（ほかの条件に合うものだけ）。同じ地区のほかの所が条件に合って
+ * 一覧に出ている地区（`listed`）は、数えない——「この中には入っていません」と言うため。
+ */
+function unknownTripsOf(
+  row: TransitMunicipalityRow,
+  rows: Rows,
+  query: DistrictQuery,
+  listed: readonly TransitDistrict[],
+): number {
+  const names = new Set(listed.map(({ nameJa }) => nameJa))
   const unknown = rows.filter((each) => tripsMatch(each, query) === null)
-  return districtsOf(unknown, row.lines).filter((each) => districtMatches(each, query)).length
+  return districtsOf(unknown, row.lines).filter(
+    (each) => !names.has(each.nameJa) && districtMatches(each, query),
+  ).length
+}
+
+/** 名前だけの条件（地区の名前で聞かれていれば地区、そうでなければ路線）。 */
+function namesOnly({ districts, line }: DistrictQuery): DistrictQuery {
+  return districts === undefined ? { line } : { districts }
+}
+
+/** 名前のほかの条件で 1 つも残らなかったとき、名前だけで引き直したもの。名前のほかに条件が無ければ null。 */
+function byNameOf(row: TransitMunicipalityRow, query: DistrictQuery): NamedOnly | null {
+  const only = namesOnly(query)
+  const words = conditionsJa(only)
+  if (words === null || words === conditionsJa(query)) return null
+  const facts = factsOf(row, only)
+  return { total: facts.total, matched: facts.matched, sentencesJa: listSentences(row, facts) }
+}
+
+/** 地区に住む人（四捨五入する前・条件に合う行だけを足す）。 */
+function peopleIn(kept: Rows, districts: readonly TransitDistrict[]): ExactPeople {
+  const sum = (name: Summed): number => totalOf(kept, districts, name)
+  return { people: sum('people'), people2050: sum('people2050'), flood: sum('flood') }
+}
+
+/** 合う所に住む人（四捨五入する前）。絞っていなければ、まちの札と同じ数（地区の行を足し直すと、四捨五入の境で 1 人ずれるまちがある）。 */
+function exactOf(
+  row: TransitMunicipalityRow,
+  kept: Rows,
+  districts: readonly TransitDistrict[],
+  narrowed: boolean,
+): ExactPeople {
+  const exact = peopleIn(kept, districts)
+  if (narrowed) return exact
+  const { people: people2050 } = yearRowOf(row.oneByYear, TRANSIT_FUTURE_YEAR)
+  return { ...exact, people: row.byClass.one, people2050 }
+}
+
+/** 数を決めて頼まれたとき（`limit`）の、はじめからの地区。全部なら null。 */
+function shownOf(
+  row: TransitMunicipalityRow,
+  kept: Rows,
+  districts: readonly TransitDistrict[],
+  limit: number | undefined,
+): ListFacts['shown'] {
+  const shown = districts.slice(0, limit)
+  if (shown.length === districts.length) return null
+  const exact = peopleIn(kept, shown)
+  return { count: shown.length, exact, people: peopleOf(exact.people, row.byClass.one) }
 }
 
 /** 条件に合う地区のまとめ（文を作るのにも使う）。 */
 function factsOf(row: TransitMunicipalityRow, query: DistrictQuery): ListFacts {
   const rows = rowsOfLine(row, query.line)
   const kept = rows.filter((each) => tripsMatch(each, query) === true)
-  const order = query.order ?? 'people'
-  const districts = districtsInOrder(
-    districtsOf(kept, row.lines).filter((each) => districtMatches(each, query)),
-    order,
-  )
-  const shown = districts.slice(0, query.limit)
-  const share = (some: readonly TransitDistrict[]) =>
-    peopleOf(totalOf(kept, some, 'people'), row.byClass.one)
+  const districts = matchingOf(row, kept, query)
   const words = conditionsJa(query)
+  const exact = exactOf(row, kept, districts, words !== null)
   return {
-    ...{ query, order, districts, conditionsJa: words },
+    ...{ query, districts, exact, conditionsJa: words },
+    order: query.order ?? 'people',
     total: districts.length,
-    // 絞っていなければ、まちの札と同じ数（地区の行を足し直すと、四捨五入の境で 1 人ずれるまちがある）
-    matched: words === null ? peopleOf(row.byClass.one, row.byClass.one) : share(districts),
-    shown: shown.length < districts.length ? { count: shown.length, people: share(shown) } : null,
-    unknownTrips: unknownTripsOf(row, rows, query),
-    floodPeople: totalOf(kept, districts, 'flood'),
+    matched: peopleOf(exact.people, row.byClass.one),
+    shown: shownOf(row, kept, districts, query.limit),
+    unknownTrips: unknownTripsOf(row, rows, query, districts),
+    byName: districts.length > 0 ? null : byNameOf(row, query),
+  }
+}
+
+/** 一覧につける文。 */
+function textsOf(
+  row: TransitMunicipalityRow,
+  facts: ListFacts,
+): Pick<TransitDistrictList, 'summaryJa' | 'draftJa' | 'futureJa' | 'notListedJa'> {
+  return {
+    summaryJa: listSentences(row, facts),
+    draftJa: draftSentences(row, facts),
+    futureJa: futureSentences(row, facts),
+    notListedJa: notListedJa(row),
   }
 }
 
@@ -87,10 +175,8 @@ export function districtListOf(
     ...{ code: row.code, nameJa: row.name, labelJa: row.label },
     ...{ conditionsJa: words, order, orderJa: DISTRICT_ORDER_LABELS_JA[order] },
     ...{ total, matched, unknownTrips, shown: shown?.people ?? null },
+    ...textsOf(row, facts),
     timetablesTakenOn: row.takenOn,
-    summaryJa: listSentences(row, facts),
-    draftJa: draftSentences(row, facts),
-    notListedJa: notListedJa(row),
     notesJa: municipalityNotes(row),
     noticesJa: odptNoticesJa(row.takenOn),
     sources: municipalitySources(row),

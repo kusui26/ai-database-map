@@ -599,9 +599,11 @@ export const panelSchema = z.discriminatedUnion('type', [
     /** 絞った条件（「平日の本数が片道 5 本以下」）。絞っていなければ null。 */
     conditionsJa: z.string().nullable(),
     orderJa: z.string(),
-    /** 条件に合う地区の数（`rows` は途中まで）と、そこに住む人。 */
+    /** 見出しに添える、地区の数と人（「118 地区・55,847 人（人の多い順）」「118 地区のうち、人の多い順に 5 地区・9,628 人」）。 */
+    countJa: z.string(),
+    /** 条件に合う地区の数と、そのうち一覧にする数（「5 地区だけ」と頼まれたら 5。`rows` は、さらに途中までのことがある）。 */
     total: z.number().int(),
-    peopleJa: z.string(),
+    listed: z.number().int(),
     rows: z.array(
       z.object({
         nameJa: z.string(),
@@ -611,11 +613,13 @@ export const panelSchema = z.discriminatedUnion('type', [
         linesJa: z.array(z.string()),
         weekdayTripsJa: z.string(),
         reasonJa: z.string(),
+        /** 地区の一部の人だけを数えた行の断り（`reasonJa` にも入っている）。全部を数えていれば null。 */
+        partlyJa: z.string().nullable(),
         lon: z.number(),
         lat: z.number(),
       }),
     ),
-    /** 表の下の断り（この一覧に入っていない所・下書きなら、選ぶのは市区町村だということ）。 */
+    /** 表の下の断り（1 路線だけの所のほかの人・下書きなら、選ぶのは市区町村だということ）。 */
     notesJa: z.array(z.string()),
     /** 共通 API と CSV に付ける `?…`（絞っていなければ空）。 */
     queryString: z.string(),

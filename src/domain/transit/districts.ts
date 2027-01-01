@@ -123,7 +123,7 @@ export function onlyLinesJa(lines: TransitDistrict['lines']): string {
     : `場所によって違う ${names.length} 路線の、どれか 1 つだけ`
 }
 
-/** いちばん人の多い地区の文。 */
-export function topDistrictJa(top: TransitDistrict): string {
-  return `いちばん多い地区は、${top.nameJa}の ${peopleJa(top.people)}（${onlyLinesJa(top.lines)}）です。`
+/** いちばん人の多い地区の文。`livingJa` は、そこに住む人の言い方（地区の一部だけを数えた一覧では、そう言う）。 */
+export function topDistrictJa(top: TransitDistrict, livingJa = peopleJa(top.people)): string {
+  return `いちばん多い地区は、${top.nameJa}の ${livingJa}（${onlyLinesJa(top.lines)}）です。`
 }

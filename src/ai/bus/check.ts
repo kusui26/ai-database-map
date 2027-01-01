@@ -115,14 +115,9 @@ const HERE = /ここ|この(?:駅|場所|地点|近く|辺り?|あたり|へん)
 
 /** 照らす前に読み替える：番号や呼び名で言った路線を、渡した名前に。「ここ」を、選んでいる場所の名前に。 */
 function readable(given: CheckInput): CheckInput {
-  const { hereJa } = given
-  const named = (text: string): string =>
-    hereJa === undefined ? text : text.replaceAll(HERE, hereJa)
-  return {
-    ...given,
-    answer: named(withLineNames(given.answer, given.facts)),
-    question: named(given.question),
-  }
+  const { hereJa, facts } = given
+  const answer = withLineNames(given.answer, facts)
+  return { ...given, answer: hereJa === undefined ? answer : answer.replaceAll(HERE, hereJa) }
 }
 
 /** 答えを照らす。合わないことが無ければ空。 */

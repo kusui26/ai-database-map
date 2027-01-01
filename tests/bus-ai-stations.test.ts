@@ -124,7 +124,14 @@ describe('駅から歩いて行けるバス停の値', () => {
     // 12 路線を並べるのは、聞かれたことの答え
     const lines = Array.from({ length: 12 }, (_, index) => `12番線路${index}`)
     expect(kinds(`ここに来るバスは、${lines.join('・')}です。`)).toEqual([])
+    expect(kinds('12番線路3は、日曜も来ます。')).toEqual([])
     expect(kinds('12番線路3は、日曜には来ません。')).toEqual(['service'])
+    // 1 つの文で、まちと「ここ」を並べても
+    expect(kinds('土佐清水市には 2 路線、ここには 12 路線が来ます。')).toEqual([])
+    expect(kinds('土佐清水市には 12 路線、ここには 2 路線が来ます。')).toEqual([
+      'subject',
+      'subject',
+    ])
   })
 
   it('駅どうしの数を取り違えたら、止める', async () => {

@@ -12,24 +12,27 @@ import {
   adviceJa,
   againstNationJa,
   ASK_THERE_JA,
+  bookedJa,
   carlessJa,
   colorsOfTownJa,
   COLORS_JA,
   COLORS_OF_NATION_JA,
   daysOffJa,
-  islandJa,
+  HOW_TO_USE_JA,
   livingHereJa,
   MERGED_JA,
   myPlaceJa,
   noStopJa,
   oneInJa,
   rankingJa,
+  ROLE_OF_AI_JA,
   sharesJa,
   sinceJa,
   staleJa,
   type TopicScene,
   tripsHereJa,
   UNLISTED_JA,
+  WHAT_IS_THIS_JA,
 } from './topic-sentences'
 
 /** よく聞かれること 1 つ。上にあるものほど、先に見る。 */
@@ -143,14 +146,43 @@ const TOPICS: readonly Topic[] = [
     linesJa: carlessJa,
   },
   {
-    asks: /(?:わし|わたし|私|俺|僕|うち|自分|自宅|実家|母|父|祖母|祖父|親)(?:の|が)?(?:住んで|家|近所|周り|まわり|周辺|近く|地区|あたり)|家の(?:近所|周り|まわり|周辺|近く)|(?:アパート|マンション|団地|建物|職場)(?:の)?(?:周辺|周り|まわり|近く)/,
+    asks: /(?:わし|わたし|私|俺|僕|うち|自分|自宅|実家|母|父|祖母|祖父|親)(?:の|が)?(?:住んで|家|近所|周り|まわり|周辺|近く|地区|あたり|辺り?|へん|ほう)|家の(?:近所|周り|まわり|周辺|近く)|(?:アパート|マンション|団地|建物|職場)(?:の)?(?:周辺|周り|まわり|近く)/,
     wholeTown: true,
+    isWhole: true,
     linesJa: myPlaceJa,
   },
   {
     asks: /駅[^。]{0,10}(?:人口|地価|マンション|家賃|乗降|売上)/,
     linesJa: () => [
       '駅のまわりの人口や地価は、ふだんの地図で、バスのことと分けて聞くと分かります（「渋谷駅のまわりの人口は？」のように）。',
+    ],
+  },
+  {
+    asks: /使い方|使いかた|操作|どうやって(?:使|見|開)|how (?:do|can) i use|how to use/i,
+    isWhole: true,
+    linesJa: () => HOW_TO_USE_JA,
+  },
+  {
+    asks: /何が(?:分か|わか|見|でき)|何の(?:地図|画面|ページ)|何を(?:見る|する)(?:地図|画面|ページ)|使いみち|what (?:is|does) this (?:map|page|site)/i,
+    isWhole: true,
+    linesJa: () => WHAT_IS_THIS_JA,
+  },
+  {
+    asks: /(?:AI|人工知能)(?:に|は|で|って|が|の)[^。]{0,14}(?:違|何が|何を|なに|できる|してくれ|役)/i,
+    isWhole: true,
+    linesJa: () => ROLE_OF_AI_JA,
+  },
+  {
+    asks: /リニア|新駅|(?:駅|路線|バス|鉄道|電車)(?:が|も)?(?:新しく)?(?:できる|開業|開通|増える予定)/,
+    linesJa: () => [
+      '数えているのは、いま列車の来る駅と、いま走っているバスだけです。これからできる駅や路線は、入っていません。',
+    ],
+  },
+  {
+    asks: /駅(?:に|から)(?:いちばん|一番|最も)?(?:近い|遠い)[^。]{0,8}(?:地区|集落|側|ところ|所)/,
+    unless: /遠い(?:場所|所|ところ)に/,
+    linesJa: () => [
+      '駅からの近さで、地区を絞ったり並べたりすることはできません。まちの地図で、薄い青（駅の近く）の外側を見てください。',
     ],
   },
   {
@@ -179,10 +211,16 @@ const TOPICS: readonly Topic[] = [
     linesJa: ({ town }) => (town === null ? [] : adviceJa(town)),
   },
   {
-    asks: /デマンド|予約制|乗合タクシー|船|フェリー|島(?:は|に|の|で|も|って|だけ)|on-?demand|\bisland|ferry|\bboat/i,
-    unless: /入れるなら|離島は/,
+    asks: /デマンド|予約制|乗合タクシー|on-?demand/i,
+    unless: /入れるなら|地区から/,
     wholeTown: true,
-    linesJa: islandJa,
+    linesJa: bookedJa,
+  },
+  {
+    asks: /船|フェリー|島(?:は|に|の|で|も|って|だけ)|\bisland|ferry|\bboat/i,
+    unless: /離島は/,
+    wholeTown: true,
+    linesJa: (scene) => ['島に住む人も、そのまちに住む人として数えています。', ...bookedJa(scene)],
   },
   {
     asks: /バリアフリー|リフト|ノンステップ|車(?:い|椅)す|車椅子|障害|wheelchair|accessib/i,

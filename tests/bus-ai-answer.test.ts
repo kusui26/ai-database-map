@@ -725,6 +725,8 @@ describe('AI が止まっているとき', () => {
     // まちの地区や、よく聞かれることの話なら、場所の答えにしない
     const town = await fallbackAnswer('島田市の候補の一覧を作って', NATION, true, here)
     expect(town.effect.panel).toMatchObject({ type: 'busDistricts', draft: true })
+    const future = await fallbackAnswer('2050 年、この駅のまちはどうなる？', SHIMADA, true, here)
+    expect(future.effect.panel?.type).toBe('trendChart')
     const plan = await fallbackAnswer('このバスは廃止されるの？', NATION, true, here)
     expect(textOf(plan)).toContain('廃止や減便の予定は、このデータでは分かりません。')
   })

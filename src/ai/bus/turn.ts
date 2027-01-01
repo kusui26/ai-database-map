@@ -142,6 +142,8 @@ async function modeOf({ turn, context }: Scene, hints: Hints): Promise<SpeakInpu
   const named = namedPlaceIn(question, await municipalityRows())
   if (named !== null && town?.nameJa.endsWith(named) !== true) return 'lookUp'
   if ((WRITING.test(question) && town !== null) || hints.isWhole) return 'write'
+  // 名前の出てくる駅の値は、もう渡してある
+  if (context.stations.length > 0) return 'auto'
   const detailed =
     [ABOUT_DETAIL, ABOUT_FUTURE].some((words) => words.test(question)) ||
     namesDetail(question, townNames)

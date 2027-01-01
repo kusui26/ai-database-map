@@ -21,7 +21,7 @@ export function eitherJa(asked: readonly string[]): string {
 function unlistedDistrict(row: TransitMunicipalityRow, asked: readonly string[]): string[] {
   return [
     `「${asked.join('・')}」は、${row.label}の、バスが 1 路線だけの地区の一覧に見つかりません。`,
-    '駅の近く・2 路線以上のバスが来る・予約制の交通がある・バス停が見つからない、のどれかの所か、地区の名前の書き方が違うのかもしれません。',
+    '駅の近く・2 路線以上のバスが来る・予約制の交通がある・バス停が見つからない、のどれかの所か、地区の名前の書き方が違うのかもしれません。建物や施設のまわりのことは、ふだんの地図でその場所を押してから「ここに来るバスは？」と聞くと分かります。',
   ]
 }
 

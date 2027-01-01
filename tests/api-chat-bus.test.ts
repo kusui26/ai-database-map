@@ -448,6 +448,17 @@ describe('AI が答える質問', () => {
     }
   })
 
+  it('まちの中の場所（「八千代座の周り」）は、はじめに必ず調べさせる。名前の出てくる駅なら、渡した値で答えさせる', async () => {
+    useModel(looksUp({ show: 'districts', districts: ['八千代座'] }), says(LIST_TEXT))
+    await ask('八千代座の周りはバス多い方？')
+    expect(received().toolChoice).toBe('required')
+    queries.searchStations.mockResolvedValue([{ stationName: '横浜', lon: 139.62, lat: 35.46 }])
+    transit.transitPoint.mockResolvedValueOnce(pointRow())
+    useModel(says('横浜駅には、日曜もバスが来る路線があります。'))
+    await ask('横浜駅の周りのバスはどのくらい？')
+    expect(received().toolChoice).not.toBe('required')
+  })
+
   it('駅の名前で聞かれたら、その駅の値を渡し、まち全体の手本は付けない', async () => {
     queries.searchStations.mockResolvedValue([{ stationName: '横浜', lon: 139.62, lat: 35.46 }])
     transit.transitPoint.mockResolvedValueOnce(pointRow())
@@ -459,6 +470,16 @@ describe('AI が答える質問', () => {
     transit.transitPoint.mockRejectedValueOnce(new Error('つながらない'))
     useModel(says('1 路線だけの場所に住む人のうち、75 歳以上は 400 人です。'))
     expect((await ask('横浜駅のバスは日曜も来る？')).text).toContain('400 人')
+  })
+
+  it('表を出していないのに「下の表」と言えば、書き直させる。出していれば、そのまま', async () => {
+    const said = '地区ごとの数は、下の表をご覧ください。'
+    const better = 'いちばん多い地区は、グリーンハイツの 703 人です。'
+    const model = useModel(says(said), says(better))
+    expect((await ask('どこの話？')).text).toBe(better)
+    expect(model.doStreamCalls).toHaveLength(2)
+    useModel(looksUp({ show: 'districts' }), says(said))
+    expect((await ask('どこの話？')).text).toBe(said)
   })
 
   it('「分かりません」だけの答えは、書き直させる', async () => {
@@ -582,6 +603,16 @@ describe('「このまち」', () => {
     expect(system).toContain('（この場所のあるまち：静岡県島田市）')
     expect(system).toContain('「このまち」と、主語の無い質問は、静岡県島田市のこと。')
     expect(system).not.toContain('土佐清水市）')
+  })
+
+  it('「ここ」の数は、選んだ駅の値なら通し、まちの値なら書き直させる', async () => {
+    const here = 'ここに来るのは、平日に 1 路線です。'
+    const model = useModel(says(here))
+    expect((await ask('ここに来るバスは何路線？', ELSEWHERE)).text).toBe(here)
+    expect(model.doStreamCalls).toHaveLength(1)
+    useModel(says('ここには、平日に 2 路線が来ます。'), says(here))
+    expect((await ask('ここに来るバスは何路線？', ELSEWHERE)).text).toBe(here)
+    expect(JSON.stringify(received(1).messages.at(-1))).toContain('別の地区かまちの数です')
   })
 
   it('選んだ場所のあるまちが分からなければ、開いているまち（「この場所のあるまち」とは書かない）', async () => {

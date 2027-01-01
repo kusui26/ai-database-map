@@ -598,8 +598,20 @@ describe('日曜に来るか', () => {
     expect(kinds('山手循環は、日曜には来ません。')).toEqual([])
     expect(kinds('足摺線は、日曜に来ません。')).toEqual(['service'])
     expect(kinds('足摺線は、日曜も来ます。')).toEqual([])
-    // 時刻表の無い路線は、どちらとも言えないので止めない（数は無いので、言えば別の照合で止まる）
-    expect(kinds('西回りは、日曜も来ます。')).toEqual([])
+  })
+
+  it('時刻表の無い地区・路線と、値を渡していない地区は、どちらとも言えない', () => {
+    expect(kinds('西回りは、日曜も来ます。')).toEqual(['service'])
+    expect(kinds('西町は、日曜には来ません。')).toEqual(['service'])
+    expect(kinds('西回りが日曜に来るかどうかは、分かりません。')).toEqual([])
+    // 条件の言葉は、主張ではない
+    expect(kinds('中浜は、条件（日曜に 1 本も来ない）には合いません。')).toEqual([])
+    // はじめの 2 地区の値だけを渡したとき（名前は、まちの全部を知っている）
+    const some = ofTown(
+      TOWN.nameJa,
+      withNames(namesOfTown(TOWN), districtFacts(TOWN.districts.slice(0, 2))),
+    )
+    expect(kinds('松尾は、日曜も来ます。', { facts: some })).toEqual(['service'])
   })
 
   it('場所によって違う路線が来る地区を、1 つの路線だけが来ると言わない', () => {

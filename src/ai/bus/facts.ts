@@ -28,12 +28,14 @@ export type TownNames = {
   readonly operators: readonly string[]
 }
 
-/** だれの、来る路線の名前と数と、日曜に来るか（`mixed` は路線によって違う・`unknown` は時刻表が無い）。 */
+/** 日曜に来るか（`mixed` は路線によって違う・`unknown` は時刻表が無い）。 */
+export type Sunday = 'comes' | 'none' | 'mixed' | 'unknown'
+
+/** だれの、来る路線（名前の書き方と、日曜に来るか）と、全体で日曜に来るか。 */
 export type Service = {
   readonly of: 'district' | 'line' | 'town'
-  readonly linesJa: readonly string[]
-  readonly lineCount: number
-  readonly sunday: 'comes' | 'none' | 'mixed' | 'unknown'
+  readonly lines: readonly { readonly namesJa: readonly string[]; readonly sunday: Sunday }[]
+  readonly sunday: Sunday
 }
 
 /** 値の行 1 つ。 */
@@ -125,7 +127,7 @@ function arrivalsJa({ lines }: TransitDistrict): string {
 }
 
 /** 日曜に来るか（路線ごとの日曜の本数から）。 */
-function sundayOf(trips: readonly (number | null)[]): Service['sunday'] {
+function sundayOf(trips: readonly (number | null)[]): Sunday {
   const known = trips.flatMap((each) => (each === null ? [] : [each > 0]))
   if (known.length < trips.length) return known.includes(true) ? 'mixed' : 'unknown'
   if (known.every((comes) => comes)) return 'comes'
@@ -137,8 +139,14 @@ function serviceOf(
   of: Service['of'],
   lines: readonly (NamedLine & { readonly trips: { readonly sunday: number | null } })[],
 ): Service {
-  const sunday = sundayOf(lines.map(({ trips }) => trips.sunday))
-  return { of, linesJa: lineNames(lines), lineCount: lines.length, sunday }
+  return {
+    of,
+    lines: lines.map((line) => ({
+      namesJa: lineNames([line]),
+      sunday: sundayOf([line.trips.sunday]),
+    })),
+    sunday: sundayOf(lines.map(({ trips }) => trips.sunday)),
+  }
 }
 
 function districtFact(district: TransitDistrict): FactLine {
@@ -257,7 +265,7 @@ function tripFacts({ oneLine, zeroReason }: TransitMunicipality): FactLine[] {
   const { timed, noSunday } = trips
   const sunday =
     noSunday.people === 0 ? 'comes' : noSunday.people >= timed.people ? 'none' : 'mixed'
-  const service: Service = { of: 'town', linesJa: [], lineCount: 0, sunday }
+  const service: Service = { of: 'town', lines: [], sunday }
   return [general(trips.textJa), { ...general(trips.shortJa), service }]
 }
 
@@ -344,8 +352,8 @@ export function lineFacts(line: TransitLine): FactLine[] {
         `この路線だけが来る場所に住む人 ${peopleJa(people)}（うち 75 歳以上 ${over75.shareJa}）`,
       ),
       subjectJa: nameJa,
-      // 日曜に来るかは、路線の全体ではなく、この地区のことなので言えない。ほかの路線が来る所もあるかもしれない（路線の数は 1 と言えない）
-      service: { ...serviceOf('district', [line]), lineCount: 0, sunday: 'unknown' as const },
+      // この地区に来る路線の 1 つ（ほかの路線が来る所もあるかもしれない）。日曜に来るかも、路線の全体のことなので、地区のこととしては言えない
+      service: { ...serviceOf('district', [line]), sunday: 'unknown' as const },
     })),
   ]
 }

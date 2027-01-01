@@ -6,6 +6,7 @@
  * - 年のすぐあとの数は、その年の値か（「2050 年は 3,073 人」は、いまの値なので誤り）
  * - 「75 歳以上は」「洪水の…は」のすぐあとの数は、その値か（全部の人の数を 75 歳以上と言わない）
  * - 「日曜は」のあとの本数と割合は、日曜の値か（平日の 9 本を、日曜の本数と言わない）
+ * - 条件をつけた数（「平日 5 本以下の地区は 8 か所」）は、同じ条件の値か（まちの全部の 25 か所を、そう言わない）
  * - 分け方の数・全国の数は、そう言っているか
  */
 
@@ -44,6 +45,8 @@ type KnownNumber = {
   readonly measure: Measure
   /** どの曜日の値か（曜日の話でなければ空）。 */
   readonly days: readonly Day[]
+  /** 同じ文の中の条件（「5 本以下」）。 */
+  readonly bounds: readonly string[]
 }
 
 /** 昔の値（2010 年との比べ）と、先の値（推計）の始まり。ほかの年（時刻表を取った日・国の一覧表の日）は、いまの値の作り方。 */
@@ -60,6 +63,12 @@ const MEASURES: Readonly<Record<string, Measure>> = { 洪水: 'flood' }
 /** 文の、数より前の部分（その文のはじめから）。 */
 function clauseBefore(text: string, at: number): string {
   return text.slice(text.lastIndexOf('。', at - 1) + 1, at)
+}
+
+/** その文の終わり。 */
+function sentenceEnd(text: string, at: number): number {
+  const end = text.indexOf('。', at)
+  return end < 0 ? text.length : end
 }
 
 /** 種類の言葉のうち、数にいちばん近いもの。 */
@@ -93,6 +102,24 @@ function phraseBefore(
   return text.slice(Math.max(text.lastIndexOf('。', start - 1) + 1, ...ends), start)
 }
 
+/** 条件になる数の単位（「2 路線以上」「75 歳以上」は、分け方と年齢の名前で、条件ではない）。 */
+const CONDITION_UNITS: ReadonlySet<NumberToken['unit']> = new Set(['trips', 'percent', 'people'])
+
+/** 同じ文の中で、`until` より前に言っている条件（「平日 5 本以下」「50% 以上」）。 */
+function boundsIn(
+  text: string,
+  at: number,
+  until: number,
+  tokens: readonly NumberToken[],
+): string[] {
+  const from = text.lastIndexOf('。', at - 1) + 1
+  return tokens
+    .filter(({ bound, unit, start, end }) => {
+      return bound && CONDITION_UNITS.has(unit) && start >= from && end <= until
+    })
+    .map(({ value, unit }) => `${value} ${unit}`)
+}
+
 /** 値の行の数の曜日：すぐ前の言葉に無ければ、その文のはじめから見る（「条件（日曜に来ない）に合う地区に 5,022 人」）。 */
 function knownDays(line: string, token: NumberToken, tokens: readonly NumberToken[]): Day[] {
   const near = daysIn(phraseBefore(line, token, tokens))
@@ -116,6 +143,7 @@ function numbersOfFact(
       year: yearBefore(before),
       measure: measureBefore(before),
       days: knownDays(line, token, tokens),
+      bounds: boundsIn(line, token.start, sentenceEnd(line, token.start), tokens),
     }
   })
 }
@@ -219,6 +247,8 @@ type AskedNumber = {
   readonly around: readonly string[]
   /** 数のすぐ前に名前があり、その名前だけの話をしているとき、その名前。 */
   readonly owner: string | null
+  /** 同じ文の中で、数より前に言っている条件。 */
+  readonly bounds: readonly string[]
 }
 
 function ownerOf(token: NumberToken, text: string, mentions: readonly Mention[]): string | null {
@@ -231,11 +261,7 @@ function ownerOf(token: NumberToken, text: string, mentions: readonly Mention[])
 /** 数のある文と、1 つ前の文の範囲。 */
 function nearbyRange(at: number, text: string): { readonly from: number; readonly to: number } {
   const sentenceStart = text.lastIndexOf('。', at - 1) + 1
-  const next = text.indexOf('。', at)
-  return {
-    from: text.lastIndexOf('。', sentenceStart - 2) + 1,
-    to: next < 0 ? text.length : next,
-  }
+  return { from: text.lastIndexOf('。', sentenceStart - 2) + 1, to: sentenceEnd(text, at) }
 }
 
 function yearsIn(numbers: readonly NumberToken[]): number[] {
@@ -268,10 +294,21 @@ function measureFits({ before, after }: AskedNumber, { measure }: KnownNumber): 
   return measure === (word.startsWith('75') ? 'over75' : 'flood')
 }
 
-/** 曜日を言うべき数か：本数と割合。人の数は、「日曜に来ない所に住む人」と言ったときだけ（「日曜も来る中浜に 369 人」は、ふつうの人の数）。 */
+/**
+ * 曜日を言うべき数か：本数と割合。人と地区の数は、「日曜に来ない所に住む人」と言ったときだけ（「日曜も来る中浜に 369 人」は、ふつうの人の数）。
+ */
 function isOfDay({ token, phrase }: AskedNumber): boolean {
   if (token.unit === 'trips' || token.unit === 'percent') return true
-  return token.unit === 'people' && /来ない|来ません/.test(phrase)
+  return (token.unit === 'people' || token.unit === 'areas') && /来ない|来ません/.test(phrase)
+}
+
+/** 条件をつけた数なら、同じ条件の値か。地区を名指しした数は、その地区の値なので見ない。 */
+function conditionFits({ owner, bounds }: AskedNumber, known: KnownNumber): boolean {
+  return (
+    owner !== null ||
+    known.subjectJa !== null ||
+    bounds.every((each) => known.bounds.includes(each))
+  )
 }
 
 /** 言った曜日の値だけ。「平日も日曜も 9 本」なら、どちらの曜日にも 9 本が要る（日曜が 8 本なら、合う値は無い）。 */
@@ -295,6 +332,7 @@ function scopeFits({ nearby }: AskedNumber, { nationwide }: KnownNumber): boolea
 /** 単位が「だれの数か」を持つもの（年や距離には、持ち主が無い）。 */
 const OWNED_UNITS: ReadonlySet<NumberToken['unit']> = new Set([
   'people',
+  'areas',
   'percent',
   'share',
   'trips',
@@ -315,6 +353,7 @@ const NARROWS: readonly (readonly [Violation['kind'], Narrow])[] = [
   ['year', onlyIf(yearFits)],
   ['measure', onlyIf(measureFits)],
   ['day', keptByDay],
+  ['condition', onlyIf(conditionFits)],
   ['group', onlyIf(groupFits)],
   ['nationwide', onlyIf(scopeFits)],
 ]
@@ -364,7 +403,7 @@ type Reading = {
 
 /** 答えの中の数字 1 つに、まわりの言葉を添える。 */
 function askedNumber(token: NumberToken, reading: Reading): AskedNumber {
-  const { text, mentions, question } = reading
+  const { text, tokens, mentions, question } = reading
   const { from, to } = nearbyRange(token.start, text)
   const askedYears = yearsIn(numbersIn(question))
   return {
@@ -376,6 +415,7 @@ function askedNumber(token: NumberToken, reading: Reading): AskedNumber {
     years: [...yearsIn(numbersIn(text.slice(from, to))), ...askedYears],
     around: mentions.filter(({ start }) => start >= from && start < to).map((each) => each.nameJa),
     owner: ownerOf(token, text, mentions),
+    bounds: boundsIn(text, token.start, token.start, tokens),
   }
 }
 

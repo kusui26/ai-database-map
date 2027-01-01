@@ -122,6 +122,48 @@ describe('曜日と本数', () => {
   })
 })
 
+describe('条件をつけた数', () => {
+  const NARROWED: readonly FactLine[] = [
+    ...FACTS,
+    ...ofTown(
+      TOWN.nameJa,
+      withNames(
+        namesOfTown(TOWN),
+        generalFacts([
+          '高知県土佐清水市で、条件（平日の本数が片道 5 本以下）に合う地区は 1 か所あり、合わせて 703 人が住んでいます（バスが 1 路線だけの場所に住む人の 54%）。',
+        ]),
+      ),
+    ),
+  ]
+
+  it('その条件で数えた数なら通す', () => {
+    const answer =
+      '平日の本数が片道 5 本以下の地区は 1 か所あり、合わせて 703 人（54%）が住んでいます。'
+    expect(kinds(answer, { facts: NARROWED })).toEqual([])
+    // 条件の前に言った数は、条件なしの数
+    expect(
+      kinds('1 路線だけの地区は 6 地区あり、そのうち平日 5 本以下は 1 地区です。', {
+        facts: NARROWED,
+      }),
+    ).toEqual([])
+  })
+
+  it('条件なしの数を、条件に合う数のように言えば止める（調べていないときも）', () => {
+    for (const facts of [FACTS, NARROWED]) {
+      expect(kinds('平日 5 本以下の地区は 6 か所です。', { facts })).toEqual(['condition'])
+      expect(kinds('平日 5 本以下の地区に住む人は、1,303 人です。', { facts })).toEqual([
+        'condition',
+      ])
+    }
+    expect(kinds('日曜に 1 本も来ない地区は 6 か所です。')).toEqual(['day'])
+  })
+
+  it('地区を名指しした数は、その地区の値なので、条件を見ない', () => {
+    const answer = '平日 5 本以下の地区で人がいちばん多いのは、グリーンハイツの 703 人です。'
+    expect(kinds(answer)).toEqual([])
+  })
+})
+
 describe('増える・減るの向き', () => {
   it('数と逆の向きを止める', () => {
     const change = (words: string) =>

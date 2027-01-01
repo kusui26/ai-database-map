@@ -141,6 +141,8 @@ const FIX_JA: Readonly<Record<Violation['kind'], (detail: string) => string>> = 
   year: (detail) => `「${detail}」は、別の年の数です`,
   measure: (detail) => `「${detail}」は、別のもの（75 歳以上・洪水・全部の人）の数です`,
   day: (detail) => `「${detail}」は、別の曜日の数です`,
+  condition: (detail) =>
+    `「${detail}」は、その条件で数えた数ではありません。条件に合う数が渡した値に無ければ、条件なしの数だと言ってください`,
   trend: (detail) => `「${detail}」は、増える・減るの向きが、数と逆です`,
   leader: (detail) =>
     `${detail}と言っていますが、渡した値では違います。渡した値が「いちばん」と言っている地区だけを、そう言ってください`,

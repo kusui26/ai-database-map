@@ -302,6 +302,14 @@ describe('一覧の文', () => {
       'その地区は、足摺岬（121 人のうち 60 人・高知西南交通「窪津線」だけ・平日は片道 5 本）です。',
       'この地区は、場所によって来る路線が違うので、条件に合う路線の来る所の人だけを数えました。',
     ])
+    // 外した所に人がほとんどいなくて、表に出る数が同じなら、断らない
+    const almost = rowOf({
+      districts: [
+        district('中浜', KUBOTSU, { people: 368.7 }),
+        district('中浜', ASHIZURI, { people: 0.1 }),
+      ],
+    })
+    expect(districtListOf(almost, { maxTrips: 5 }).districts[0]?.wholePeople).toBeNull()
     // 絞っていない・地区の全部が合うなら、断らない
     for (const query of [{}, { sunday: 'some' as const }, { minPeople: 100 }]) {
       const { districts, summaryJa } = listOf(query)

@@ -54,6 +54,8 @@ WAIT_MS = 30_000
 TOSA, SHIMADA, KOHOKU = "39209", "22209", "14109"
 #: 1 路線だけの場所が無いまちと、時刻表の公開されていないまち。
 SHINJUKU, TOTSUKAWA = "13104", "29449"
+# 場所によって違う路線が来る地区（中津川）の一部だけが、日曜に来ないまち・地区の多いまち
+NAKATSUGAWA, FUJIEDA = "21206", "22214"
 QUESTION = ("駅は遠く、バスは 1 路線だけ。", "そこに、何人が暮らしている？")
 CARD = 'aside[aria-label^="バスが 1 路線だけの場所"]'
 SEARCH = "市区町村の名前"
@@ -883,6 +885,8 @@ def chatting(browser: Browser) -> None:
     page.wait_for_timeout(2_500)
     near = colors(page, CELLS, (0.32, 0.08, 0.68, 0.94))
     check("開いていないまちの地区を聞くと、まちを開いてから、その地区へ寄る（まちの全体で止まらない）", opened and near["one"] > 60_000, f"{page.url} {near}")
+    ask(page, "東町は、2050 年にはどうなる？")
+    check("開いているまちの地区の名前は、よその似た名前のまち（熊本県玉東町）にしない", "静岡県島田市の東町で、" in last_answer(page).inner_text() and params(page) == {"m": SHIMADA}, f"{page.url} {last_answer(page).inner_text()[:80]}")
     chat_of(page).get_by_role("button", name="地図をリセット").click()
     check("地図をリセットすると、全国に戻る。まちのことを聞く候補は出さない", wait_until(page, lambda: params(page) == {}) and wait_until(page, lambda: chips(page) == [ASK_NATION, ASK_NATION_SUNDAY, ASK_METHOD]), f"{page.url} {chips(page)}")
     press(page, ASK_NATION)
@@ -898,6 +902,15 @@ def chatting(browser: Browser) -> None:
     wait_until(page, lambda: params(page) == {})
     chat_of(page).get_by_role("button", name="会話をクリア").click()
     check("会話をクリアすると、全国の最初の画面", chat_of(page).locator(BUS_FIRST).locator("li button").all_inner_texts() == [ASK_NATION, ASK_NATION_SUNDAY, ASK_METHOD])
+    partly = open_town(page, NAKATSUGAWA)
+    page.get_by_role("button", name=CHAT).click()
+    chat_of(page).locator(BUS_FIRST).wait_for(timeout=WAIT_MS)
+    ask(page, "このまちで、日曜に 1 本も来ない地区は？")
+    chat_of(page).get_by_role("button", name=re.compile("地区を見る")).last.click()
+    whole = {each["nameJa"]: each["people"] for each in partly["districts"]}
+    some = [each for each in api(f"/api/transit/municipalities/{NAKATSUGAWA}/districts?sunday=none")["districts"] if each["wholePeople"] is not None]
+    under = [row[0] for row in chat_rows(page) if len(row) == 1]
+    check("地区の一部だけが条件に合う行は、札の一覧と同じ、地区の全部の人の数も書く", len(some) > 0 and under == [f"地区の {whole[each['nameJa']]:,} 人のうち、条件に合う路線の来る所の人だけ" for each in some] and spilling(page) == [], str(under))
     for code, example, questions in ((SHINJUKU, "島田市で、日曜に来ない地区は？", [ASK_LIST, ASK_METHOD, ASK_NATION]), (TOTSUKAWA, "75 歳以上が半分以上の地区だけで、候補の一覧を作って", [ASK_LIST, ASK_DRAFT, ASK_FUTURE])):
         name = open_town(page, code)["nameJa"]
         page.get_by_role("button", name=CHAT).click()
@@ -937,6 +950,19 @@ def chat_origins(browser: Browser) -> None:
     opened = wait_until(page, lambda: params(page) == {"m": SHIMADA})
     page.wait_for_timeout(800)
     check("AI の答えが、まちを開く操作を何度送っても、積む履歴は 1 つ", opened and page.evaluate("history.length") == length + 1, f"{page.url} {page.evaluate('history.length') - length}")
+    top = api(f"/api/transit/municipalities/{FUJIEDA}/districts?limit=5")
+    table = {"type": "busDistricts", "title": "藤枝市：候補の一覧（下書き）", "draft": True, "code": FUJIEDA, "nameJa": "藤枝市", "conditionsJa": None, "orderJa": top["orderJa"], "countJa": f"{top['total']} 地区のうち、{top['orderJa']}に 5 地区・{top['shown']['peopleJa']}", "total": top["total"], "listed": 5, "rows": [{"nameJa": each["nameJa"], "people": each["people"], "over75Ja": each["over75"]["shareJa"], "areaKm2": each["areaKm2"], "linesJa": [line["nameJa"] for line in each["lines"]], "weekdayTripsJa": each["weekdayTripsJa"], "reasonJa": each["reasonJa"], "partlyJa": None, "lon": each["lon"], "lat": each["lat"]} for each in top["districts"]], "notesJa": [], "queryString": "?limit=5"}
+    context.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
+    replies.append(stream({"type": "data-map", "id": "map", "data": {"messages": [], "mapActions": [], "panels": [table]}}, {"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "5 地区の下書き"}, {"type": "text-end", "id": "a"}, {"type": "data-origin", "id": "origin", "data": "read"}))
+    box.fill("人の多い順に 5 地区だけで、候補の一覧を作って")
+    box.press("Enter")
+    wait_until(page, lambda: chat_of(page).get_by_text("5 地区の下書き").count() == 1)
+    answer = last_answer(page)
+    answer.get_by_role("button", name="コピー").click()
+    wait_until(page, lambda: answer.get_by_role("button", name="コピーしました").count() == 1)
+    copied = page.evaluate("navigator.clipboard.readText()").split("\n")
+    rows_of_file = list(csv.reader(io.StringIO(urllib.request.urlopen(f"{BASE}{answer.get_by_role('link', name='CSV').get_attribute('href')}").read().decode("utf-8-sig"))))
+    check("「5 地区だけ」の下書き：見出し・コピー・CSV のどれも、全部のうちの 5 地区だと分かる", table["countJa"] in answer.inner_text() and copied[-1] == f"（{top['total']} 地区のうち、人の多い順に 5 地区）" and len(rows_of_file) == 6 and rows_of_file[1][-1].startswith(f"{top['total']} 地区のうち、人の多い順に 5 地区。") and "CSV にあります" not in answer.inner_text(), f"{copied[-1]} {len(rows_of_file)}")
     failed = "バスのデータを読めませんでした。少し時間をおいて再度お試しください。"
     replies.append(stream({"type": "error", "errorText": failed}))
     box.fill("質問")
@@ -965,8 +991,37 @@ def opening(*codes: str) -> dict[str, Any]:
     return {"type": "data-map", "id": "map", "data": {"messages": [], "mapActions": [{"type": "showMunicipality", "code": code, "districtJa": None} for code in codes], "panels": []}}
 
 
+def leave_while_waiting(browser: Browser) -> None:
+    """答えを待つあいだに、別のまち・全国へ移る（移った先にいて、履歴も壊れない）。"""
+    done = stream({"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "島田市では…"}, {"type": "text-end", "id": "a"}, opening(SHIMADA), {"type": "data-origin", "id": "origin", "data": "ai"})
+    for name, first, goal in (("答えを待つあいだに別のまちへ移ったら、届いた答えで引き戻さない", stream(), {"m": KOHOKU}), ("表が先に届いていても、移った先の履歴を上書きしない", stream(opening(SHIMADA)), {"m": KOHOKU}), ("全国へ戻っていても、引き戻さない", stream(), {})):
+        context, page, errors = open_context(browser, WIDE)
+        open_town(page, SHIMADA)
+        page.get_by_role("button", name=CHAT).click()
+        chat_of(page).locator(BUS_FIRST).wait_for(timeout=WAIT_MS)
+        page.evaluate(SLOW_ANSWER, [first.replace('data: {"type": "finish"}\n\n', "").replace("data: [DONE]\n\n", ""), done.replace('data: {"type": "start"}\n\n', ""), 4_000])
+        box = chat_of(page).get_by_label("チャット入力")
+        box.fill("このまちはどう？")
+        box.press("Enter")
+        if goal == {}:
+            chat_of(page).get_by_role("button", name="地図をリセット").click()
+        else:
+            header = page.get_by_placeholder(HEADER_SEARCH)
+            header.fill("港北区")
+            page.get_by_role("option").filter(has_text="港北区").first.click()
+        moved = wait_until(page, lambda goal=goal: params(page) == goal, 3)
+        wait_until(page, lambda: chat_of(page).get_by_text("島田市では…").count() == 1, 10)
+        page.wait_for_timeout(700)
+        check(name, moved and params(page) == goal, f"{moved} {page.url}")
+        page.go_back()
+        check("戻ると、はじめのまち（移った先が、履歴から消えない）", wait_until(page, lambda: params(page) == {"m": SHIMADA}, 3), page.url)
+        check("画面のエラーなし", errors == [], str(errors[:3]))
+        context.close()
+
+
 def chat_slowly(browser: Browser) -> None:
     print("== チャット（答えが少しずつ届くとき）")
+    leave_while_waiting(browser)
     for name, back in (("2 つのまちを比べる答えは、あとのまちを開き、積む履歴は 1 つ", False), ("答えの途中で「戻る」を押したら、そのあと届いた操作で、戻った先を上書きしない", True)):
         context, page, errors = open_context(browser, WIDE)
         page.goto(f"{BASE}/bus")

@@ -50,11 +50,15 @@ function totalOf(rows: Rows, districts: readonly TransitDistrict[], name: Summed
     .reduce((sum, each) => sum + each[name], 0)
 }
 
-/** 地区の全部の人：条件に合う路線の来る所だけを数えた（行の一部だけが残った）地区なら、その数。全部を数えていれば null。 */
-function wholePeopleOf(all: Rows, kept: Rows, nameJa: string): number | null {
-  const [whole, some] = [all, kept].map((rows) => rows.filter((each) => each.district === nameJa))
-  if (whole === undefined || whole.length === some?.length) return null
-  return Math.round(whole.reduce((sum, { people }) => sum + people, 0))
+/**
+ * 地区の全部の人：条件に合う路線の来る所だけを数えた（行の一部だけが残った）地区なら、その数。全部を数えていれば null（外した所に人が
+ * ほとんどいなくて、表に出る数が同じときも）。
+ */
+function wholePeopleOf(all: Rows, { nameJa, people: counted }: TransitDistrict): number | null {
+  const whole = all
+    .filter(({ district }) => district === nameJa)
+    .reduce((sum, { people }) => sum + people, 0)
+  return Math.round(whole) === counted ? null : Math.round(whole)
 }
 
 /** 条件に合う地区（並べた順）。 */
@@ -66,7 +70,7 @@ function matchingOf(
   const matching = districtsOf(kept, row.lines).filter((each) => districtMatches(each, query))
   return districtsInOrder(matching, query.order ?? 'people').map((each) => ({
     ...each,
-    wholePeople: wholePeopleOf(row.districts, kept, each.nameJa),
+    wholePeople: wholePeopleOf(row.districts, each),
   }))
 }
 

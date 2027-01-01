@@ -160,12 +160,11 @@ function isSameAnswer(a: BusAnswer, b: BusAnswer): boolean {
   return a.effect.code === b.effect.code && a.sentencesJa.join('') === b.sentencesJa.join('')
 }
 
-/** AI に聞いて、書いた文を照らす。合わなければ 1 回だけ書き直させる。 */
-async function askModel(scene: Scene): Promise<Settled> {
+/** AI への頼み方。道具が作った答えは `answers` に足し、表は、できたところで画面に出す。 */
+async function speakInputOf(scene: Scene, answers: BusAnswer[]): Promise<SpeakInput> {
   const { writer, turn, context, asker, language, startedAt } = scene
-  const answers: BusAnswer[] = []
   const places = await placesAsked(turn.question)
-  const input: SpeakInput = {
+  return {
     system: busSystemPrompt({ ...context, language }),
     messages: turn.messages,
     tools: createBusTools(asker, language, (answer) => {
@@ -180,6 +179,12 @@ async function askModel(scene: Scene): Promise<Settled> {
       language === 'ja' && !WRITING.test(turn.question) && isSettledBy(answers, places),
     show: (chunk) => writer.write(chunk),
   }
+}
+
+/** AI に聞いて、書いた文を照らす。合わなければ 1 回だけ書き直させる。 */
+async function askModel(scene: Scene): Promise<Settled> {
+  const answers: BusAnswer[] = []
+  const input = await speakInputOf(scene, answers)
   const spoken = await speak(input)
   record(scene, spoken)
   if (input.isSettled()) return fromServer('final', { answers, origin: 'read' }, scene)

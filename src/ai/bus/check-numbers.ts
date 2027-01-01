@@ -362,27 +362,30 @@ function namesAround(reading: Reading, from: number, to: number): string[] {
 /** まちの名前を伏せた形。終わりの「市」などは残す（「◯◯市の 75 歳以上は」を、まち全体の話と読むため）。 */
 const TOWN_MARK = (name: string): string => `${'□'.repeat(name.length - 1)}${name.slice(-1)}`
 
+/** まちの名前を伏せる。 */
+function withoutTownNames(words: string, names: readonly string[]): string {
+  return names.reduce((rest, name) => rest.replaceAll(name, TOWN_MARK(name)), words)
+}
+
 /** 答えの中の数字 1 つに、まわりの言葉を添える。 */
 function askedNumber(token: NumberToken, reading: Reading): AskedNumber {
   const { text, tokens, mentions, question, towns, ownTown } = reading
   const { from, to } = nearbyRange(token.start, text)
   const sentence = text.slice(sentenceStart(text, token.start), to)
-  const ownTowns = [...towns, ...(ownTown === null ? [] : [ownTown])]
-  const hideTowns = (words: string): string =>
-    ownTowns.reduce((rest, name) => rest.replaceAll(name, TOWN_MARK(name)), words)
+  const townNames = [...towns, ...(ownTown === null ? [] : [ownTown])]
   const askedYears = yearsIn(numbersIn(question))
   const owner = ownerOf(token, text, mentions)
   return {
     token,
-    before: hideTowns(clauseBefore(text, token.start)),
+    before: withoutTownNames(clauseBefore(text, token.start), townNames),
     after: text.slice(token.end),
     phrase: dayPhrase(reading, token),
-    nearby: hideTowns(`${text.slice(from, to)}\n${question}`),
+    nearby: withoutTownNames(`${text.slice(from, to)}\n${question}`, townNames),
     years: [...yearsIn(numbersIn(text.slice(from, to))), ...askedYears],
     around: namesAround(reading, from, to),
     owner,
     isOwnedByTown: owner !== null && towns.includes(owner),
-    namesTown: ownTowns.some((name) => sentence.includes(name)),
+    namesTown: townNames.some((name) => sentence.includes(name)),
     bounds: boundsIn(text, token.start, token.start, tokens),
   }
 }

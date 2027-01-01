@@ -55,6 +55,7 @@ const OWNED_UNITS: ReadonlySet<NumberToken['unit']> = new Set([
   'percent',
   'share',
   'trips',
+  'lines',
   'km2',
 ])
 

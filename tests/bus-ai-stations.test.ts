@@ -110,5 +110,8 @@ describe('駅から歩いて行けるバス停の値', () => {
     expect(kinds('横浜駅から歩いて行けるバス停には、平日に 25 路線が来ます。')).toEqual([])
     expect(kinds('大宮駅から歩いて行けるバス停には、平日に 3 路線が来ます。')).toEqual([])
     expect(kinds('大宮駅から歩いて行けるバス停には、平日に 99 路線が来ます。')).toEqual(['number'])
+    expect(kinds('大宮駅から歩いて行けるバス停には、平日に 25 路線が来ます。')).toEqual(['subject'])
+    expect(kinds('横浜駅は 25 路線、大宮駅は 3 路線です。')).toEqual([])
+    expect(kinds('横浜駅は 3 路線、大宮駅は 25 路線です。')).toEqual(['subject', 'subject'])
   })
 })

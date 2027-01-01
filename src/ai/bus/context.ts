@@ -90,9 +90,9 @@ async function spotPlace(
   }
 }
 
-/** 質問に名前の出てくる駅の値（駅を比べるとき取り違えないように、どの駅の値かを付ける）。 */
+/** 質問に名前の出てくる駅の値（駅を比べるとき取り違えないように、どの駅の値かを付ける）。読めない駅は、無いものとして答える。 */
 async function stationPlaces(stations: readonly BusSpot[]): Promise<BusPlace[]> {
-  const places = await Promise.all(stations.map((each) => spotPlace(each)))
+  const places = await Promise.all(stations.map((each) => spotPlace(each).catch(() => null)))
   return places.flatMap((found, index) => {
     const name = stations[index]?.nameJa
     return found === null || name === undefined

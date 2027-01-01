@@ -51,6 +51,7 @@ const queries = vi.hoisted(() => ({
   stationCatalog: vi.fn(),
   stationByGrp: vi.fn(),
   nearestStations: vi.fn(),
+  searchStations: vi.fn(),
 }))
 vi.mock('@/db/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/db/queries')>()
@@ -235,6 +236,7 @@ beforeEach(() => {
   queries.stationCatalog.mockResolvedValue([...AREA_STATIONS])
   queries.stationByGrp.mockResolvedValue(null)
   queries.nearestStations.mockResolvedValue([])
+  queries.searchStations.mockResolvedValue([])
   vi.spyOn(console, 'info').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -435,6 +437,19 @@ describe('AI が答える質問', () => {
       await ask(question)
       expect(received().system.includes(title), question).toBe(shown)
     }
+  })
+
+  it('駅の名前で聞かれたら、その駅の値を渡し、まち全体の手本は付けない', async () => {
+    queries.searchStations.mockResolvedValue([{ stationName: '横浜', lon: 139.62, lat: 35.46 }])
+    transit.transitPoint.mockResolvedValueOnce(pointRow())
+    useModel(says('横浜駅には、日曜もバスが来る路線があります。'))
+    await ask('横浜駅のバスは日曜も来る？')
+    expect(received().system).toContain('# わかっていること（横浜駅')
+    expect(received().system).not.toContain('# この質問への答え')
+    // 駅の値を読めなくても、答えは止めない
+    transit.transitPoint.mockRejectedValueOnce(new Error('つながらない'))
+    useModel(says('1 路線だけの場所に住む人のうち、75 歳以上は 400 人です。'))
+    expect((await ask('横浜駅のバスは日曜も来る？')).text).toContain('400 人')
   })
 
   it('「分かりません」だけの答えは、書き直させる', async () => {

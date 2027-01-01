@@ -93,6 +93,8 @@ describe('質問の言葉から、手本を選ぶ', () => {
     '総合学習で使いたい！生徒にわかりやすく説明して',
     '免許ないんだけどさ、駅から遠くてバス1本の所に住んでる人ってどのくらいいる？割合で',
     '人の多い地区はどこ？',
+    'この市でいちばん人の多い地区は？',
+    '車がないと大丈夫じゃない地区の一覧を作って',
   ])('「%s」には、手本を付けない', (question) => expect(hints(question).linesJa).toEqual([]))
 
   it('地区・路線・選んだ場所のことなら、まち全体の手本は付けない（調べて答える）', () => {
@@ -205,8 +207,21 @@ describe('まちの様子に合わせる', () => {
       text('何人に1人？', sceneOf({ byClass: { ...byClass, one }, oneByYear: years(one, one / 3) }))
     expect(shareOf(people * 0.25)).toContain('人口の 25%、およそ 4 人に 1 人です。')
     expect(shareOf(people * 0.95)).toContain('土佐清水市では人口の 95% です。')
+    expect(shareOf(people * 0.97)).toContain('土佐清水市では人口の 97% です。')
     expect(shareOf(people * 0.55)).toContain('土佐清水市では人口の 55% です。')
     expect(shareOf(people * 0.002)).toContain('土佐清水市では人口の 1% 未満です。')
+  })
+
+  it('1 路線だけの場所が無いまちでは、「何人に 1 人」を、全国のことだけで答える', () => {
+    const none = sceneOf({ zero: 'served', districts: [], oneTimed: 0, oneByYear: years(0, 0) })
+    expect(text('何人に1人？', none)).not.toContain('土佐清水市')
+    expect(text('何人に1人？', none)).toContain('全国では人口の 9%')
+  })
+
+  it('日曜に来ない所のことと、バス停の見つからない所のことを、混ぜない', () => {
+    const sunday = text('日曜にバスが来ない所は何人？')
+    expect(sunday).toContain('日曜に 1 本も来ない所に住む人は')
+    expect(sunday).not.toContain('バス停が見つからない場所に住む人は')
   })
 
   it('路線の名前の例には、番号ではなく名前のある路線を出す', () => {

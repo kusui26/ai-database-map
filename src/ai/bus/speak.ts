@@ -177,8 +177,9 @@ const FIX_JA: Readonly<Record<Violation['kind'], (detail: string) => string>> = 
   nationwide: (detail) =>
     `「${detail}」は、全国の数です。開いているまちのことを聞かれているので、そのまちの数で答えてください（全国のことなら「全国で」「in Japan」と言う）`,
   glitch: (detail) => `「${detail}」のあたりの日本語がおかしいです`,
-  long: () =>
-    '地区か路線を並べすぎています。大事な 3 つだけを言い、残りは表（コピーと CSV で取れる）にあると伝えてください',
+  long: () => '並べすぎています。聞かれたことに合う、大事な 3 つまでだけを言ってください',
+  panel: (detail) =>
+    `「${detail}」と言っていますが、表も図も出ていません。表や図のことは言わないでください`,
   language: (detail) => (detail === 'en' ? 'Answer in English' : '日本語で答えてください'),
 }
 

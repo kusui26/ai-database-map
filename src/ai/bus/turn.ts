@@ -153,11 +153,22 @@ function isSameAnswer(a: BusAnswer, b: BusAnswer): boolean {
   return a.effect.code === b.effect.code && a.sentencesJa.join('') === b.sentencesJa.join('')
 }
 
-/** 下書きを頼まれていないのに、AI が下書きを作ったか（「デマンドを入れるなら、どの地区から？」）。表だけ使い、答えは AI に書かせる。 */
+/** 下書きを頼む言葉と、どの地区かを聞く言葉。 */
 const ASKS_DRAFT = /下書き|たたき台|候補|リスト|一覧|作って|作成|まとめ|届け|提出|調査/
-function isUnaskedDraft(question: string, answers: readonly BusAnswer[]): boolean {
-  const isList = answers.at(-1)?.effect.panel?.type === 'busDistricts'
-  return isList && !ASKS_DRAFT.test(question.normalize('NFKC'))
+const ASKS_DISTRICT =
+  /(?:どの|どこの|減る|少ない|多い)[^。]{0,4}(?:地区|集落|所|ところ)|地区(?:を|は)/
+
+/**
+ * サーバの文が、聞かれたことの答えになっていないか：下書きを頼まれていないのに下書き（「デマンドを入れるなら、どの地区から？」）・地区を
+ * 聞かれているのに、まち全体の先の数（「いちばん減る地区は？」）。表と図だけ使い、答えは AI に書かせる。
+ */
+function isUnasked(question: string, answers: readonly BusAnswer[]): boolean {
+  const text = question.normalize('NFKC')
+  const type = answers.at(-1)?.effect.panel?.type
+  return (
+    (type === 'busDistricts' && !ASKS_DRAFT.test(text)) ||
+    (type === 'trendChart' && ASKS_DISTRICT.test(text))
+  )
 }
 
 /** 全国のことか、ほかとくらべる話。 */
@@ -190,7 +201,7 @@ async function speakInputOf(scene: Scene, answers: BusAnswer[]): Promise<SpeakIn
     isSettled: () =>
       language === 'ja' &&
       !WRITING.test(turn.question) &&
-      !isUnaskedDraft(turn.question, answers) &&
+      !isUnasked(turn.question, answers) &&
       isSettledBy(answers, places),
     show: (chunk) => writer.write(chunk),
   }
@@ -218,8 +229,9 @@ async function checkedAnswer(
 ): Promise<Settled> {
   const { turn, context, language } = scene
   const facts = factsSeen(context, answers)
+  const hasPanel = answers.some(({ effect }) => effect.panel !== null)
   const check = (answer: string) =>
-    checkAnswer({ answer, question: turn.question, facts, language })
+    checkAnswer({ answer, question: turn.question, facts, language, hasPanel })
   const violations = check(spoken.text)
   if (violations.length === 0) {
     return { text: spoken.text, origin: 'ai', answers, how: 'ai', violations }

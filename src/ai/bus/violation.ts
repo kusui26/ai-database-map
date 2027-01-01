@@ -12,6 +12,8 @@ export type CheckInput = {
   readonly question: string
   readonly facts: readonly FactLine[]
   readonly language: AnswerLanguage
+  /** 答えの下に、表か図を出すか（分からなければ省く）。 */
+  readonly hasPanel?: boolean
 }
 
 /** 合わなかったこと。`kind` は記録に、`detail` は何が合わなかったかに使う。 */
@@ -54,8 +56,10 @@ export type Violation = {
     | 'official'
     /** 渡していない路線の名前。 */
     | 'name'
-    /** 地区の並べすぎ。 */
+    /** 地区の並べすぎ・「・」でつないだ長い列挙。 */
     | 'long'
+    /** 出していない表や図のことを言う。 */
+    | 'panel'
     /** 日本語の書き損じ。 */
     | 'glitch'
     /** 質問と違う言語。 */

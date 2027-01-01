@@ -20,6 +20,7 @@ import {
   islandJa,
   livingHereJa,
   MERGED_JA,
+  myPlaceJa,
   noStopJa,
   oneInJa,
   rankingJa,
@@ -77,7 +78,7 @@ const TOPICS: readonly Topic[] = [
     linesJa: () => METHOD_ANSWER_JA,
   },
   {
-    asks: /乗って(?:い)?る(?:人|の)|利用者|乗客|乗降|(?:何人|人数|どのくらいの人|どれくらいの人)[^。]{0,14}(?:乗|使|利用)|(?:乗|使|利用)[^。]{0,10}(?:何人|人数)|ridership|passengers?|riders?\b|how many[^.?]{0,24}(?:ride|use|take)/i,
+    asks: /乗って(?:い)?る(?:人|の)|利用者(?!さん)|乗客|乗降|(?:何人|人数|どのくらいの人|どれくらいの人)[^。]{0,14}(?:乗|使|利用)|(?:乗|使|利用)[^。]{0,10}(?:何人|人数)|ridership|passengers?|riders?\b|how many[^.?]{0,24}(?:ride|use|take)/i,
     isWhole: true,
     isUnknown: true,
     linesJa: (scene) => [
@@ -131,7 +132,7 @@ const TOPICS: readonly Topic[] = [
     linesJa: () => UNLISTED_JA,
   },
   {
-    asks: /バス(?:停)?(?:に|が|は|も|の)?(?:乗れない|来ない|こない|無い|ない|見つからない)(?:所|ところ|とこ|場所|地域|地区|人|エリア)|(?:500 ?m|500メートル) ?(?:以上|より)|no bus stop/i,
+    asks: /バス(?:停)?(?:に|が|は|も|の)?(?:乗れない|来ない|こない|無い|ない|見つからない)(?:所|ところ|とこ|場所|地域|地区|人|エリア)|バス停(?:が|から|まで)?[^。]{0,6}(?:遠い|遠く|離れ)|(?:500 ?m|500メートル) ?(?:以上|より)|no bus stop/i,
     unless: /日曜|土曜|土日|交通空白/,
     linesJa: noStopJa,
   },
@@ -140,6 +141,17 @@ const TOPICS: readonly Topic[] = [
     unless: /候補|一覧|以上|以下/,
     isUnknown: true,
     linesJa: carlessJa,
+  },
+  {
+    asks: /(?:わし|わたし|私|俺|僕|うち|自分|自宅|実家|母|父|祖母|祖父|親)(?:の|が)?(?:住んで|家|近所|周り|まわり|周辺|近く|地区|あたり)|家の(?:近所|周り|まわり|周辺|近く)|(?:アパート|マンション|団地|建物|職場)(?:の)?(?:周辺|周り|まわり|近く)/,
+    wholeTown: true,
+    linesJa: myPlaceJa,
+  },
+  {
+    asks: /駅[^。]{0,10}(?:人口|地価|マンション|家賃|乗降|売上)/,
+    linesJa: () => [
+      '駅のまわりの人口や地価は、ふだんの地図で、バスのことと分けて聞くと分かります（「渋谷駅のまわりの人口は？」のように）。',
+    ],
   },
   {
     asks: /オレンジ|(?<!景|々)色(?!々)|塗|水色|グレー|(?:青|赤)(?:い|く|の|っぽ)|orange|colou?r|\bblue\b|\bgr[ae]y\b/i,

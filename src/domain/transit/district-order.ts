@@ -9,10 +9,12 @@ import { type DistrictOrder, type TransitDistrict } from '@/shared/transit'
 /** 並べ方の言い方（表の見出しと、並べ替えのボタン・AI の答え）。 */
 export const DISTRICT_ORDER_LABELS_JA: Readonly<Record<DistrictOrder, string>> = {
   people: '人の多い順',
+  fewPeople: '人の少ない順',
   over75: '75 歳以上の割合の高い順',
   trips: '平日の本数の少ない順',
   mostTrips: '平日の本数の多い順',
   future: '2050 年の推計の多い順',
+  decline: '2050 年までに減る人の多い順',
   flood: '洪水の浸水想定区域に住む人の多い順',
 }
 
@@ -40,13 +42,20 @@ function byTrips(sign: 1 | -1): (a: TransitDistrict, b: TransitDistrict) => numb
   }
 }
 
+/** 2050 年までに減る人（増えるなら負）。 */
+export function declineOf({ people, people2050 }: TransitDistrict): number {
+  return people - people2050
+}
+
 const COMPARE: Readonly<Record<DistrictOrder, (a: TransitDistrict, b: TransitDistrict) => number>> =
   {
     people: (a, b) => b.people - a.people,
+    fewPeople: (a, b) => a.people - b.people,
     over75: (a, b) => b.over75.share - a.over75.share,
     trips: byTrips(1),
     mostTrips: byTrips(-1),
     future: (a, b) => b.people2050 - a.people2050,
+    decline: (a, b) => declineOf(b) - declineOf(a),
     flood: (a, b) => b.flood - a.flood,
   }
 

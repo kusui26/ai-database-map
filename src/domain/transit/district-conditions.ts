@@ -33,8 +33,8 @@ export function districtNamed(nameJa: string, part: string): boolean {
 }
 
 /** 本数か日曜で絞っているか（時刻表が要る）。 */
-function needsTimetable({ maxTrips, sunday }: DistrictConditions): boolean {
-  return maxTrips !== undefined || sunday !== undefined
+function needsTimetable({ maxTrips, minTrips, sunday }: DistrictConditions): boolean {
+  return maxTrips !== undefined || minTrips !== undefined || sunday !== undefined
 }
 
 /** 本数と日曜の条件に合うか。時刻表が無くて比べられなければ null。 */
@@ -42,9 +42,9 @@ export function tripsMatch(row: Row, conditions: DistrictConditions): boolean | 
   if (!needsTimetable(conditions)) return true
   const { weekday, sunday } = row
   if (weekday === null || sunday === null) return null
-  const few = conditions.maxTrips === undefined || weekday <= conditions.maxTrips
-  const asked = conditions.sunday
-  return few && (asked === undefined || (asked === 'none') === (sunday === 0))
+  const { maxTrips = Infinity, minTrips = 0, sunday: asked } = conditions
+  const isWithin = weekday <= maxTrips && weekday >= minTrips
+  return isWithin && (asked === undefined || (asked === 'none') === (sunday === 0))
 }
 
 /** 足したあとの地区の条件に合うか。 */
@@ -52,30 +52,49 @@ export function districtMatches(
   { nameJa, people, over75, people2050, flood }: TransitDistrict,
   conditions: DistrictConditions,
 ): boolean {
-  const { districts, minPeople, minOver75, maxFuture } = conditions
+  const { districts, minPeople, maxPeople, minOver75, maxFuture } = conditions
   return (
     (districts === undefined || districts.some((part) => districtNamed(nameJa, part))) &&
     people >= (minPeople ?? 0) &&
+    people <= (maxPeople ?? Infinity) &&
     Math.round(over75.share * PERCENT) >= (minOver75 ?? 0) &&
     people2050 <= (maxFuture ?? Infinity) &&
     (conditions.flood !== true || flood > 0)
   )
 }
 
-/** 条件の言い方（1 つずつ）。 */
-function wordsOf(conditions: DistrictConditions): string[] {
-  const { districts, line, minPeople, maxTrips, minOver75, maxFuture, sunday, flood } = conditions
+/** 数の条件の言い方。言われていなければ空。 */
+function boundJa(value: number | undefined, words: (count: string) => string): string[] {
+  return value === undefined ? [] : [words(formatNumber(value, 'int'))]
+}
+
+/** 本数の条件の言い方（「平日の本数が片道 5 本以下」）。 */
+function tripsJa(trips: number | undefined, bound: '以下' | '以上'): string[] {
+  return trips === undefined ? [] : [`平日の本数が片道 ${tripCount(trips)} 本${bound}`]
+}
+
+/** 名前の条件の言い方。 */
+function namesJa({ districts, line }: DistrictConditions): string[] {
   return [
     ...(districts === undefined
       ? []
       : [`地区の名前が${districts.map((each) => `「${each}」`).join('')}`]),
     ...(line === undefined ? [] : [`「${line}」が来る`]),
-    ...(minPeople === undefined ? [] : [`${formatNumber(minPeople, 'int')} 人以上が住む`]),
-    ...(maxTrips === undefined ? [] : [`平日の本数が片道 ${tripCount(maxTrips)} 本以下`]),
+  ]
+}
+
+/** 条件の言い方（1 つずつ）。 */
+function wordsOf(conditions: DistrictConditions): string[] {
+  const { minPeople, maxPeople, maxTrips, minTrips, minOver75, maxFuture } = conditions
+  const { sunday, flood } = conditions
+  return [
+    ...namesJa(conditions),
+    ...boundJa(minPeople, (count) => `${count} 人以上が住む`),
+    ...boundJa(maxPeople, (count) => `${count} 人以下が住む`),
+    ...tripsJa(maxTrips, '以下'),
+    ...tripsJa(minTrips, '以上'),
     ...(minOver75 === undefined ? [] : [`75 歳以上が ${minOver75}% 以上`]),
-    ...(maxFuture === undefined
-      ? []
-      : [`2050 年の推計が ${formatNumber(maxFuture, 'int')} 人以下`]),
+    ...boundJa(maxFuture, (count) => `2050 年の推計が ${count} 人以下`),
     ...(sunday === undefined ? [] : [sunday === 'none' ? '日曜に 1 本も来ない' : '日曜も来る']),
     ...(flood === true ? ['洪水の浸水想定区域に住む人がいる'] : []),
   ]

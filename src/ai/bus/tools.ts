@@ -19,7 +19,7 @@ const SHOW_DESCRIPTION = [
   '何を答えるか。',
   'districts＝地区を聞かれたとき（どの地区・地区の名前・来る路線・本数・条件に合う地区）。',
   'draft＝国の調査に向けた候補の一覧・下書き・たたき台・リストを作ってと頼まれたとき。',
-  'outlook＝先の年（2050 年など）・これからを聞かれたとき。',
+  'outlook＝先の年（2050 年など）・これからを聞かれたとき（「いちばん減る地区は？」は、districts で order に decline）。',
   'overview＝まち全体の数（何人・何 %・内訳・人口）と、まちどうしの比べ。',
   'official＝国に「交通空白」をどう届けているかを聞かれたとき。',
 ].join('')
@@ -39,7 +39,12 @@ const districtsInput = z.object({
       '路線か会社の名前（「足摺線」「東急バス」）。その路線だけが来る地区と、そこに住む人に絞る',
     ),
   minPeople: z.number().optional().describe('「100 人以上」→ 100'),
+  maxPeople: z.number().optional().describe('「100 人以下」→ 100・「100 人未満」→ 99'),
   maxTrips: z.number().optional().describe('平日の本数の上限。「5 本以下」→ 5'),
+  minTrips: z
+    .number()
+    .optional()
+    .describe('平日の本数の下限。「10 本以上」→ 10・「1 時間に 1 本くらい」→ 15'),
   minOver75: z.number().optional().describe('75 歳以上の割合の下限（%）。「半分以上」→ 50'),
   maxFuture: z.number().optional().describe('2050 年の推計の上限（人）。「50 人を切る」→ 50'),
   sunday: z
@@ -50,7 +55,7 @@ const districtsInput = z.object({
   order: districtOrderSchema
     .optional()
     .describe(
-      '並べ方：people 人の多い順（既定）・over75 75 歳以上の割合の高い順・trips 本数の少ない順・mostTrips 本数の多い順・future 2050 年の多い順・flood 洪水の区域の人の多い順',
+      '並べ方：people 人の多い順（既定）・fewPeople 人の少ない順・over75 75 歳以上の割合の高い順・trips 本数の少ない順・mostTrips 本数の多い順・future 2050 年の多い順・decline 2050 年までに減る人の多い順・flood 洪水の区域の人の多い順',
     ),
   limit: z
     .number()
@@ -116,12 +121,12 @@ function percentOf(share: number | undefined): number | undefined {
 }
 
 function queryOf(input: DistrictsInput): DistrictQuery {
-  const { districts, line, minPeople, maxTrips, minOver75, maxFuture } = input
+  const { districts, line, minPeople, maxPeople, maxTrips, minTrips, minOver75, maxFuture } = input
   const names = (districts ?? []).flatMap((each) => nameOrNull(each) ?? [])
   return {
     districts: names.length === 0 ? undefined : names,
     line: nameOrNull(line) ?? undefined,
-    ...{ minPeople, maxTrips, minOver75: percentOf(minOver75), maxFuture },
+    ...{ minPeople, maxPeople, maxTrips, minTrips, minOver75: percentOf(minOver75), maxFuture },
     ...{ sunday: input.sunday, order: input.order, limit: input.limit },
     // 「洪水の区域に住む人のいない地区」は聞かれないので、false は言われていないのと同じ
     flood: input.flood === true ? true : undefined,

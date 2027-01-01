@@ -186,6 +186,8 @@ describe('正しい入力', () => {
       ['district', '中浜'],
       ['district', '松尾'],
       ['minPeople', '300'],
+      ['maxPeople', '400'],
+      ['minTrips', '9'],
     ]).toString()}`
     const list = transitDistrictListSchema.parse(await (await getDistricts('39209', query)).json())
     const csv = await (await getCsv('39209', query)).text()

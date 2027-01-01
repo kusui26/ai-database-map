@@ -41,11 +41,27 @@ function nameViolations({ answer, question, facts }: CheckInput): Violation[] {
 /** 文の中に並べてよい地区の数の上限（多いと読まれず、一部だけを全部のように見せる。全部は表とコピーと CSV にある）。 */
 const DISTRICTS_IN_TEXT = 6
 
-/** 地区を並べすぎていないか。 */
+/** 「・」でつないだ長い列挙（データに無いものの一覧を、丸ごと写した答えがあった）。 */
+const LONG_LIST = /(?:[^。・\n]{1,20}・){7,}/
+
+/** 地区を並べすぎていないか・長い列挙になっていないか。 */
 function lengthViolations({ answer, facts }: CheckInput): Violation[] {
+  const text = plainText(answer)
   const names = facts.flatMap(({ subjectJa }) => (subjectJa === null ? [] : [plainText(subjectJa)]))
-  const listed = new Set(mentionsIn(plainText(answer), names).map(({ nameJa }) => nameJa)).size
-  return listed > DISTRICTS_IN_TEXT ? [{ kind: 'long', detail: String(listed) }] : []
+  const listed = new Set(mentionsIn(text, names).map(({ nameJa }) => nameJa)).size
+  return listed > DISTRICTS_IN_TEXT || LONG_LIST.test(text)
+    ? [{ kind: 'long', detail: String(listed) }]
+    : []
+}
+
+/** 答えの下の表や図のことを言う言葉。 */
+const SAYS_PANEL =
+  /(?:下|画面)の(?:下の)?(?:表|一覧|グラフ|図)|(?:表|グラフ)(?:に|を)(?:並|載|出|ご覧|示)|table below|chart below/i
+
+/** 出していない表や図のことを言っていないか。 */
+function panelViolations({ answer, hasPanel }: CheckInput): Violation[] {
+  const said = SAYS_PANEL.exec(plainText(answer))?.[0]
+  return hasPanel === false && said !== undefined ? [{ kind: 'panel', detail: said }] : []
 }
 
 /** 書き損じ：助詞が 2 つ続く（「国勢調査をのもとに」「並べたときにがいちばん」）・「5 つに分かりました」・字が落ちる（「本数がちばん多い」）・手本の目印が残る（「◯ 人」）。軽いモデルが、ときどき書く。 */
@@ -100,6 +116,7 @@ export function checkAnswer(given: CheckInput): Violation[] {
     ...nameViolations(input),
     ...lengthViolations(input),
     ...bareViolations(input),
+    ...panelViolations(input),
     ...languageViolations(input),
   ]
 }

@@ -237,10 +237,16 @@ function saysWholeTown(asked: AskedNumber): boolean {
 /** 地区の一部の人だけの数を言うときに、答えのどこかに要る言葉。 */
 const PARTLY_WORDS = /人のうち|所の人だけ|一部/
 
-/** 地区の一部だけの数は、そう言っているか。割合は、何に占める割合かを言っているか（日曜の割合は、時刻表のある所の中のもの）。 */
-function basisFits({ answer, nearby }: AskedNumber, { isPartly, baseWords }: KnownNumber): boolean {
-  if (isPartly && !PARTLY_WORDS.test(answer)) return false
-  return baseWords === null || baseWords.test(nearby)
+/** 人の数に添えた割合（「703 人（54%）」）。 */
+const BESIDE_PEOPLE = /人 ?\($/
+
+/**
+ * 地区の一部だけの数は、そう言っているか。割合は、何に占める割合かを言っているか（日曜の割合は、時刻表のある所の中のもの。「青梅市では、
+ * 日曜に来ない場所に住む人は 1%」は、まち全体の 1% に読める）。人の数に添えた割合は、人の数で分かるので見ない。
+ */
+function basisFits(asked: AskedNumber, { isPartly, baseWords }: KnownNumber): boolean {
+  if (isPartly && !PARTLY_WORDS.test(asked.answer)) return false
+  return baseWords === null || BESIDE_PEOPLE.test(asked.before) || baseWords.test(asked.nearby)
 }
 
 /** まち全体の数のように言っていいのは、人口と、1 路線だけのほかの分け方の数（駅の近くなど・その言葉は `groupFits` が見る）だけ。 */

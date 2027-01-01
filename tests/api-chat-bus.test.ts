@@ -425,6 +425,15 @@ describe('AI が答える質問', () => {
     expect(received().system).not.toContain('# この質問への答え')
   })
 
+  it('いちばん減る地区を聞かれたら、まち全体の推計の文で終わりにしない', async () => {
+    const answer = 'いちばん多い地区は、グリーンハイツの 703 人です。'
+    const model = useModel(looksUp({ show: 'outlook', year: 2050 }), says(answer))
+    const { text, origin } = await ask('2050年の人口は？いちばん減る地区を教えて')
+    expect(model.doStreamCalls).toHaveLength(2)
+    expect(text).toBe(answer)
+    expect(origin).toBe('ai')
+  })
+
   it('まちを開いていて、全国の話でなければ、全国の値は見せない（まちのことに、全国の数で答えた）', async () => {
     const title = '# わかっていること（全国）'
     for (const [question, shown] of [

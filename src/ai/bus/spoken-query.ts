@@ -22,6 +22,10 @@ const READINGS: readonly Reading[] = [
     pattern: /平日(?:の本数)?[がは]?(?:片道)?(\d+)本以下/,
     read: (maxTrips) => ({ maxTrips }),
   },
+  {
+    pattern: /平日(?:の本数)?[がは]?(?:片道)?(\d+)本以上/,
+    read: (minTrips) => ({ minTrips }),
+  },
   { pattern: /日曜日?[にはも]?(?:バスが)?(?:1本も)?来ない/, read: () => ({ sunday: 'none' }) },
   { pattern: /日曜日?[もにはが](?:バスが)?来る/, read: () => ({ sunday: 'some' }) },
   {
@@ -37,6 +41,11 @@ const READINGS: readonly Reading[] = [
     read: (tenths) => ({ minOver75: tenths * PERCENT_PER_TENTH }),
   },
   { pattern: /(?:人口が|人が)?(\d+)人以上(?:が?住む)?/, read: (minPeople) => ({ minPeople }) },
+  { pattern: /(?:人口が|人が)?(\d+)人以下(?:が?住む)?/, read: (maxPeople) => ({ maxPeople }) },
+  {
+    pattern: /(?:人口が|人が)?(\d+)人未満(?:が?住む)?/,
+    read: (people) => ({ maxPeople: people - 1 }),
+  },
   {
     pattern: /(?:人の多い(?:順[にで]?)?)?(?:上位|上から)?(\d+)(?:地区|つ|か所)/,
     read: (limit) => ({ limit }),

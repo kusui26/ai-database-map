@@ -102,6 +102,20 @@ describe('絞る', () => {
     expect(list.summaryJa.join('')).toContain('本数の分からない地区が 1 か所あり')
   })
 
+  it('本数の下限（◯ 本以上）と、人の数の上限（◯ 人以下）も、境の数をふくむ', () => {
+    expect(names({ minTrips: 9 })).toEqual(['中浜', '川根町上', '足摺岬'])
+    expect(names({ minTrips: 10 })).toEqual([])
+    // 週に何日かの路線は、1 日の平均で比べる。時刻表の無い地区は外して、その数を言う
+    expect(names({ minTrips: 4, maxTrips: 5 })).toEqual(['グリーンハイツ', '足摺岬'])
+    expect(listOf({ minTrips: 9 }).unknownTrips).toBe(1)
+    expect(names({ maxPeople: 99 })).toEqual(['川根町下', '西町'])
+    expect(names({ maxPeople: 98 })).toEqual(['西町'])
+    expect(names({ minPeople: 50, maxPeople: 100 })).toEqual(['川根町上', '川根町下'])
+    expect(listOf({ minTrips: 9, maxPeople: 200 }).conditionsJa).toBe(
+      '200 人以下が住む・平日の本数が片道 9 本以上',
+    )
+  })
+
   it('本数の分からない地区は、ほかの条件にも合うものだけを数える', () => {
     expect(listOf({ maxTrips: 5, minPeople: 100 }).unknownTrips).toBe(0)
     expect(listOf({ sunday: 'none', districts: ['西町'] }).unknownTrips).toBe(1)
@@ -214,9 +228,23 @@ describe('一覧の文', () => {
     expect(leader('future')).toBe(
       '2050 年の推計がいちばん多い地区は、グリーンハイツの 415 人（2025 年は 703 人）です。',
     )
+    expect(leader('fewPeople')).toBe('人がいちばん少ない地区は、西町の 40 人です。')
+    expect(leader('decline')).toBe(
+      '2050 年までに減る人がいちばん多い地区は、グリーンハイツ（2025 年の 703 人から、2050 年には 415 人）です。',
+    )
     expect(listOf({ order: 'flood' }).summaryJa).toContain(
       '洪水の浸水想定区域に住む人がいちばん多い地区は、中浜の 101 人（住んでいる人は 369 人）です。',
     )
+  })
+
+  it('どの地区も減らない推計なら、「減る人がいちばん多い地区」を言わない', () => {
+    const growing = [
+      district('中浜', ASHIZURI, { people: 100, people2050: 130 }),
+      district('松尾', ASHIZURI, { people: 90, people2050: 90 }),
+    ]
+    const list = districtListOf(rowOf({ districts: growing }), { order: 'decline' })
+    expect(list.districts.map(({ nameJa }) => nameJa)).toEqual(['松尾', '中浜'])
+    expect(list.summaryJa[1]).toBe('2050 年までに人が減る推計の地区は、見つかりません。')
   })
 
   it('人のごく少ない地区を、75 歳以上の割合の「いちばん」にしない。表に 0% と出る地区は、先頭に来ない', () => {

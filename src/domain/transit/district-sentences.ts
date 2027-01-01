@@ -22,7 +22,7 @@ import {
 } from '@/shared/transit'
 import { conditionsJa } from './district-conditions'
 import { eitherJa, missingSentences } from './district-missing'
-import { DISTRICT_ORDER_LABELS_JA, fewestTripsOf } from './district-order'
+import { declineOf, DISTRICT_ORDER_LABELS_JA, fewestTripsOf } from './district-order'
 import { onlyLinesJa, topDistrictJa } from './districts'
 import { shortLineNameJa } from './lines'
 import { officialShortSentences, zeroSentences } from './municipality'
@@ -124,11 +124,16 @@ const LEADERS: Readonly<
   Record<DistrictOrder, (top: ToldDistrict, all: readonly ToldDistrict[]) => string>
 > = {
   people: (top) => topDistrictJa(top, livingJa(top)),
+  fewPeople: (top) => `人がいちばん少ない地区は、${top.nameJa}の ${livingJa(top)}です。`,
   over75: over75LeaderJa,
   trips: (top, all) => tripsLeaderJa('少ない', top, all),
   mostTrips: (top, all) => tripsLeaderJa('多い', top, all),
   future: (top) =>
     `${TRANSIT_FUTURE_YEAR} 年の推計がいちばん多い地区は、${top.nameJa}の ${peopleJa(top.people2050)}（${TRANSIT_BASE_YEAR} 年は ${livingJa(top)}）です。`,
+  decline: (top) =>
+    declineOf(top) <= 0
+      ? `${TRANSIT_FUTURE_YEAR} 年までに人が減る推計の地区は、見つかりません。`
+      : `${TRANSIT_FUTURE_YEAR} 年までに減る人がいちばん多い地区は、${top.nameJa}（${TRANSIT_BASE_YEAR} 年の ${livingJa(top)}から、${TRANSIT_FUTURE_YEAR} 年には ${peopleJa(top.people2050)}）です。`,
   flood: (top) =>
     top.flood === 0
       ? '洪水の浸水想定区域に住む人は、どの地区にも見つかりません。'

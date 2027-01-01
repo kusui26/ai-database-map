@@ -311,6 +311,23 @@ describe('書き方', () => {
   })
 })
 
+describe('出していない表・長い列挙', () => {
+  it('表も図も出していないのに、「下の表」と言えば止める', () => {
+    const said = '地区ごとの数は、下の表をご覧ください。'
+    expect(kinds(said, { hasPanel: false })).toEqual(['panel'])
+    expect(kinds('一覧は、画面の下の表に載っています。', { hasPanel: false })).toEqual(['panel'])
+    expect(kinds(said, { hasPanel: true })).toEqual([])
+    expect(kinds(said)).toEqual([])
+    expect(kinds('時刻表のある所では、平日に来ます。', { hasPanel: false })).toEqual([])
+  })
+
+  it('「・」で 8 つ以上つないだ列挙は止める（会社や分け方の 6 つまでは通す）', () => {
+    const items = ['運賃', '遅れ', '混み具合', '行き方', '時刻', '停留所', '予約', '費用']
+    expect(kinds(`${items.join('・')}は、このデータに入っていません。`)).toEqual(['long'])
+    expect(kinds(`${items.slice(0, 6).join('・')}は、このデータに入っていません。`)).toEqual([])
+  })
+})
+
 describe('「分かりません」だけの答え', () => {
   it.each([
     'このデータでは分かりません。',

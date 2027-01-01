@@ -127,14 +127,20 @@ function isPartlyIn({ wholeJa }: FactLine, { raw }: NumberToken, before: string)
   return wholeJa !== null && plainText(wholeJa) !== raw.trim()
 }
 
-/** 「日曜に 1 本も来ない所に住む人は 34%」の、分母の言葉（ほかの数なら null）。 */
+/** 「…（バスが 1 路線だけの場所に住む人の 1%）」の、分母の言葉。 */
+const OF_ONE_LINE = /1 ?路線だけの場所(?:に住む人|の人)の\s*$/
+const SAYS_ONE_LINE = /1 ?路線|一路線|only one|one bus|single/i
+
+/** 割合の、分母の言葉：「日曜に 1 本も来ない所に住む人は 34%」「1 路線だけの場所に住む人の 1%」（ほかの数なら null）。 */
 function baseWordsOf(
   line: string,
   token: NumberToken,
   tokens: readonly NumberToken[],
 ): RegExp | null {
+  if (token.unit !== 'percent') return null
+  if (OF_ONE_LINE.test(line.slice(0, token.start))) return SAYS_ONE_LINE
   const isOfWeekend = daysIn(phraseBefore(line, token, tokens)).some((day) => day !== 'weekday')
-  if (token.unit !== 'percent' || !isOfWeekend) return null
+  if (!isOfWeekend) return null
   return line.includes('時刻表のある') ? /時刻表/ : /1 ?路線|一路線|時刻表/
 }
 

@@ -150,6 +150,12 @@ describe('条件をつけた数', () => {
     ).toEqual([])
   })
 
+  it('条件に合う人の割合だけを言うなら、何に占める割合かも言う（まち全体の割合に読める）', () => {
+    const said = (answer: string): readonly string[] => kinds(answer, { facts: NARROWED })
+    expect(said('平日 5 本以下の地区に住む人は 54% です。')).toEqual(['set'])
+    expect(said('平日 5 本以下の地区に住む人は、1 路線だけの場所に住む人の 54% です。')).toEqual([])
+  })
+
   it('条件なしの数を、条件に合う数のように言えば止める（調べていないときも）', () => {
     for (const facts of [FACTS, NARROWED]) {
       expect(kinds('平日 5 本以下の地区は 6 か所です。', { facts })).toEqual(['condition'])

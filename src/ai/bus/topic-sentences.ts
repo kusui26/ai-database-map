@@ -212,3 +212,14 @@ export function carlessJa({ town }: TopicScene): readonly string[] {
     ...(town === null ? [] : [...sharesJa(town), ...leaderLineJa('mostTrips', town.districts)]),
   ]
 }
+
+/** 自分の家や地区のこと。どこかは分からないので、聞き方を言う。 */
+export function myPlaceJa({ town }: TopicScene): readonly string[] {
+  const example = town?.districts[0]?.nameJa
+  return [
+    example === undefined
+      ? '市区町村と地区の名前を言うと、そこに来る路線と平日の本数をお答えします。'
+      : `地区の名前を言うと、そこに来る路線と平日の本数をお答えします（「${example}に来るバスは？」のように）。`,
+    '家や建物のまわりのことは、ふだんの地図でその場所を押してから「ここに来るバスは？」と聞くと分かります。',
+  ]
+}

@@ -6,6 +6,7 @@
 import { type TransitMunicipalityListRow } from '@/db/transit'
 import { aboutPeopleJa, peopleJa, shareJa } from '@/domain/transit/numbers'
 import { callNameOf, type TransitArea } from '@/domain/transit/place'
+import { cityOfWard } from '@/shared/municipality'
 import { MAX_ANSWER_SUGGESTIONS } from '@/shared/suggestions'
 import { type BusEffect } from '@/ai/types'
 import { type BusAnswer, type BusView } from './answer'
@@ -41,13 +42,33 @@ export function whichPlaceAnswer(): BusAnswer {
   )
 }
 
+/** 地区の名前だけで聞かれたのかもしれないとき（どのまちの地区かが分からないと、探せない）。 */
+const WITH_TOWN_JA =
+  '地区の名前なら、市区町村の名前も一緒に入れてください（例：土佐清水市の中浜）。'
+
 export function notFoundAnswer(askedJa: string): BusAnswer {
   return plainAnswer(
     [
       `「${askedJa}」という市区町村は見つかりませんでした。`,
-      `市区町村の名前で聞いてください（例：${EXAMPLES_JA.join('・')}）。`,
+      `市区町村の名前で聞いてください（例：${EXAMPLES_JA.join('・')}）。${WITH_TOWN_JA}`,
     ],
     EXAMPLES_JA.map((nameJa) => askedOfPlaceJa('districts', nameJa)),
+  )
+}
+
+/** 名前の一部だけが当たるまち（1 つでも、そのまちのことだと決めない）。 */
+export function nearAnswer(
+  askedJa: string,
+  rows: readonly TransitMunicipalityListRow[],
+  view: BusView,
+): BusAnswer {
+  const labels = rows.map(({ label }) => label)
+  return plainAnswer(
+    [
+      `「${askedJa}」という市区町村は見つかりませんでした。名前の似たまちは、${namesJa(labels)}です。`,
+      WITH_TOWN_JA,
+    ],
+    labels.slice(0, MAX_ANSWER_SUGGESTIONS).map((label) => askedOfPlaceJa(view, label)),
   )
 }
 
@@ -71,9 +92,29 @@ export function manyAnswer(
   )
 }
 
+/** まちを並べて聞かれたとき（1 つの表に、いくつものまちは混ぜない）。 */
+export function severalAnswer(
+  rows: readonly TransitMunicipalityListRow[],
+  view: BusView,
+): BusAnswer {
+  const labels = rows.map(({ label }) => label)
+  return plainAnswer(
+    [`まちごとに、1 つずつ見られます（${namesJa(labels)}）。どのまちから見ますか？`],
+    labels.slice(0, MAX_ANSWER_SUGGESTIONS).map((label) => askedOfPlaceJa(view, label)),
+  )
+}
+
 /** 合計の人数の書き方（都道府県は、路線の分け方で動くので、おおよその数）。 */
 function areaPeopleJa({ kind, one }: TransitArea): string {
   return kind === 'prefecture' ? aboutPeopleJa(one) : peopleJa(one)
+}
+
+/** 中のまちの数の言い方。政令指定都市は区ごとに数えているので、そう言う（神奈川県は 58 だが、市町村は 33）。 */
+function countJa({ kind, municipalities }: TransitArea): string {
+  if (kind === 'city') return `${municipalities.length} の区`
+  return municipalities.some(({ name }) => cityOfWard(name) !== null)
+    ? `政令指定都市は区ごとで、${municipalities.length} に分けています`
+    : `${municipalities.length} の市区町村`
 }
 
 /** 政令指定都市・東京 23 区・都道府県：合計と、その中のまち。順位は言わない。 */
@@ -88,7 +129,7 @@ export function areaAnswer(
   const answer = plainAnswer(
     [
       `${nameJa}の全体では、駅まで 1km より遠く、歩いて行けるバスが 1 路線だけの場所に ${areaPeopleJa(area)}が住んでいます（人口の ${shareJa(one, people)}）。`,
-      `地区の一覧は、${unit}ごとに見られます（${municipalities.length} の${unit}）。どの${unit}を見ますか？`,
+      `地区の一覧は、${unit}ごとに見られます（${countJa(area)}）。どの${unit}を見ますか？`,
       ...(kind === 'prefecture'
         ? ['まちどうしの順位は、路線の分け方が会社によって違うため、出していません。']
         : []),

@@ -21,10 +21,12 @@ export type BusPromptInput = {
   readonly language: AnswerLanguage
   readonly nation: readonly FactLine[]
   readonly knowledge: readonly FactLine[]
-  /** 開いているまち（無ければ、選んでいる場所のあるまち）。 */
+  /** 「このまち」（選んでいる場所のあるまちか、開いているまち）。 */
   readonly town: BusPlace | null
   /** 地図で選んでいる駅か地点。 */
   readonly here: BusPlace | null
+  /** `town` が、選んでいる場所のあるまちか。 */
+  readonly isTownOfHere: boolean
 }
 
 const ROLE_JA = [
@@ -78,8 +80,8 @@ function listed(titleJa: string, facts: readonly FactLine[]): string[] {
   return facts.length === 0 ? [] : [titleJa, ...facts.map((each) => `- ${factTextJa(each)}`)]
 }
 
-function placeLines({ town, here }: BusPromptInput): string[] {
-  const role = here === null ? '開いているまち' : 'この場所のあるまち'
+function placeLines({ town, here, isTownOfHere }: BusPromptInput): string[] {
+  const role = isTownOfHere ? 'この場所のあるまち' : '開いているまち'
   const open =
     town === null ? [] : listed(`# わかっていること（${role}：${town.nameJa}）`, town.facts)
   const spot =

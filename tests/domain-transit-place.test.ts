@@ -12,7 +12,9 @@ import {
   namedPlaceIn,
   placeNameIn,
   placeNamesIn,
+  resolveAskedPlace,
   resolveTransitPlace,
+  type TransitPlace,
 } from '@/domain/transit/place'
 
 let nextCode = 10_000
@@ -35,7 +37,12 @@ const ROWS: readonly TransitMunicipalityListRow[] = [
   town('神奈川県', '相模原市南区'),
   town('静岡県', '静岡市清水区'),
   town('静岡県', '島田市'),
+  town('静岡県', '藤枝市'),
+  town('静岡県', '川根本町'),
   town('静岡県', '清水町'),
+  town('埼玉県', '小川町'),
+  town('長崎県', '諫早市'),
+  town('熊本県', '玉東町'),
   town('滋賀県', '大津市'),
   town('三重県', '津市'),
   town('大阪府', '大阪市北区'),
@@ -51,7 +58,10 @@ const ROWS: readonly TransitMunicipalityListRow[] = [
 
 /** 決まった先（「1 つ：…」「合計：…」「どれ：…・…」「無い」）。 */
 function resolved(asked: string): string {
-  const place = resolveTransitPlace(asked, ROWS)
+  return written(resolveTransitPlace(asked, ROWS))
+}
+
+function written(place: TransitPlace): string {
   switch (place.kind) {
     case 'one':
       return `1 つ：${place.row.label}${place.restJa === null ? '' : `＋${place.restJa}`}`
@@ -59,6 +69,10 @@ function resolved(asked: string): string {
       return `合計：${place.area.nameJa}（${place.area.municipalities.length}）`
     case 'many':
       return `どれ：${place.rows.map(({ label }) => label).join('・')}`
+    case 'several':
+      return `並べた：${place.rows.map(({ label }) => label).join('・')}`
+    case 'near':
+      return `似た名前：${place.rows.map(({ label }) => label).join('・')}`
     case 'none':
       return '無い'
   }
@@ -116,6 +130,34 @@ describe('名前 → まち', () => {
     expect(resolved('高知県土佐清水市 中浜')).toBe('1 つ：高知県土佐清水市＋中浜')
   })
 
+  it('名前の一部だけが当たるまちは、1 つでも、そのまちとは決めない（「東町」は、玉東町のことではない）', () => {
+    expect(resolved('東町')).toBe('似た名前：熊本県玉東町')
+    expect(resolved('川根')).toBe('似た名前：静岡県川根本町')
+    // 「〜郡」の付いた名前は、そのまちの名前そのもの
+    expect(resolved('高知県高岡郡檮原町')).toBe('1 つ：高知県檮原町')
+    expect(resolved('高岡郡檮原町')).toBe('1 つ：高知県檮原町')
+  })
+
+  it.each([
+    ['島田市内', '1 つ：静岡県島田市'],
+    ['島田市の中', '1 つ：静岡県島田市'],
+    ['静岡県島田市全体', '1 つ：静岡県島田市'],
+    ['横浜市内', '合計：横浜市（3）'],
+    ['高知県の全体', '合計：高知県（6）'],
+    // 「中」は地区の名前のことがある（15 のまちにある）
+    ['島田市中', '1 つ：静岡県島田市＋中'],
+  ])('まちの全部を言う終わりは、名前に入れない：%s → %s', (asked, expected) => {
+    expect(resolved(asked)).toBe(expected)
+  })
+
+  it('まちを 2 つ並べた言葉は、2 つ目を地区の名前にしない', () => {
+    expect(resolved('島田市と藤枝市')).toBe('並べた：静岡県島田市・静岡県藤枝市')
+    expect(resolved('島田市・藤枝市・津市')).toBe('並べた：静岡県島田市・静岡県藤枝市・三重県津市')
+    expect(resolved('島田市、府中市')).toBe('並べた：静岡県島田市・東京都府中市・広島県府中市')
+    // 「と」で始まる、まちではない言葉は、そのまま返す（地区の名前かもしれない）
+    expect(resolved('島田市とびら町')).toBe('1 つ：静岡県島田市＋とびら町')
+  })
+
   it('字の違い（檮原・梼原・塩竈・塩釜）でも見つかる', () => {
     expect(resolved('梼原町')).toBe('1 つ：高知県檮原町')
     expect(resolved('塩釜市')).toBe('1 つ：宮城県塩竈市')
@@ -125,6 +167,56 @@ describe('名前 → まち', () => {
     for (const asked of ['ほげ市', 'このまち', '日本', 'うちの近所', '', '  ']) {
       expect(resolved(asked), asked).toBe('無い')
     }
+  })
+})
+
+describe('まちを開いているとき', () => {
+  const openTown = (label: string, districtsJa: readonly string[]) => {
+    const row = ROWS.find((each) => each.label === label)
+    if (row === undefined) throw new Error(`見本に無い: ${label}`)
+    return { row, districtsJa }
+  }
+  const SHIMADA = openTown('静岡県島田市', ['東町', '川根町笹間上', '大字金谷', '中河五丁目'])
+  const ISAHAYA = openTown('長崎県諫早市', ['小川町', '高来町'])
+  const asked = (name: string, open: ReturnType<typeof openTown> | null) =>
+    written(resolveAskedPlace(name, ROWS, open))
+
+  it('そのまちの地区の名前なら、よその同じ名前・似た名前のまちより先に、そのまちの地区', () => {
+    expect(asked('東町', SHIMADA)).toBe('1 つ：静岡県島田市＋東町')
+    expect(asked('小川町', ISAHAYA)).toBe('1 つ：長崎県諫早市＋小川町')
+    // 開いていなければ、まちの名前として読む
+    expect(asked('小川町', null)).toBe('1 つ：埼玉県小川町')
+    expect(asked('小川町', SHIMADA)).toBe('1 つ：埼玉県小川町')
+  })
+
+  it('よそのまちは、都道府県を付ければ聞ける。名前そのものなら、地区の一部より先', () => {
+    expect(asked('埼玉県小川町', ISAHAYA)).toBe('1 つ：埼玉県小川町')
+    expect(asked('高知', openTown('静岡県島田市', ['東高知町']))).toBe('1 つ：高知県高知市')
+  })
+
+  it('地区の一部・書き方の違い（大字・丁目の数字・丁目の省略）でも、そのまちの地区', () => {
+    expect(asked('川根', SHIMADA)).toBe('1 つ：静岡県島田市＋川根')
+    expect(asked('金谷', SHIMADA)).toBe('1 つ：静岡県島田市＋金谷')
+    expect(asked('中河５丁目', SHIMADA)).toBe('1 つ：静岡県島田市＋中河5丁目')
+    expect(asked('中河', SHIMADA)).toBe('1 つ：静岡県島田市＋中河')
+  })
+
+  it('そのまち自身の名前・「このまち」は、そのまちの全体', () => {
+    const fuchu = openTown('広島県府中市', ['府中町'])
+    for (const name of ['府中市', '府中', '広島県府中市', 'このまち', 'この市', 'ここ']) {
+      expect(asked(name, fuchu), name).toBe('1 つ：広島県府中市')
+    }
+    expect(asked('このまち', null)).toBe('無い')
+    // 区を開いているとき、市の名前は市の合計
+    const ward = openTown('神奈川県横浜市港北区', ['日吉'])
+    expect(asked('港北区', ward)).toBe('1 つ：神奈川県横浜市港北区')
+    expect(asked('横浜市', ward)).toBe('合計：横浜市（3）')
+  })
+
+  it('どちらにも当たらなければ、開いていないときと同じ', () => {
+    expect(asked('ほげ町', SHIMADA)).toBe('無い')
+    expect(asked('藤枝市', SHIMADA)).toBe('1 つ：静岡県藤枝市')
+    expect(asked('島田市東町', SHIMADA)).toBe('1 つ：静岡県島田市＋東町')
   })
 })
 
@@ -163,6 +255,7 @@ describe('文の中の名前', () => {
       '土佐清水市',
     ])
     expect(placeNamesIn('静岡県島田市の候補', ROWS)).toEqual(['静岡県島田市'])
+    expect(placeNamesIn('静岡県の島田市の候補', ROWS)).toEqual(['静岡県島田市'])
     expect(placeNamesIn('大津市と津市', ROWS)).toEqual(['大津市', '津市'])
     expect(placeNamesIn('このまちの一覧', ROWS)).toEqual([])
   })
@@ -178,5 +271,6 @@ describe('文の中の名前', () => {
     expect(namedPlaceIn('島田だと？', ROWS)).toBe('島田')
     expect(namedPlaceIn('島田さんの家の近くのバスは何本来ますか', ROWS)).toBeNull()
     expect(namedPlaceIn('日曜は？', ROWS)).toBeNull()
+    expect(namedPlaceIn('川根は？', ROWS)).toBeNull()
   })
 })

@@ -7,11 +7,10 @@
 
 import { loadTransitNation } from '@/domain/transit/nation'
 import { aboutPeopleJa, percentJa } from '@/domain/transit/numbers'
-import { resolveTransitPlace } from '@/domain/transit/place'
-import { municipalityRows } from '@/domain/transit/search'
-import { type BusPreset, type BusPresetId, busPresetOf } from '@/shared/bus-questions'
+import { type BusPresetId, busPresetOf } from '@/shared/bus-questions'
 import { type DistrictQuery, TRANSIT_FUTURE_YEAR, type TransitNation } from '@/shared/transit'
 import {
+  answerAt,
   answerBus,
   type BusAnswer,
   type BusAsk,
@@ -19,6 +18,7 @@ import {
   type BusView,
   generalFollowUps,
 } from './answer'
+import { type AskedPlace, askedPlaceOf, isPlain } from './asked-place'
 import { nationEn } from './english'
 import { generalFacts } from './facts'
 import { METHOD_ANSWER_JA } from './knowledge'
@@ -104,25 +104,35 @@ async function generalPreset(
   }
 }
 
+/** 見分けた質問。`place` は、文に入っていた名前が指す所（入っていなければ null）。 */
+export type KnownPreset = {
+  readonly id: BusPresetId
+  readonly placeJa: string | null
+  readonly place: AskedPlace | null
+}
+
 /**
- * 決まった質問なら、その種類とまちの名前。名前の所が、知っているまちでなければ null——「このまちは、2050 年にはどうなる？」
- * 「日本は、…」は形だけが同じで、まちの名前ではないので、AI が読む。
+ * 決まった質問なら、その種類と、どこのことか。**名前の所が、まちか、そのまちの地区の名前そのものでなければ null**——「島田市と藤枝市で、…」
+ * 「島田市の人口は、2050 年にはどうなる？」「日本は、…」は、形だけが同じ別の質問なので、AI が読む。
  */
-export async function knownPresetOf(question: string): Promise<BusPreset | null> {
+export async function knownPresetOf(
+  question: string,
+  openCode: string | null,
+): Promise<KnownPreset | null> {
   const preset = busPresetOf(question)
-  if (preset === null || preset.placeJa === null) return preset
-  const place = resolveTransitPlace(preset.placeJa, await municipalityRows())
-  return place.kind === 'none' ? null : preset
+  if (preset === null || preset.placeJa === null) return preset && { ...preset, place: null }
+  const place = await askedPlaceOf(preset.placeJa, openCode)
+  return isPlain(place) ? { ...preset, place } : null
 }
 
 /** 質問が決まったものなら、その答え。違えば null（AI が読む）。 */
 export async function presetAnswer(question: string, asker: BusAsker): Promise<BusAnswer | null> {
-  const preset = await knownPresetOf(question)
+  const preset = await knownPresetOf(question, asker.openCode)
   if (preset === null) return null
-  if (!isTownPreset(preset.id)) return generalPreset(preset.id, asker)
+  const { id, place, placeJa } = preset
+  if (!isTownPreset(id)) return generalPreset(id, asker)
   // まちを開いていないときの「2050 年にはどうなる？」は、全国のこと
-  const aboutNation = preset.placeJa === null && asker.openCode === null
-  if (preset.id === 'outlook' && aboutNation) return generalPreset(preset.id, asker)
-  const ask: BusAsk = { ...TOWN_PRESETS[preset.id], placeJa: preset.placeJa, year: null }
-  return answerBus(ask, asker)
+  if (id === 'outlook' && place === null && asker.openCode === null) return generalPreset(id, asker)
+  const ask: BusAsk = { ...TOWN_PRESETS[id], placeJa, year: null }
+  return place === null ? answerBus(ask, asker) : answerAt(place, ask, asker)
 }

@@ -1,37 +1,65 @@
 /**
  * AI の文を出せないときの答え（2027-01-01・PR-4）：AI が止まっている（無料枠の上限・時間切れ・障害）か、書いた文が照合に合わなかった。
  *
- * 質問の言葉から、まちの名前と、聞いていそうなこと（一覧・下書き・先の年）を読み、サーバの文と表で答える。まちが分からなければ、
- * AI を使わずに答えられる質問を候補に出す。
+ * 質問の言葉から、まちと地区の名前・決まった言い方の条件（`spoken-query.ts`）・聞いていそうなこと（一覧・下書き・先の年）を読み、サーバの
+ * 文と表で答える。**条件を読み切れなければ、絞っていないことを、はじめに言う**——黙ってまちの全部を出すと、聞かれた条件で絞ったように
+ * 見える。まちが分からなければ、AI を使わずに答えられる質問を候補に出す。
  */
 
 import { loadTransitNation } from '@/domain/transit/nation'
 import { municipalityRows } from '@/domain/transit/search'
-import { placeNameIn } from '@/domain/transit/place'
-import { answerBus, type BusAnswer, type BusAsk, type BusAsker, type BusView } from './answer'
+import { placeNamesIn } from '@/domain/transit/place'
+import { type DistrictQuery } from '@/shared/transit'
+import { answerAt, type BusAnswer, type BusAsker, type BusView } from './answer'
+import { type AskedPlace, askedPlaceOf } from './asked-place'
 import { BUSY_EN, nationEn, UNSURE_EN, WHICH_PLACE_EN } from './english'
+import { namesOfTown } from './facts'
+import { namedAmong } from './names'
 import { plainAnswer } from './place-answer'
-import { nationFollowUpsJa } from './suggestions'
+import { spokenQueryOf } from './spoken-query'
+import { askedOfPlaceJa, nationFollowUpsJa } from './suggestions'
 
-/** AI が止まっているときの、はじめの文。 */
-const BUSY_JA =
-  'いま、AI が答えられません（無料で使える回数の上限か、混み合っている可能性があります）。'
-/** AI の文を出せなかったときの、はじめの文。 */
-const UNSURE_JA = 'この聞き方には、うまく答えられませんでした。'
+/** はじめの文（日本語・英語）。 */
+type Lead = { readonly ja: string; readonly en: string }
+/** AI が止まっているとき。 */
+const BUSY: Lead = {
+  ja: 'いま、AI が答えられません（無料で使える回数の上限か、混み合っている可能性があります）。',
+  en: BUSY_EN,
+}
+/** AI の文を出せなかったとき。 */
+const UNSURE: Lead = { ja: 'この聞き方には、うまく答えられませんでした。', en: UNSURE_EN }
 
 /** 言葉から、聞いていそうなことを読む。 */
 const DRAFT = /下書き|たたき台|候補|リスト|一覧を(?:作|出)|調査/
 const FUTURE = /20[345]\d|将来|これから|この先|今後/
 
-function viewOf(question: string): BusView {
-  const text = question.normalize('NFKC')
+function viewOf(text: string): BusView {
   if (DRAFT.test(text)) return 'draft'
   return FUTURE.test(text) ? 'outlook' : 'districts'
 }
 
-function askFrom(question: string, placeJa: string | null): BusAsk {
-  const view = viewOf(question)
-  return { view, placeJa, year: null, query: {} }
+/** 読めた条件と、何をお見せするかの文。 */
+type Understood = { readonly query: DistrictQuery; readonly nextJa: string }
+
+/** 質問に出てくる地区の名前（路線や会社の名前の一部は取らない）。 */
+function districtsSaid(text: string, place: AskedPlace, names: readonly string[]): string[] {
+  if (place.kind !== 'town') return []
+  const rest = names.reduce((left, name) => left.replaceAll(name, '／'), text)
+  const said = namedAmong(rest, [namesOfTown(place.town.municipality)])
+  return [...new Set(said.flatMap(({ kind, nameJa }) => (kind === 'district' ? [nameJa] : [])))]
+}
+
+function understoodOf(text: string, place: AskedPlace, names: readonly string[]): Understood {
+  if (place.kind !== 'town') return { query: {}, nextJa: '' }
+  const districts = districtsSaid(text, place, names)
+  if (districts.length > 0) {
+    const named = districts.map((each) => `「${each}」`).join('と')
+    return { query: { districts }, nextJa: `代わりに、${named}について、データから答えます。` }
+  }
+  const query = spokenQueryOf(text, names)
+  return query === null
+    ? { query: {}, nextJa: '代わりに、質問の条件では絞らずに、まち全体のことをお見せします。' }
+    : { query, nextJa: '代わりに、データから作った答えをお見せします。' }
 }
 
 /** 文の頭に、わけを添える。 */
@@ -44,12 +72,21 @@ function withLead(leadJa: string, leadEn: string, answer: BusAnswer): BusAnswer 
 }
 
 /** まちの分からない質問への答え（AI を使わずに答えられる質問を勧める）。 */
-async function withoutPlace(leadJa: string, leadEn: string): Promise<BusAnswer> {
+async function withoutPlace(lead: Lead): Promise<BusAnswer> {
   const nation = await loadTransitNation()
   return plainAnswer(
-    [leadJa, 'まちの名前を選ぶと、地区の一覧や下書きは、AI を使わずにすぐ出せます。'],
+    [lead.ja, 'まちの名前を選ぶと、地区の一覧や下書きは、AI を使わずにすぐ出せます。'],
     nationFollowUpsJa(),
-    `${leadEn} ${nation === null ? WHICH_PLACE_EN : nationEn(nation)}`,
+    `${lead.en} ${nation === null ? WHICH_PLACE_EN : nationEn(nation)}`,
+  )
+}
+
+/** まちを 2 つ以上聞かれたときの答え（1 つずつなら、AI を使わずに出せる。1 つだけを黙って答えない）。 */
+function oneByOne(lead: Lead, names: readonly string[], view: BusView): BusAnswer {
+  return plainAnswer(
+    [lead.ja, 'まちを 1 つずつなら、AI を使わずにすぐ出せます。'],
+    names.map((name) => askedOfPlaceJa(view, name)),
+    `${lead.en} ${WHICH_PLACE_EN}`,
   )
 }
 
@@ -59,13 +96,13 @@ export async function fallbackAnswer(
   asker: BusAsker,
   busy: boolean,
 ): Promise<BusAnswer> {
-  const lead = busy ? BUSY_JA : UNSURE_JA
-  const leadEn = busy ? BUSY_EN : UNSURE_EN
-  const placeJa = placeNameIn(question, await municipalityRows())
-  if (placeJa === null && asker.openCode === null) return withoutPlace(lead, leadEn)
-  const answer = await answerBus(askFrom(question, placeJa), asker)
-  const next = busy
-    ? '代わりに、データから分かることをお見せします。'
-    : 'データから分かることは、次のとおりです。'
-  return withLead(`${lead}${next}`, leadEn, answer)
+  const [lead, text] = [busy ? BUSY : UNSURE, question.normalize('NFKC')]
+  const names = placeNamesIn(text, await municipalityRows())
+  const [placeJa = null, ...others] = names
+  if (others.length > 0) return oneByOne(lead, names, viewOf(text))
+  const place = await askedPlaceOf(placeJa, asker.openCode)
+  if (place.kind === 'unsaid') return withoutPlace(lead)
+  const { query, nextJa } = understoodOf(text, place, names)
+  const ask = { view: viewOf(text), placeJa, year: null, query }
+  return withLead(`${lead.ja}${nextJa}`, lead.en, await answerAt(place, ask, asker))
 }

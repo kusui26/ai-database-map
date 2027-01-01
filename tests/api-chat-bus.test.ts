@@ -24,7 +24,7 @@ import { BUS_DATA_FAILURE_JA } from '@/shared/chat-errors'
 import { type MapResponse, mapResponseSchema } from '@/shared/protocol'
 import { answerSuggestionsSchema } from '@/shared/suggestions'
 import { AREA_STATIONS } from './fixtures/area-catalog'
-import { overviewRow, townRow } from './fixtures/transit'
+import { overviewRow, pointRow, townRow } from './fixtures/transit'
 
 const current: { model: MockLanguageModelV3 | null; configured: boolean } = {
   model: null,
@@ -441,6 +441,61 @@ describe('AI が答える質問', () => {
     expect(received().system).toContain('坂・川・橋・実際の道のりは見ていません')
     expect(received().toolNames).toEqual(['getBusMunicipality', 'getBusLine'])
   })
+
+  it('前のやりとりは、1 つずつ短く切って渡す（送られてくる会話は、長さを選べる）', async () => {
+    const huge = (role: Said['role']): Said => ({ role, text: 'あ'.repeat(200_000) })
+    useModel(says('土佐清水市では、1,303 人が、バスが 1 路線だけの場所に住んでいます。'))
+    await talk([huge('user'), huge('assistant'), { role: 'user', text: '何人だっけ？' }])
+    expect(JSON.stringify(received().messages).length).toBeLessThan(3_000)
+  })
+})
+
+describe('「このまち」', () => {
+  /** 土佐清水市を開いたまま、島田市にある駅を選んでいる。 */
+  const ELSEWHERE = { ...TOWN, selectedGrp: '島田#0' }
+
+  beforeEach(() => {
+    queries.stationByGrp.mockResolvedValue({ stationName: '島田', lon: 138.17, lat: 34.83 })
+    const home = { code: '22209', name: '島田市', label: '静岡県島田市', district: '大井町' }
+    transit.transitPoint.mockResolvedValue(
+      pointRow({ nearestHome: { ...home, row: 15712, col: 10554 } }),
+    )
+  })
+
+  it('開いているまちと、選んだ駅のあるまちが違えば、駅のまちのこと（画面は「現在の対象：島田駅」）', async () => {
+    const { map } = await ask('このまちで、バスが 1 路線だけの地区は？', ELSEWHERE)
+    expect(map?.mapActions).toEqual([{ type: 'showMunicipality', code: '22209', districtJa: null }])
+    useModel(says('1 路線だけの場所に 1,303 人が住んでいます。'))
+    await ask('ここに来るバスは何路線？', ELSEWHERE)
+    const { system } = received()
+    expect(system).toContain('（この場所のあるまち：静岡県島田市）')
+    expect(system).toContain('「このまち」と、主語の無い質問は、静岡県島田市のこと。')
+    expect(system).not.toContain('土佐清水市）')
+  })
+
+  it('選んだ場所のあるまちが分からなければ、開いているまち（「この場所のあるまち」とは書かない）', async () => {
+    transit.transitPoint.mockResolvedValue(pointRow({ nearestHome: null }))
+    useModel(says('1 路線だけの場所に 1,303 人が住んでいます。'))
+    await ask('ここに来るバスは何路線？', ELSEWHERE)
+    expect(received().system).toContain('（開いているまち：高知県土佐清水市）')
+    expect(received().system).not.toContain('この場所のあるまち')
+  })
+})
+
+describe('回数の上限', () => {
+  it('どの質問も合わせた上限は、中身を読む前に数える', async () => {
+    const ip = '198.51.100.20'
+    const question: Said[] = [{ role: 'user', text: busQuestionJa('districts') }]
+    for (let index = 0; index < 150; index += 1) await post(question, TOWN, ip)
+    const request = new Request('http://localhost/api/chat', {
+      method: 'POST',
+      headers: { 'x-vercel-forwarded-for': ip },
+      body: '{}',
+    })
+    const read = vi.spyOn(request, 'json')
+    expect((await POST(request)).status).toBe(429)
+    expect(read).not.toHaveBeenCalled()
+  })
 })
 
 describe('英語の質問', () => {
@@ -482,7 +537,7 @@ describe('AI が止まっているとき', () => {
   })
 
   it('一時的な不調（503）なら、1 回だけ聞き直す', async () => {
-    const ok = '土佐清水市の 75 歳以上は 400 人です。'
+    const ok = '1 路線だけの場所に住む人のうち、75 歳以上は 400 人です。'
     const model = useModel(refused(503), says(ok))
     expect((await ask('75 歳以上はどのくらい？')).text).toBe(ok)
     expect(model.doStreamCalls).toHaveLength(2)

@@ -6,11 +6,14 @@
  * - 政令指定都市は区ごとに数えているので、市の名前（「横浜市」「横浜」）は市の合計（`area`）にする
  * - 都道府県（「高知県」。「高知」は高知市のほう）と東京 23 区も合計にする。まちどうしの順位は作らない
  * - 同じ名前のまちがいくつもあれば（府中市・北区）、どれのことかを聞く（`many`）。推測で選ばない
+ * - 名前の一部だけが当たるまちは、1 つでも、そのまちとは決めない（`near`：「東町」は、熊本県玉東町のことではない）
+ * - **まちを開いているときは、そのまちの地区を先に見る**（`resolveAskedPlace`）——島田市を開いて「東町は？」と聞けば、島田市の東町のこと
  */
 
 import { type TransitMunicipalityListRow } from '@/db/transit'
 import { cityOfWard, wardOf } from '@/shared/municipality'
-import { municipalitiesMatching, municipalityKey } from './municipality-match'
+import { districtNamed, isDistrictName } from './district-conditions'
+import { isNamedBy, municipalitiesMatching, municipalityKey } from './municipality-match'
 
 type Row = TransitMunicipalityListRow
 
@@ -28,6 +31,10 @@ export type TransitPlace =
   | { readonly kind: 'one'; readonly row: Row; readonly restJa: string | null }
   | { readonly kind: 'area'; readonly area: TransitArea }
   | { readonly kind: 'many'; readonly rows: readonly Row[] }
+  /** まちを並べた言葉（「島田市と藤枝市」）。1 つずつ答える。 */
+  | { readonly kind: 'several'; readonly rows: readonly Row[] }
+  /** 名前の一部だけが当たるまち（1 つでも、聞き返す）。 */
+  | { readonly kind: 'near'; readonly rows: readonly Row[] }
   | { readonly kind: 'none' }
 
 const NONE: TransitPlace = { kind: 'none' }
@@ -108,6 +115,20 @@ function isMunicipalityName(key: string, rows: readonly Row[]): boolean {
   return rows.some(({ name }) => wardOf(name) === null && shortened(name) === key)
 }
 
+/** まちを並べる言葉（「島田市と藤枝市」）。 */
+const JOINER = /^(?:と|や|、|・|,|および)\s*/
+
+/** まちの名前のあとに、別のまちを並べていれば、その全部。 */
+function joinedWith(first: Row, restJa: string, rows: readonly Row[]): TransitPlace | null {
+  const joiner = JOINER.exec(restJa)
+  if (joiner === null) return null
+  const next = resolveTransitPlace(restJa.slice(joiner[0].length), rows)
+  if (next.kind === 'one') return { kind: 'several', rows: [first, next.row] }
+  return next.kind === 'many' || next.kind === 'several'
+    ? { kind: 'several', rows: [first, ...next.rows] }
+    : null
+}
+
 /** まちの名前で始まる言葉（「土佐清水市中浜」）。いちばん長い名前で切り、続きを返す。 */
 function startingWith(text: string, rows: readonly Row[]): TransitPlace | null {
   const names = rows
@@ -118,15 +139,20 @@ function startingWith(text: string, rows: readonly Row[]): TransitPlace | null {
   const [first, ...others] = found
   if (first === undefined) return null
   if (others.length > 0) return { kind: 'many', rows: found.map(({ row }) => row) }
-  return { kind: 'one', row: first.row, restJa: text.slice(longest).trim() || null }
+  const restJa = text.slice(longest).trim()
+  if (restJa === '') return { kind: 'one', row: first.row, restJa: null }
+  return joinedWith(first.row, restJa, rows) ?? { kind: 'one', row: first.row, restJa }
 }
 
 /** 名前の一部だけで当たるときの、聞き返す候補の数の上限（これより多ければ「見つからない」）。 */
 const PARTIAL_LIMIT = 8
 
+/** 名前の一部だけが当たるまち。「高岡郡檮原町」のように、郡の付いた名前は、そのまちの名前そのもの。 */
 function partlyNamed(text: string, rows: readonly Row[]): TransitPlace | null {
   const found = municipalitiesMatching(text, rows)
-  return found.length > PARTIAL_LIMIT ? null : pickedFrom(found)
+  const named = pickedFrom(found.filter((row) => isNamedBy(text, row)))
+  if (named !== null) return named
+  return found.length === 0 || found.length > PARTIAL_LIMIT ? null : { kind: 'near', rows: found }
 }
 
 /** 「横浜市の港北区」→「横浜市港北区」。 */
@@ -134,15 +160,12 @@ function withoutLinks(text: string): string {
   return text.replace(/([都道府県市])の(?=.)/g, '$1')
 }
 
-/**
- * まちの名前 → 1 つのまち・合計・いくつかの候補・見つからない。読み方を、はっきりしたものから順に試す：
- * 都道府県つき → 政令指定都市 → まちか区の名前 → 都道府県 → 終わりの「市」などを省いた形 → まちの名前で始まる → 一部だけ。
- * 省いた形の「神奈川」は、横浜市神奈川区より先に神奈川県にする（まちの名前にあれば、まちが先：「高知」は高知市）。
- */
-export function resolveTransitPlace(asked: string, rows: readonly Row[]): TransitPlace {
-  const text = withoutLinks(asked.normalize('NFKC').trim())
+/** まちの全部を言う終わり（「島田市内」「静岡県全体」「土佐清水市の中」）。地区の名前（「中」）と取り違えないように、の付く形だけを見る。 */
+const WHOLE_ENDING = /(?<=[都道府県市区町村])(?:内|の?(?:全体|全域|全部)|の(?:中|内))$/
+
+/** 名前そのものとしての読み方を、はっきりしたものから順に試す（当たらなければ null）。 */
+function exactly(text: string, rows: readonly Row[]): TransitPlace | null {
   const key = municipalityKey(text)
-  if (key === '') return NONE
   return (
     tokyoWards(text, rows) ??
     labelNamed(key, rows, asIs) ??
@@ -153,11 +176,51 @@ export function resolveTransitPlace(asked: string, rows: readonly Row[]): Transi
     labelNamed(key, rows, shortened) ??
     (isMunicipalityName(key, rows) ? nameOrWardNamed(key, rows, shortened) : null) ??
     prefectureNamed(key, rows, true) ??
-    nameOrWardNamed(key, rows, shortened) ??
-    startingWith(text, rows) ??
-    partlyNamed(text, rows) ??
-    NONE
+    nameOrWardNamed(key, rows, shortened)
   )
+}
+
+/**
+ * まちの名前 → 1 つのまち・合計・いくつかの候補・見つからない。読み方を、はっきりしたものから順に試す：
+ * 都道府県つき → 政令指定都市 → まちか区の名前 → 都道府県 → 終わりの「市」などを省いた形（ここまで `exactly`）→ まちの名前で始まる →
+ * 一部だけ。省いた形の「神奈川」は、横浜市神奈川区より先に神奈川県にする（まちの名前にあれば、まちが先：「高知」は高知市）。
+ */
+export function resolveTransitPlace(asked: string, rows: readonly Row[]): TransitPlace {
+  const text = withoutLinks(asked.normalize('NFKC').trim().replace(WHOLE_ENDING, ''))
+  if (municipalityKey(text) === '') return NONE
+  return exactly(text, rows) ?? startingWith(text, rows) ?? partlyNamed(text, rows) ?? NONE
+}
+
+// --- 開いているまちの中で読む ------------------------------------------------------------------
+
+/** 開いているまちと、その 1 路線だけの地区の名前。 */
+export type OpenTown = { readonly row: Row; readonly districtsJa: readonly string[] }
+
+/** 開いているまちを指す言葉（「このまち」「ここ」「うちの市」）。 */
+const THIS_TOWN =
+  /^(?:ここ|(?:この|当|うちの|いまの|開いている)(?:まち|町|市|区|村|街|自治体|市町村|市区町村))$/
+
+/**
+ * 聞かれた名前 → どこのことか。まちを開いていれば、そのまちの中で読む：そのまち自身 → 都道府県つきの名前 → **そのまちの地区** → ほかのまち
+ * → そのまちの地区の一部 → 名前の似たまち。同じ名前のまちがよそにあっても（諫早市の小川町と、埼玉県小川町）、地区が先——よそのまちは、
+ * 都道府県を付ければ聞ける。
+ */
+export function resolveAskedPlace(
+  asked: string,
+  rows: readonly Row[],
+  open: OpenTown | null,
+): TransitPlace {
+  const place = resolveTransitPlace(asked, rows)
+  if (open === null) return place
+  const text = asked.normalize('NFKC').trim()
+  const inside = (restJa: string | null): TransitPlace => ({ kind: 'one', row: open.row, restJa })
+  const hasDistrict = (matches: (nameJa: string, part: string) => boolean): boolean =>
+    open.districtsJa.some((nameJa) => matches(nameJa, text))
+  if (THIS_TOWN.test(text) || isNamedBy(text, open.row)) return inside(null)
+  if (place.kind === 'one' && text.startsWith(place.row.prefecture)) return place
+  if (hasDistrict(isDistrictName)) return inside(text)
+  if (place.kind !== 'near' && place.kind !== 'none') return place
+  return hasDistrict(districtNamed) ? inside(text) : place
 }
 
 /** まちの呼び方：同じ名前のまちがほかに無ければ名前だけ、あれば都道府県を付ける（「府中市」→「東京都府中市」）。 */
@@ -183,7 +246,7 @@ function spokenNames({ label, name, prefecture }: Row): string[] {
 
 /** 文の中に出てくるまちの名前の全部（長い順・同じ長さなら先に出てくる順）。長い名前の一部（「静岡県島田市」の「島田市」）は数えない。 */
 export function placeNamesIn(sentence: string, rows: readonly Row[]): string[] {
-  const text = sentence.normalize('NFKC')
+  const text = withoutLinks(sentence.normalize('NFKC'))
   const found = [...new Set(rows.flatMap(spokenNames))]
     .filter((name) => text.includes(name))
     .sort((a, b) => b.length - a.length || text.indexOf(a) - text.indexOf(b))
@@ -206,11 +269,12 @@ const AFTER_NAME = /(?:は|って|だと|では|なら|の場合は?|も)?[?!。
 
 /**
  * 質問に出てくるまちの名前。文の中では「市」などの付いた名前だけを読み（「島田さん」を島田市にしない）、名前だけの質問では、省いた
- * 名前（「大阪は？」）も読む。無ければ null。
+ * 名前（「大阪は？」）も読む。名前の一部だけが当たるもの（「東町は？」と玉東町）は、まちの名前とみない。無ければ null。
  */
 export function namedPlaceIn(question: string, rows: readonly Row[]): string | null {
   const spoken = placeNameIn(question, rows)
   if (spoken !== null) return spoken
   const name = question.normalize('NFKC').trim().replace(AFTER_NAME, '')
-  return resolveTransitPlace(name, rows).kind === 'none' ? null : name
+  const { kind } = resolveTransitPlace(name, rows)
+  return kind === 'none' || kind === 'near' ? null : name
 }

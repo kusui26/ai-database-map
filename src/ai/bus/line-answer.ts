@@ -1,21 +1,26 @@
 /**
  * バスの路線 1 つの答え（2027-01-01・PR-4）。路線は、まちに来る路線の中から名前で探す——全国から名前だけでは探さない（「1 番」「循環線」は
- * 各地にある）。
+ * 各地にある）。政令指定都市は区ごとに数えているので、市の名前で聞かれたら、全部の区から探す。
  */
 
-import { transitMunicipality, type TransitMunicipalityRow } from '@/db/transit'
 import { lineNamed } from '@/domain/transit/district-conditions'
 import { loadTransitLine } from '@/domain/transit/line'
 import { namedLineJa } from '@/domain/transit/lines'
 import { peopleJa } from '@/domain/transit/numbers'
-import { municipalityOf } from '@/domain/transit/municipality'
-import { resolveTransitPlace } from '@/domain/transit/place'
-import { municipalityRows } from '@/domain/transit/search'
+import { type TransitArea } from '@/domain/transit/place'
 import { type TransitLine, type TransitMunicipality } from '@/shared/transit'
 import { type BusAnswer, type BusAsker, townFacts, townFollowUps } from './answer'
+import { askedPlaceOf, type Town, townAt } from './asked-place'
 import { townEn } from './english'
 import { lineFacts, namesOfTown, townLineFacts, withNames } from './facts'
-import { manyAnswer, notFoundAnswer, plainAnswer, whichPlaceAnswer } from './place-answer'
+import {
+  manyAnswer,
+  nearAnswer,
+  notFoundAnswer,
+  plainAnswer,
+  severalAnswer,
+  whichPlaceAnswer,
+} from './place-answer'
 
 /** 聞き返すときに並べる路線の数の上限。 */
 const LINES_MAX = 8
@@ -54,6 +59,24 @@ function lineAnswer(
 
 type LineOfTown = TransitMunicipality['lines'][number]
 
+/** 路線を探す所（まちか、政令指定都市の全体）と、そこに来る路線。 */
+type Searched = {
+  readonly placeJa: string
+  readonly towns: readonly Town[]
+  readonly lines: readonly LineOfTown[]
+}
+
+/** まちごとの路線を 1 つにまとめる（いくつかの区を通る路線は、この路線だけの場所の人を足す）。 */
+function mergedLines(towns: readonly Town[]): LineOfTown[] {
+  const byId = towns
+    .flatMap(({ municipality }) => municipality.lines)
+    .reduce<Map<string, LineOfTown>>((found, line) => {
+      const before = found.get(line.id)?.oneLinePeople ?? 0
+      return found.set(line.id, { ...line, oneLinePeople: before + line.oneLinePeople })
+    }, new Map())
+  return [...byId.values()]
+}
+
 /** 路線の名前を並べる（多ければ途中まで）。 */
 function lineNamesJa(lines: readonly LineOfTown[]): string {
   const names = lines.slice(0, LINES_MAX).map(namedLineJa).join('・')
@@ -61,59 +84,92 @@ function lineNamesJa(lines: readonly LineOfTown[]): string {
 }
 
 /** 名前に当たる路線が無いときの文（似た名前を探せるように、来る路線を並べる）。 */
-function missingSentences(askedJa: string, { labelJa, lines }: TransitMunicipality): string[] {
+function missingSentences(askedJa: string, { placeJa, lines }: Searched): string[] {
   return [
-    `${labelJa}に来るバスの中に、「${askedJa}」という名前の路線は見つかりません。`,
-    ...(lines.length === 0 ? [] : [`このまちに来るのは、${lineNamesJa(lines)}です。`]),
+    `${placeJa}に来るバスの中に、「${askedJa}」という名前の路線は見つかりません。`,
+    ...(lines.length === 0 ? [] : [`${placeJa}に来るのは、${lineNamesJa(lines)}です。`]),
   ]
 }
 
-/** 名前に当たる路線がいくつもあるときの文（系統の番号の枝分かれなど）。 */
+/** 名前に当たる路線がいくつもあるときの文（系統の番号の枝分かれなど）。言えるのは、探した所の中のことだけ。 */
 function severalSentences(
   askedJa: string,
-  { labelJa }: TransitMunicipality,
+  { placeJa }: Searched,
   found: readonly LineOfTown[],
 ): string[] {
   const people = found.reduce((sum, { oneLinePeople }) => sum + oneLinePeople, 0)
   return [
-    `${labelJa}で「${askedJa}」に当たるのは ${found.length} 路線あります（${lineNamesJa(found)}）。`,
+    `${placeJa}で「${askedJa}」に当たるのは ${found.length} 路線あります（${lineNamesJa(found)}）。`,
     people === 0
-      ? 'そのどれか 1 つだけが来る場所に住んでいる人は 0 人です（沿線のどの場所にも、歩いて行ける駅か、ほかのバスか、予約制の交通があります）。'
-      : `そのどれか 1 つだけが来る場所に住んでいる人は、合わせて ${peopleJa(people)}です。`,
+      ? `${placeJa}の中には、そのどれか 1 つだけが来る場所は見つかりません（沿線のどこにも、歩いて行ける駅か、ほかのバスか、予約制の交通があります）。`
+      : `${placeJa}の中で、そのどれか 1 つだけが来る場所に住んでいる人は、合わせて ${peopleJa(people)}です。`,
   ]
 }
 
 /** 名前だけでは 1 つに決まらない路線の答え。来る路線の全部を AI に渡し、近い名前を選ばせる。 */
-function unclearLine(
-  askedJa: string,
-  municipality: TransitMunicipality,
-  found: readonly LineOfTown[],
-): BusAnswer {
+function unclearLine(askedJa: string, searched: Searched, found: readonly LineOfTown[]): BusAnswer {
   const sentences =
     found.length === 0
-      ? missingSentences(askedJa, municipality)
-      : severalSentences(askedJa, municipality, found)
-  const listed = found.length === 0 ? municipality.lines : found
+      ? missingSentences(askedJa, searched)
+      : severalSentences(askedJa, searched, found)
+  const listed = found.length === 0 ? searched.lines : found
   const answer = plainAnswer(sentences, [])
   const facts = [...answer.facts, ...townLineFacts(listed)]
-  return { ...answer, facts: withNames(namesOfTown(municipality), facts), final: 'never' }
+  const names = namesOfTown({
+    districts: searched.towns.flatMap(({ municipality }) => municipality.districts),
+    lines: searched.lines,
+  })
+  return { ...answer, facts: withNames(names, facts), final: 'never' }
 }
 
-async function lineInTown(
-  askedJa: string,
-  row: TransitMunicipalityRow,
-  asker: BusAsker,
-): Promise<BusAnswer> {
-  const municipality = municipalityOf(row)
-  const ids = row.lines.filter((line) => lineNamed(line, askedJa)).map(({ id }) => id)
-  const found = municipality.lines.filter(({ id }) => ids.includes(id))
+/** 路線の答えと一緒に開くまち：その路線だけが来る場所の人が、いちばん多いまち（まちが 1 つなら、そのまち）。 */
+function townOfLine({ towns }: Searched, id: string): Town | null {
+  const peopleIn = ({ municipality }: Town): number =>
+    municipality.lines.find((line) => line.id === id)?.oneLinePeople ?? -1
+  const [first = null, ...others] = towns
+  return others.reduce<Town | null>(
+    (most, town) => (most === null || peopleIn(town) > peopleIn(most) ? town : most),
+    first,
+  )
+}
+
+/** 名前に当たる路線を探して答える。名前がぴったり同じものが 1 つなら、それ。 */
+async function lineAmong(askedJa: string, searched: Searched, asker: BusAsker): Promise<BusAnswer> {
+  const found = searched.lines.filter(({ operatorJa, nameJa }) =>
+    lineNamed({ operator: operatorJa, name: nameJa }, askedJa),
+  )
   const exact = found.filter(({ nameJa }) => nameJa === askedJa)
   const [only, ...others] = exact.length === 1 ? exact : found
-  if (only === undefined || others.length > 0) return unclearLine(askedJa, municipality, found)
-  const line = await loadTransitLine(only.id)
-  return line === null
-    ? unclearLine(askedJa, municipality, [])
-    : lineAnswer(line, municipality, await townFollowUps([], { row, municipality }, asker))
+  if (only === undefined || others.length > 0) return unclearLine(askedJa, searched, found)
+  const [line, town] = [await loadTransitLine(only.id), townOfLine(searched, only.id)]
+  return line === null || town === null
+    ? unclearLine(askedJa, searched, [])
+    : lineAnswer(line, town.municipality, await townFollowUps([], town, asker))
+}
+
+/** まち 1 つの中から探す。 */
+function lineInTown(askedJa: string, town: Town, asker: BusAsker): Promise<BusAnswer> {
+  const { labelJa, lines } = town.municipality
+  return lineAmong(askedJa, { placeJa: labelJa, towns: [town], lines }, asker)
+}
+
+/** 政令指定都市（と東京 23 区）の、全部の区から探す。都道府県は広いので、市区町村を聞く。 */
+async function lineInArea(
+  askedJa: string,
+  { kind, nameJa, municipalities }: TransitArea,
+  asker: BusAsker,
+): Promise<BusAnswer> {
+  if (kind === 'prefecture') {
+    return plainAnswer(
+      [
+        `路線は、市区町村の名前と一緒に聞いてください（${nameJa}の中にも、同じような名前の路線がいくつもあるため）。`,
+      ],
+      [],
+    )
+  }
+  const loaded = await Promise.all(municipalities.map(({ code }) => townAt(code)))
+  const towns = loaded.flatMap((town) => town ?? [])
+  return lineAmong(askedJa, { placeJa: nameJa, towns, lines: mergedLines(towns) }, asker)
 }
 
 /** 路線の質問に答える。`placeJa` は、どのまちの路線か（言われていなければ、開いているまち）。 */
@@ -121,11 +177,21 @@ export async function answerBusLine(
   { lineJa, placeJa }: { readonly lineJa: string; readonly placeJa: string | null },
   asker: BusAsker,
 ): Promise<BusAnswer> {
-  const place = placeJa === null ? null : resolveTransitPlace(placeJa, await municipalityRows())
-  if (place?.kind === 'many') return manyAnswer(placeJa ?? '', place.rows, 'districts')
-  if (place !== null && place.kind !== 'one') return notFoundAnswer(placeJa ?? '')
-  const code = place?.row.code ?? asker.openCode
-  if (code === null) return whichPlaceAnswer()
-  const row = await transitMunicipality(code)
-  return row === null ? whichPlaceAnswer() : lineInTown(lineJa, row, asker)
+  const place = await askedPlaceOf(placeJa, asker.openCode)
+  switch (place.kind) {
+    case 'town':
+      return lineInTown(lineJa, place.town, asker)
+    case 'area':
+      return lineInArea(lineJa, place.area, asker)
+    case 'many':
+      return manyAnswer(placeJa ?? '', place.rows, 'districts')
+    case 'several':
+      return severalAnswer(place.rows, 'districts')
+    case 'near':
+      return nearAnswer(placeJa ?? '', place.rows, 'districts')
+    case 'none':
+      return notFoundAnswer(placeJa ?? '')
+    case 'unsaid':
+      return whichPlaceAnswer()
+  }
 }

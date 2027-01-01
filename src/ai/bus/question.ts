@@ -6,6 +6,8 @@
  *
  * - バスの画面（`/bus`）：駅のまわりの値（地価・乗降客数・災害…）や天気などを聞いているのでなければ、バスの質問
  * - ふだんの地図：バスの路線・本数・交通空白などの言葉があるときだけ。バス停の**数**は、駅のまわりの値なので今までどおり
+ * - **駅を探す質問（「駅から離れた場所で、地価が安い駅は？」）は、どちらの画面でもバスの質問ではない**——バスの回の道具には、駅を並べる
+ *   ものが無い
  */
 
 /** 全角の英数字・記号をそろえ、空白を外す。 */
@@ -33,13 +35,21 @@ const BUS_ENGLISH =
 /** 駅を並べる・比べる質問（「バス停が多い駅」「本数の多い駅」）は、駅のまわりの値。 */
 const ABOUT_STATIONS =
   /(?:多い|少ない|ない|ある|高い|安い|増えている|増えた|減った|減る)駅(?:は|って|を|ラ|ト|が|$|[?。])/
+/** 駅を探す質問（「交通の便がいい駅は？」「車なしで暮らせる駅を教えて」「どの駅がいい？」）。 */
+const ASKS_STATIONS =
+  /(?:どの|どこの)駅|駅(?:は|って)?(?:どこ|教えて|おしえて|の?(?:一覧|ランキング|リスト|順位)|ベスト|トップ|top)|駅を(?:\d|教|おし|探|さが|挙|並|選|比|出|知)|駅(?:は|って)?[?!。]*$/
 
-/** ふだんの地図で、バスの話か。 */
-function mentionsBus(text: string): boolean {
-  if (TRANSPORT_GAP.test(text) || BUS_ENGLISH.test(text)) return !STOP_COUNT.test(text)
+/** 「バス」の言葉があるか（「バスタ」「バスケ」は除く）。 */
+function saysBus(text: string): boolean {
+  return BUS.test(text.replace(NOT_BUS, '')) || BUS_ENGLISH.test(text)
+}
+
+/** バスか交通空白の話か。駅を探す質問と、バス停の数は、駅のまわりの値なので違う。 */
+function mentionsTransport(text: string): boolean {
+  if ([STOP_COUNT, ASKS_STATIONS, ABOUT_STATIONS].some((each) => each.test(text))) return false
+  if (TRANSPORT_GAP.test(text) || BUS_ENGLISH.test(text)) return true
   const rest = text.replace(NOT_BUS, '')
-  if (!BUS.test(rest) || STOP_COUNT.test(rest) || ABOUT_STATIONS.test(rest)) return false
-  return BUS_SERVICE.test(rest)
+  return BUS.test(rest) && BUS_SERVICE.test(rest)
 }
 
 /** 駅のまわりの値・災害・アプリの外のこと（バスの画面でも、いつもの答え方をする）。 */
@@ -48,14 +58,28 @@ const OTHER_TOPICS =
 /** まち全体の人口の動きと年齢（1 路線だけの場所の数ではない・いつもの答え方のほうが、国勢調査の値を持っている）。 */
 const WHOLE_POPULATION =
   /人口(?:は|が|の)?(?:増え|減っ|減る|伸び|推移|増減)|生産年齢|高齢化率(?:は|って|を)|沿線の(?:人口|駅)|線の駅|(?:周り|まわり|周辺)(?:の|\d).*人口|70(?:㎡|m2|平米)/
+/** まち全体の人口の、これから（「島田市の人口は、2050 年にはどうなる？」）。「1 路線だけの地区の人口は…」は違う。 */
+const FUTURE_POPULATION =
+  /^(?!.*路線)(?:(?:[^、。]{1,12}(?:[都道府県市町村]|(?<!地)区)|(?:この|うちの)まち)の)?総?人口(?:は|って|が)?、?(?:20[2-5]\d年|将来|これから|この先|今後|どうな)/
 /** 駅を主語にした質問（「日吉駅の人口」「東京駅のまわり」「尼崎駅について」）。 */
 const STATION_SUBJECT =
   /駅(?:の|って|は(?!な|無)|に(?:つい|住)|周辺|まわり|近く)(?!.*(?:遠|近い|から))/
 
+/** 駅のまわりの値・まち全体の人口・アプリの外のことを聞いているか。 */
+function asksOtherValue(text: string): boolean {
+  return [OTHER_TOPICS, WHOLE_POPULATION, FUTURE_POPULATION].some((each) => each.test(text))
+}
+
+/** ふだんの地図で、バスの話か。「駅から離れた場所の地価は？」のように、バスと言わずにほかの値を聞いているものは違う。 */
+function mentionsBus(text: string): boolean {
+  return mentionsTransport(text) && (saysBus(text) || !asksOtherValue(text))
+}
+
 /** バスの画面で、バスの話ではない質問か。 */
 function isOtherTopic(text: string): boolean {
-  const patterns = [OTHER_TOPICS, WHOLE_POPULATION, STATION_SUBJECT, ABOUT_STATIONS]
-  return patterns.some((pattern) => pattern.test(text)) && !mentionsBus(text)
+  const aboutStations = [STATION_SUBJECT, ABOUT_STATIONS, ASKS_STATIONS]
+  const isOther = asksOtherValue(text) || aboutStations.some((each) => each.test(text))
+  return isOther && !mentionsTransport(text)
 }
 
 /** その回の、画面の様子。 */

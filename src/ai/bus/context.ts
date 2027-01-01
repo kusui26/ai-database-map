@@ -22,12 +22,14 @@ export type BusSpot = { readonly nameJa: string; readonly lon: number; readonly 
 export type BusContext = {
   readonly knowledge: readonly FactLine[]
   readonly nation: readonly FactLine[]
-  /** 開いているまち（無ければ、選んでいる場所のあるまち）。 */
+  /** 「このまち」：選んでいる場所のあるまち。場所を選んでいなければ（あるまちが分からなければ）、開いているまち。 */
   readonly town: BusPlace | null
   readonly here: BusPlace | null
+  /** `town` が、選んでいる場所のあるまちか。 */
+  readonly isTownOfHere: boolean
   /** そのまちの地区と路線の名前（質問に出てきたら、調べさせる）。 */
   readonly townNames: readonly string[]
-  /** 「このまち」のコード（開いているまち。無ければ、選んでいる場所のあるまち）。 */
+  /** 「このまち」のコード。 */
   readonly openCode: string | null
 }
 
@@ -84,12 +86,15 @@ export async function busContext(
   spot: BusSpot | null,
 ): Promise<BusContext> {
   const [nation, here] = await Promise.all([loadedNation(), spotPlace(spot)])
-  const code = openCode ?? here?.code ?? null
+  const codeOfHere = here?.code ?? null
+  // 島田市を開いて藤枝駅を選んでいれば、画面は「現在の対象：藤枝駅」なので、「このまち」は藤枝市。
+  const code = codeOfHere ?? openCode
   return {
     knowledge: knowledgeFacts(nation),
     nation: nationFacts(nation),
     ...(await townContext(code)),
     here: here?.place ?? null,
+    isTownOfHere: codeOfHere !== null,
     openCode: code,
   }
 }

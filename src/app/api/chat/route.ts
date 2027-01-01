@@ -134,8 +134,11 @@ function messageText(message: InboundMessage): string {
 
 /** AI を使わずに答えるバスの質問の、1 分あたりの上限（IP ごと。会場の 1 つの回線を大勢で使っても足りる数）。 */
 const DIRECT_PER_MINUTE = 120
-/** バスの質問で、モデルに渡す直前のやりとりの数（質問をふくむ）。 */
+/** どの質問も合わせた、1 分あたりの上限（IP ごと）。**中身を読む前に**数える（質問の見分けに、時間を使わせない）。 */
+const REQUESTS_PER_MINUTE = 150
+/** バスの質問で、モデルに渡す直前のやりとりの数（質問をふくむ）と、1 つの長さの上限（答えの文が収まる長さ）。 */
 const BUS_HISTORY_MESSAGES = 6
+const BUS_HISTORY_CHARS = 1_000
 
 /** 会話履歴の合計文字数の上限（500 字ガードを履歴詰め込みで回避されないため・plan_fable §7）。 */
 const MAX_CONVERSATION_CHARS = 4000
@@ -373,7 +376,7 @@ type ReceivedChat = {
   readonly isDirect: boolean
 }
 
-/** 会話が長すぎないか。バスの質問は、直前のやりとりだけをモデルに渡すので、全体の長さを見ない（`ai/bus/`）。 */
+/** 会話が長すぎないか。バスの質問は、直前のやりとりだけを、短く切ってモデルに渡すので、全体の長さを見ない（`busResponse`）。 */
 function isTooLong(conversation: ReceivedChat['conversation'], isBus: boolean): boolean {
   const totalChars = conversation.reduce((sum, message) => sum + message.text.length, 0)
   return !isBus && totalChars > MAX_CONVERSATION_CHARS
@@ -406,11 +409,11 @@ async function receivedChat(request: Request): Promise<ReceivedChat | Response> 
   if (lastUser.text.length > MAX_INPUT_CHARS) {
     return apiError('BAD_REQUEST', `入力は ${MAX_INPUT_CHARS} 文字以内にしてください。`, 400)
   }
-  const isBus = isBusQuestion(conversation, parsed.data)
+  const isBus = await isBusQuestion(conversation, parsed.data)
   if (isTooLong(conversation, isBus)) {
     return apiError('BAD_REQUEST', TOO_LONG_JA, 400)
   }
-  const isDirect = isBus && (await isPresetQuestion(lastUser.text))
+  const isDirect = isBus && (await isPresetQuestion(lastUser.text, parsed.data))
   return { data: parsed.data, conversation, question: lastUser.text, isBus, isDirect }
 }
 
@@ -430,10 +433,12 @@ async function busResponse(
   { data, conversation, question }: ReceivedChat,
   startedAt: number,
 ): Promise<Response> {
-  const recent = conversation.slice(-BUS_HISTORY_MESSAGES)
+  const recent = conversation
+    .slice(-BUS_HISTORY_MESSAGES)
+    .map(({ role, text }) => textMessage(role, text.slice(0, BUS_HISTORY_CHARS)))
   const turn = {
     question,
-    messages: await convertToModelMessages(recent.map((each) => textMessage(each.role, each.text))),
+    messages: await convertToModelMessages(recent),
     utterances: conversation.map((message) => message.text),
     openCode: data.bus?.municipality ?? null,
     onBusScreen: data.bus !== undefined,
@@ -449,19 +454,25 @@ async function busResponse(
   return createUIMessageStreamResponse({ stream })
 }
 
+/** 回数の上限を超えたときの応答。 */
+function tooManyRequests(retryAfterMs: number): Response {
+  const retryAfter = Math.ceil(retryAfterMs / 1000)
+  return apiError(
+    'RATE_LIMITED',
+    `リクエストが多すぎます。${retryAfter}秒後に再試行してください。`,
+    429,
+  )
+}
+
 export async function POST(request: Request): Promise<Response> {
   const startedAt = Date.now()
-  // 1) 入力の検証と、レート制限（断るのは、どちらも応答を返す前。上限のほうを先に言う）
+  const ip = clientIp(request)
+  // 1) 回数の上限（中身を読む前に、全部の質問で 1 度）→ 入力の検証 → AI の質問かどうかで分けた上限（検証より、上限のほうを先に言う）
+  const all = limitPerMinute(`chat-all:${ip}`, REQUESTS_PER_MINUTE, startedAt)
+  if (!all.ok) return tooManyRequests(all.retryAfterMs)
   const received = await receivedChat(request)
-  const limit = limitFor(received, clientIp(request), startedAt)
-  if (!limit.ok) {
-    const retryAfter = Math.ceil(limit.retryAfterMs / 1000)
-    return apiError(
-      'RATE_LIMITED',
-      `リクエストが多すぎます。${retryAfter}秒後に再試行してください。`,
-      429,
-    )
-  }
+  const limit = limitFor(received, ip, startedAt)
+  if (!limit.ok) return tooManyRequests(limit.retryAfterMs)
   if (received instanceof Response) return received
 
   // 2) バスの質問は、専用の道具とプロンプトで答える（AI の鍵が無くても、サーバの文と表で答えられる）。

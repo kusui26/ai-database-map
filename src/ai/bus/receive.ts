@@ -6,8 +6,8 @@
  */
 
 import { stationByGrp } from '@/db/queries'
-import { busPresetOf } from '@/shared/bus-questions'
 import { MAP_POINT_LABEL_JA, mapPointFromTuple } from '@/shared/map-point'
+import { MAX_INPUT_CHARS } from '../client'
 import { type BusSpot } from './context'
 import { knownPresetOf } from './presets'
 import { asksAboutBus } from './question'
@@ -29,30 +29,45 @@ export function hasSelection({ selectedGrp, selectedPoint }: ReceivedSituation):
 }
 
 /**
- * 最後の質問が、バスの質問か。1 つ前の質問がバスの質問なら、続きの短い質問と、答えの下の候補（決まった質問）もバスの質問とみる——
- * 候補には「バス」と書いていないものがある（「島田市で、日曜に 1 本も来ない地区は？」）。
+ * 決まった質問の中の名前を、どのまちの中で読むか（開いているまち）。駅か地点を選んでいるあいだは、その場所のあるまちになるが、ここでは
+ * まだ分からないので null（まちの名前そのものだけを読む）。
  */
-export function isBusQuestion(
-  conversation: readonly Spoken[],
-  situation: ReceivedSituation,
-): boolean {
-  const onBusScreen = situation.bus !== undefined && !hasSelection(situation)
-  return conversation
-    .filter(({ role }) => role === 'user')
-    .reduce(
-      (afterBusAnswer, { text }) =>
-        asksAboutBus(text, { onBusScreen, afterBusAnswer }) ||
-        (afterBusAnswer && busPresetOf(text) !== null),
-      false,
-    )
+function readingTown(situation: ReceivedSituation): string | null {
+  return hasSelection(situation) ? null : (situation.bus?.municipality ?? null)
 }
 
 /** AI を使わずに答えられる質問か（AI の回数の上限に数えない）。確かめられなければ、AI の質問として数える。 */
-export async function isPresetQuestion(question: string): Promise<boolean> {
-  return knownPresetOf(question).then(
+export async function isPresetQuestion(
+  question: string,
+  situation: ReceivedSituation,
+): Promise<boolean> {
+  return knownPresetOf(question, readingTown(situation)).then(
     (preset) => preset !== null,
     () => false,
   )
+}
+
+/** 見分けに読む発話の数（新しいものから）。これより前のやりとりは、いまの質問の読み方を変えない。 */
+const READ_UTTERANCES = 30
+
+/**
+ * 最後の質問が、バスの質問か。1 つ前の質問がバスの質問なら、続きの短い質問と、答えの下の候補（決まった質問）もバスの質問とみる——
+ * 候補には「バス」と書いていないものがある（「島田市で、日曜に 1 本も来ない地区は？」）。発話は、入力欄の上限までを読む（送られてくる会話は
+ * 長さを選べるので、そのままでは長い文の見分けでサーバが止まる）。
+ */
+export async function isBusQuestion(
+  conversation: readonly Spoken[],
+  situation: ReceivedSituation,
+): Promise<boolean> {
+  const onBusScreen = situation.bus !== undefined && !hasSelection(situation)
+  const isBus = async (text: string, afterBusAnswer: boolean): Promise<boolean> =>
+    asksAboutBus(text, { onBusScreen, afterBusAnswer }) ||
+    (afterBusAnswer && (await isPresetQuestion(text, situation)))
+  return conversation
+    .filter(({ role }) => role === 'user')
+    .slice(-READ_UTTERANCES)
+    .map(({ text }) => text.slice(0, MAX_INPUT_CHARS))
+    .reduce(async (before, text) => isBus(text, await before), Promise.resolve(false))
 }
 
 /** 選んでいる駅か地点（読めなければ null＝場所なしで答える）。 */

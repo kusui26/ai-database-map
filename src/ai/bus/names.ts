@@ -94,12 +94,20 @@ function readable(names: readonly string[]): Set<string> {
   return new Set(names.map(plainText).filter((name) => name.length > 1))
 }
 
+/** 値の行に付いている、地区・路線・会社の名前の全部（1 字の名前は、ふつうの言葉と見分けられないので入れない）。 */
+export function listedNames(
+  facts: readonly Pick<FactLine, 'names'>[],
+  kind: keyof TownNames,
+): string[] {
+  const names = facts.flatMap((each) => each.names?.[kind] ?? [])
+  return [...readable(names)]
+}
+
 /**
  * 地区と路線の名前の出てくる所。会社の名前も一緒に探す（「加古川市」の中の「加古」を、地区の名前にしない）。地区・路線・会社のうち 2 つ以上に
  * ある名前（「巡回バス」という会社と路線）は、どれのことか分からないので取らない。
  */
-export function namedIn(text: string, facts: readonly FactLine[]): Named[] {
-  const names = townNames(facts)
+export function namedAmong(text: string, names: readonly TownNames[]): Named[] {
   const kinds = [
     ['district', readable(names.flatMap((each) => each.districts))],
     ['line', readable(names.flatMap((each) => each.lines))],
@@ -115,4 +123,9 @@ export function namedIn(text: string, facts: readonly FactLine[]): Named[] {
       ? []
       : [{ ...mention, kind }]
   })
+}
+
+/** 値の行に付いている名前の、文の中に出てくる所。 */
+export function namedIn(text: string, facts: readonly FactLine[]): Named[] {
+  return namedAmong(text, townNames(facts))
 }

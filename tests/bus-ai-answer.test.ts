@@ -56,6 +56,12 @@ const LIST = [
   listed('13206', '東京都', '府中市', 260_000),
   listed('34208', '広島県', '府中市', 35_000),
   listed('22209', '静岡県', '島田市', 92_000),
+  listed('22214', '静岡県', '藤枝市', 140_000),
+  listed('43364', '熊本県', '玉東町', 5_000, 749),
+  listed('11343', '埼玉県', '小川町', 27_000),
+  ...['葵区', '駿河区', '清水区'].map((ward, index) =>
+    listed(String(22_101 + index), '静岡県', `静岡市${ward}`, 200_000 - index, 100),
+  ),
   listed('39201', '高知県', '高知市', 320_000, 27_003),
   listed('39209', '高知県', '土佐清水市', 10_962.4, 1_303.4),
   ...['鶴見区', '神奈川区', '西区', '中区', '南区', '港北区', '戸塚区'].map((ward, index) =>
@@ -63,13 +69,34 @@ const LIST = [
   ),
 ]
 
+/** 静岡市の 2 つの区を通る路線（葵区には、この路線だけの所がある。駿河区には無い）。 */
+const ABE = { id: 'abe0000000', operator: 'しずてつジャストライン', name: '安倍線' }
+const wardRow = (code: string, ward: string, onePeople: number) =>
+  townRow({
+    ...{ code, name: `静岡市${ward}`, label: `静岡県静岡市${ward}` },
+    lines: [townLine({ ...ABE, onePeople }), townLine({ id: `own${code}`, name: `${ward}循環` })],
+    districts: [townDistrict({ lineId: onePeople > 0 ? ABE.id : `own${code}` })],
+  })
+
 /** 同じ番号の枝分かれのある路線（王40甲・王40丙）と、路線の無いまち。 */
 const BRANCHES = ['王４０甲', '王４０丙'].map((name, index) =>
   townLine({ id: `ou40${index}`, operator: '都営バス', name, onePeople: 0 }),
 )
 const TOWNS = new Map([
   ['39209', townRow({ lines: [KUBOTSU, townLine(), ...BRANCHES] })],
-  ['22209', townRow({ code: '22209', name: '島田市', label: '静岡県島田市', fewStops: true })],
+  [
+    '22209',
+    townRow({
+      ...{ code: '22209', name: '島田市', label: '静岡県島田市', fewStops: true },
+      districts: ['東町', '小川町'].map((district) => townDistrict({ district, sunday: 0 })),
+    }),
+  ],
+  ['22214', townRow({ code: '22214', name: '藤枝市', label: '静岡県藤枝市' })],
+  ['43364', townRow({ code: '43364', name: '玉東町', label: '熊本県玉東町' })],
+  ['11343', townRow({ code: '11343', name: '小川町', label: '埼玉県小川町' })],
+  ['22101', wardRow('22101', '葵区', 14_904)],
+  ['22102', wardRow('22102', '駿河区', 0)],
+  ['22103', townRow({ code: '22103', name: '静岡市清水区', label: '静岡県静岡市清水区' })],
   [
     '39201',
     townRow({
@@ -81,6 +108,7 @@ const TOWNS = new Map([
 ])
 
 const OPEN: BusAsker = { openCode: '39209', onBusScreen: true }
+const SHIMADA: BusAsker = { openCode: '22209', onBusScreen: true }
 const NATION: BusAsker = { openCode: null, onBusScreen: true }
 const USUAL: BusAsker = { openCode: null, onBusScreen: false }
 
@@ -135,6 +163,47 @@ describe('どのまちのことか', () => {
     expect(textOf(answer)).toContain('まちどうしの順位は')
   })
 
+  it('政令指定都市のある都道府県では、「58 の市区町村」のように、区まで数えた数を市区町村の数と言わない', async () => {
+    const shizuoka = textOf(await answerBus(ask({ placeJa: '静岡県' }), NATION))
+    expect(shizuoka).toContain('（政令指定都市は区ごとで、5 に分けています）')
+    const kochi = textOf(await answerBus(ask({ placeJa: '高知県' }), NATION))
+    expect(kochi).toContain('（2 の市区町村）')
+  })
+
+  it('開いているまちの地区の名前なら、よその似た名前・同じ名前のまちへ行かない', async () => {
+    for (const district of ['東町', '小川町']) {
+      const answer = await answerBus(ask({ placeJa: district }), SHIMADA)
+      expect(answer.effect, district).toMatchObject({ code: '22209', districtJa: district })
+      expect(textOf(answer), district).toContain(`${district}では`)
+    }
+    expect((await answerBus(ask({ placeJa: '埼玉県小川町' }), SHIMADA)).effect.code).toBe('11343')
+  })
+
+  it('AI が、地区の名前に、まちの名前や「地区」「のほう」を付けて渡しても、その地区', async () => {
+    const asked = [
+      '土佐清水市中浜',
+      '高知県土佐清水市の中浜',
+      '中浜地区',
+      '中浜のほう',
+      '中浜あたり',
+    ]
+    for (const name of asked) {
+      const answer = await answerBus(ask({ query: { districts: [name] } }), OPEN)
+      expect(answer.effect.districtJa, name).toBe('中浜')
+    }
+    const missing = await answerBus(ask({ query: { districts: ['大浜のほう'] } }), OPEN)
+    expect(textOf(missing)).toContain('「大浜のほう」は、')
+  })
+
+  it('名前の一部だけが当たるまちは、そのまちの数を答えずに、聞き返す', async () => {
+    const answer = await answerBus(ask({ placeJa: '東町', view: 'outlook' }), NATION)
+    expect(textOf(answer)).toBe(
+      '「東町」という市区町村は見つかりませんでした。名前の似たまちは、熊本県玉東町です。地区の名前なら、市区町村の名前も一緒に入れてください（例：土佐清水市の中浜）。',
+    )
+    expect(answer).toMatchObject({ final: 'alone', effect: { code: null, panel: null } })
+    expect(answer.effect.suggestionsJa).toEqual(['熊本県玉東町は、2050 年にはどうなる？'])
+  })
+
   it('見つからない名前', async () => {
     const answer = await answerBus(ask({ placeJa: 'ほげ市' }), OPEN)
     expect(textOf(answer)).toContain('「ほげ市」という市区町村は見つかりませんでした。')
@@ -173,6 +242,23 @@ describe('ビューごとの答え', () => {
     // 地区で区切った文が、「。。」や、句点の無い文にならない
     expect(textOf(official)).not.toContain('。。')
     expect(textOf(official).endsWith('。')).toBe(true)
+  })
+
+  it('先の年を、地区や条件を絞って聞かれたら、まち全体ではなく、絞った地区の数で答える', async () => {
+    const one = await answerBus(ask({ view: 'outlook', query: { districts: ['中浜'] } }), OPEN)
+    expect(textOf(one)).toContain('高知県土佐清水市の中浜で、')
+    expect(textOf(one)).toContain('2025 年の 369 人から、2050 年には 145 人になる推計です')
+    expect(one.effect).toMatchObject({ districtJa: '中浜', panel: { type: 'busDistricts' } })
+    const narrowed = ask({ view: 'outlook', year: 2040, query: { maxTrips: 5 } })
+    expect(textOf(await answerBus(narrowed, OPEN))).toContain(
+      '地区ごとの推計があるのは 2050 年だけなので、2050 年の数です。',
+    )
+  })
+
+  it('まち全体を聞く形でも、地区や条件を言われていれば、その地区で答える', async () => {
+    const answer = await answerBus(ask({ view: 'overview', placeJa: '東町' }), SHIMADA)
+    expect(textOf(answer)).toContain('東町では、')
+    expect(answer.effect.panel).toMatchObject({ type: 'busDistricts', total: 1 })
   })
 
   it('条件に合う地区が無ければ、表を出さない', async () => {
@@ -280,7 +366,9 @@ describe('路線を聞かれたとき', () => {
   it('番号の枝分かれのように、いくつも当たれば、並べて、どれか 1 つだけの所の人を言う', async () => {
     const answer = await line('王40')
     expect(textOf(answer)).toContain('「王40」に当たるのは 2 路線あります')
-    expect(textOf(answer)).toContain('住んでいる人は 0 人です（沿線のどの場所にも')
+    expect(textOf(answer)).toContain(
+      '高知県土佐清水市の中には、そのどれか 1 つだけが来る場所は見つかりません',
+    )
     expect(answer.final).toBe('never')
   })
 
@@ -288,6 +376,42 @@ describe('路線を聞かれたとき', () => {
     const answer = await line('ない線')
     expect(textOf(answer)).toContain('「ない線」という名前の路線は見つかりません。')
     expect(textOf(answer)).toContain('「窪津線」')
+  })
+
+  it('政令指定都市の名前なら、全部の区から探す。この路線だけの所の人が多い区を開く', async () => {
+    const answer = await line('安倍線', '静岡市', NATION)
+    expect(db.transitLine).toHaveBeenCalledWith(ABE.id)
+    expect(answer.final).toBe('never')
+    expect(answer.effect.code).toBe('22101')
+    // 区ごとの路線の名前がいくつも当たれば、並べる。無ければ、市の中に無いと言う
+    expect(textOf(await line('循環', '静岡市', NATION))).toContain(
+      '静岡市で「循環」に当たるのは 2 路線あります',
+    )
+    expect(textOf(await line('ない線', '静岡市', NATION))).toContain(
+      '静岡市に来るバスの中に、「ない線」という名前の路線は見つかりません。',
+    )
+  })
+
+  it('いくつかの区を通る路線の、この路線だけの所の人は、区を足す', async () => {
+    const both = [wardRow('22101', '葵区', 100.4), wardRow('22102', '駿河区', 50.4)]
+    const [first, second] = both
+    if (first === undefined || second === undefined) throw new Error('見本が無い')
+    TOWNS.set('22101', first).set('22102', second)
+    const answer = await line('しずてつジャストライン', '静岡市', NATION)
+    expect(answer.final).toBe('never')
+    expect(db.transitLine).toHaveBeenCalledWith(ABE.id)
+    TOWNS.set('22101', wardRow('22101', '葵区', 14_904)).set('22102', wardRow('22102', '駿河区', 0))
+  })
+
+  it('都道府県の名前だけなら、市区町村を聞く（「見つかりませんでした」と言わない）', async () => {
+    const answer = await line('安倍線', '静岡県', NATION)
+    expect(textOf(answer)).toContain('路線は、市区町村の名前と一緒に聞いてください')
+    expect(db.transitLine).not.toHaveBeenCalled()
+  })
+
+  it('開いているまちの地区の名前と一緒に聞かれたら、そのまちの路線', async () => {
+    const answer = await line('足摺線', '中浜')
+    expect(answer.effect.code).toBe('39209')
   })
 
   it('まちが分からなければ、路線を全国から探さずに、まちを聞く', async () => {
@@ -328,23 +452,73 @@ describe('決まった質問（AI を使わない）', () => {
     expect(await orderOf('noSunday')).toBeNull()
   })
 
-  it('まちの名前の所が、知っているまちでなければ、決まった質問にしない（AI が読む）', async () => {
-    for (const text of ['このまちは、2050 年にはどうなる？', '日本は、2050 年にはどうなる？']) {
-      expect(await knownPresetOf(text), text).toBeNull()
-      expect(await presetAnswer(text, OPEN), text).toBeNull()
-    }
-    expect(await knownPresetOf(busQuestionJa('outlook', '府中市'))).toEqual({
-      id: 'outlook',
-      placeJa: '府中市',
-    })
+  it('まちの名前の所に、まちと地区の名前のほかの言葉があれば、決まった質問にしない（AI が読む）', async () => {
+    const others = [
+      '日本は、2050 年にはどうなる？',
+      '島田市と藤枝市で、日曜に 1 本も来ない地区は？',
+      '国の調査の下調べ用に、島田市の平日 5 本以下の地区の候補の一覧を作って',
+      '島田市の人口は、2050 年にはどうなる？',
+      '島田市のほかの地区は、2050 年にはどうなる？',
+      // 一覧に無い地区（駅の近くなど）かもしれないが、地区の名前とは言い切れない
+      '島田市ほげ町で、バスが 1 路線だけの地区は？',
+    ]
+    for (const text of others) expect(await presetAnswer(text, OPEN), text).toBeNull()
+  })
+
+  it('AI が、並べたまちを 1 つの名前として渡しても、2 つ目を地区の名前にしない', async () => {
+    const answer = await answerBus(ask({ placeJa: '島田市と藤枝市' }), NATION)
+    expect(textOf(answer)).toBe(
+      'まちごとに、1 つずつ見られます（静岡県島田市・静岡県藤枝市）。どのまちから見ますか？',
+    )
+    expect(answer.effect.suggestionsJa).toHaveLength(2)
+  })
+
+  it('「島田市内」・「このまち」・地区の名前は、決まった質問のまま答える', async () => {
+    const inside = await presetAnswer('島田市内で、日曜に 1 本も来ない地区は？', NATION)
+    expect(inside?.effect.code).toBe('22209')
+    expect(inside && textOf(inside)).toContain('条件（日曜に 1 本も来ない）に合う地区は 2 か所')
+    const here = await presetAnswer('このまちは、2050 年にはどうなる？', OPEN)
+    expect(here?.sentencesJa[0]).toContain('高知県土佐清水市の、')
+    expect(await presetAnswer('このまちは、2050 年にはどうなる？', NATION)).toBeNull()
+    const district = await presetAnswer('東町は、2050 年にはどうなる？', SHIMADA)
+    expect(district?.effect).toMatchObject({ code: '22209', districtJa: '東町' })
+    expect(district && textOf(district)).toContain('静岡県島田市の東町で、')
+    const draft = await presetAnswer(busQuestionJa('draft', '東町'), SHIMADA)
+    expect(draft?.sentencesJa.join('')).toContain('条件（地区の名前が「東町」）に合うのは、1 地区')
+  })
+
+  it('開いていないときの「東町は、…」は、似た名前のまち（玉東町）の答えにしない', async () => {
+    expect(await presetAnswer('東町は、2050 年にはどうなる？', NATION)).toBeNull()
+  })
+
+  it('同じ名前のまちがいくつもあるときは、AI を使わずに聞き返す', async () => {
+    const answer = await presetAnswer(busQuestionJa('outlook', '府中市'), NATION)
+    expect(answer && textOf(answer)).toContain('どちらのことですか？')
   })
 
   it('まちの一覧を読めなければ、決まった質問とは数えない（AI の回数の上限で守る）', async () => {
-    expect(await isPresetQuestion(busQuestionJa('outlook', '島田市'))).toBe(true)
+    const counted = (text: string) => isPresetQuestion(text, {})
+    expect(await counted(busQuestionJa('outlook', '島田市'))).toBe(true)
     clearMunicipalityCache()
     db.transitMunicipalityList.mockRejectedValue(new Error('読めない'))
-    expect(await isPresetQuestion(busQuestionJa('outlook', '島田市'))).toBe(false)
-    expect(await isPresetQuestion(busQuestionJa('outlook'))).toBe(true)
+    expect(await counted(busQuestionJa('outlook', '島田市'))).toBe(false)
+    expect(await counted(busQuestionJa('outlook'))).toBe(true)
+  })
+
+  it('決まった質問と数えたもの（AI の回数に数えない）には、いつも AI なしで答えられる', async () => {
+    const texts = ['東町', '小川町', '島田市', '島田市東町', '府中市', '静岡市', 'このまち', 'ほげ']
+    const situations = [
+      { given: { bus: { municipality: '22209' } }, asker: SHIMADA },
+      // 駅を選んでいれば、「このまち」は駅のあるまち（数えるときは、まだ分からない）
+      { given: { bus: { municipality: '22209' }, selectedGrp: '藤枝#0' }, asker: OPEN },
+      { given: {}, asker: NATION },
+    ]
+    for (const { given, asker } of situations) {
+      for (const text of texts.map((name) => busQuestionJa('over75', name))) {
+        if (!(await isPresetQuestion(text, given))) continue
+        expect(await presetAnswer(text, asker), `${text} ${asker.openCode}`).not.toBeNull()
+      }
+    }
   })
 
   it('数え方と全国の答えのあとの候補は、まちを開いていれば、そのまちのこと', async () => {
@@ -373,8 +547,48 @@ describe('AI が止まっているとき', () => {
     const answer = await fallbackAnswer('どのくらい不便なの？', NATION, true)
     expect(textOf(answer)).toContain('AI を使わずにすぐ出せます')
     for (const chip of answer.effect.suggestionsJa) {
-      expect(await knownPresetOf(chip), chip).not.toBeNull()
+      expect(await knownPresetOf(chip, null), chip).not.toBeNull()
     }
+  })
+
+  it('画面の例のような、決まった言い方の条件は読んで絞る', async () => {
+    const few = await fallbackAnswer('平日 5 本以下の地区だけで、候補の一覧を作って', OPEN, true)
+    expect(textOf(few)).toContain('代わりに、データから作った答えをお見せします。')
+    expect(textOf(few)).toContain('条件（平日の本数が片道 5 本以下）に合うのは、1 地区')
+    expect(few.effect.panel).toMatchObject({
+      draft: true,
+      conditionsJa: '平日の本数が片道 5 本以下',
+    })
+    const top = await fallbackAnswer('人の多い順に 2 地区だけで、候補の一覧を作って', OPEN, true)
+    expect(top.effect.panel).toMatchObject({ total: 3, listed: 2 })
+  })
+
+  it('条件を読み切れなければ、絞っていないと言う（聞かれた条件で絞ったように見せない）', async () => {
+    const unread = '条件では絞らずに、まち全体のことをお見せします。'
+    for (const text of ['平日 5 本以下で、病院に近い地区だけの候補', 'どこがいちばん大変？']) {
+      const answer = await fallbackAnswer(text, OPEN, true)
+      expect(textOf(answer), text).toContain(unread)
+      expect(answer.effect.panel, text).toMatchObject({ conditionsJa: null })
+    }
+    expect(textOf(await fallbackAnswer('候補の一覧を作って', OPEN, true))).not.toContain(unread)
+  })
+
+  it('開いているまちの地区の名前が出てくれば、その地区のことを答える', async () => {
+    const answer = await fallbackAnswer('東町のバスは、なんで 1 日 9 本なの？', SHIMADA, true)
+    expect(textOf(answer)).toContain('代わりに、「東町」について、データから答えます。')
+    expect(textOf(answer)).toContain('東町では、')
+    expect(answer.effect).toMatchObject({ code: '22209', districtJa: '東町' })
+    // よその同じ名前のまち（埼玉県小川町）へ行かない
+    const ogawa = await fallbackAnswer('小川町のバスは少ない？', SHIMADA, true)
+    expect(ogawa.effect).toMatchObject({ code: '22209', districtJa: '小川町' })
+  })
+
+  it('まちを 2 つ聞かれたら、1 つだけを黙って答えず、1 つずつ聞いてもらう', async () => {
+    const answer = await fallbackAnswer('島田市と藤枝市の候補をくらべて', NATION, true)
+    expect(textOf(answer)).toContain('まちを 1 つずつなら')
+    expect(answer.effect.suggestionsJa).toEqual(
+      ['島田市', '藤枝市'].map((name) => busQuestionJa('draft', name)),
+    )
   })
 
   it('AI の文を出せなかったときは、AI が止まっているとは言わない', async () => {

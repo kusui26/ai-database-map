@@ -7,9 +7,9 @@
  */
 
 import { type TransitMunicipalityRow } from '@/db/transit'
-import { foldedText } from '@/domain/towns/key'
+import { foldedText, townKey } from '@/domain/towns/key'
 import { formatNumber } from '@/shared/format'
-import { type DistrictConditions, type TransitDistrict } from '@/shared/transit'
+import { type DistrictConditions, type DistrictQuery, type TransitDistrict } from '@/shared/transit'
 import { tripCount } from './numbers'
 
 const PERCENT = 100
@@ -25,6 +25,22 @@ function named(name: string, part: string): boolean {
 /** 路線の名前か、会社の名前が当たるか（「足摺線」「高知西南交通」「高知西南交通 足摺線」）。 */
 export function lineNamed(line: Pick<Line, 'operator' | 'name'>, part: string): boolean {
   return named(`${line.operator}${line.name}`, part)
+}
+
+/**
+ * 地区の名前の一部が当たるか。住所を探すときと同じそろえ方をする——データの名前は「豊島五丁目」「大字中浜」で、聞く人は「豊島５丁目」
+ * 「中浜」と書く。
+ */
+export function districtNamed(nameJa: string, part: string): boolean {
+  const key = townKey(part)
+  return key !== '' && townKey(nameJa).includes(key)
+}
+
+/** 地区の名前そのものか（丁目は省いてもよい：「豊島」と「豊島五丁目」）。 */
+const BLOCK_ENDING = /[一二三四五六七八九十]+丁目$/
+export function isDistrictName(nameJa: string, asked: string): boolean {
+  const [name, key] = [townKey(nameJa), townKey(asked)]
+  return name === key || name.replace(BLOCK_ENDING, '') === key
 }
 
 /** 本数か日曜で絞っているか（時刻表が要る）。 */
@@ -49,7 +65,7 @@ export function districtMatches(
 ): boolean {
   const { districts, minPeople, minOver75, maxFuture } = conditions
   return (
-    (districts === undefined || districts.some((part) => named(nameJa, part))) &&
+    (districts === undefined || districts.some((part) => districtNamed(nameJa, part))) &&
     people >= (minPeople ?? 0) &&
     Math.round(over75.share * PERCENT) >= (minOver75 ?? 0) &&
     people2050 <= (maxFuture ?? Infinity) &&
@@ -80,4 +96,9 @@ function wordsOf(conditions: DistrictConditions): string[] {
 export function conditionsJa(conditions: DistrictConditions): string | null {
   const words = wordsOf(conditions)
   return words.length === 0 ? null : words.join('・')
+}
+
+/** まちの全部の地区ではなく、一部を聞いているか（条件・数のどちらか）。 */
+export function isNarrowed(query: DistrictQuery): boolean {
+  return conditionsJa(query) !== null || query.limit !== undefined
 }

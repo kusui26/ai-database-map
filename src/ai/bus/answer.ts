@@ -1,0 +1,232 @@
+/**
+ * バスの質問 1 つに、サーバが答える（2027-01-01・PR-4・`docs/transit_data.md` §12.3）。
+ *
+ * AI の道具（`tools.ts`）も、AI を使わない決まった質問（`presets.ts`）も、AI が止まったときの答えも、ここを通る。質問の中身（`BusAsk`）を
+ * 渡すと、文・表か図・AI に渡す値を、共通 API と同じ `src/domain/transit/` の値から作る。**AI は、聞かれたことを `BusAsk` に直すだけ。**
+ */
+
+import { transitMunicipality, type TransitMunicipalityRow } from '@/db/transit'
+import { districtListOf } from '@/domain/transit/district-list'
+import { leaderJa } from '@/domain/transit/district-sentences'
+import { districtsPanel } from '@/domain/transit/district-panel'
+import { municipalityOf } from '@/domain/transit/municipality'
+import { outlookPanel, outlookSentences } from '@/domain/transit/outlook'
+import { municipalityRows } from '@/domain/transit/search'
+import { callNameOf, resolveTransitPlace } from '@/domain/transit/place'
+import { type BusPresetId } from '@/shared/bus-questions'
+import {
+  type DistrictQuery,
+  type TransitDistrictList,
+  type TransitMunicipality,
+} from '@/shared/transit'
+import { type BusEffect } from '@/ai/types'
+import { townEn } from './english'
+import {
+  districtFacts,
+  type FactLine,
+  generalFacts,
+  leaderFacts,
+  namesOfTown,
+  officialFacts,
+  ofTown,
+  overviewFacts,
+  withNames,
+  yearFacts,
+} from './facts'
+import { areaAnswer, manyAnswer, notFoundAnswer, whichPlaceAnswer } from './place-answer'
+import { answeredBy, followUpsJa, nationFollowUpsJa } from './suggestions'
+
+/** 何を答えるか：地区の一覧・候補の下書き・年ごとの推計・まちの内訳・国への届け。 */
+export const BUS_VIEWS = ['districts', 'draft', 'outlook', 'overview', 'official'] as const
+export type BusView = (typeof BUS_VIEWS)[number]
+
+/** 聞かれたことを、サーバが答えられる形に直したもの。 */
+export type BusAsk = {
+  readonly view: BusView
+  /** 聞かれたまちの名前。言われていなければ null（開いているまち）。 */
+  readonly placeJa: string | null
+  /** 聞かれた年（推計のとき）。 */
+  readonly year: number | null
+  readonly query: DistrictQuery
+}
+
+/** 聞いている人の画面。 */
+export type BusAsker = {
+  /** 「このまち」のコード（開いているまちか、選んでいる場所のあるまち）。無ければ null。 */
+  readonly openCode: string | null
+  /** バスの画面で聞いている（答えたまちが開くので、続けて聞く候補に、まちの名前を入れない）。 */
+  readonly onBusScreen: boolean
+}
+
+export type BusAnswer = {
+  /** 答えの文（そのまま出せる）。 */
+  readonly sentencesJa: readonly string[]
+  /** 英語の質問で、AI の文を出せないときの文。 */
+  readonly english: string
+  /** AI に渡す値。 */
+  readonly facts: readonly FactLine[]
+  readonly effect: BusEffect
+  /**
+   * サーバの文をそのまま答えにするか（AI に言い直させないか）：`always` 下書き・`alone` まちを聞き返すときと合計（ほかのまちと比べて
+   * いるなら AI がまとめる）・`never` ほか。
+   */
+  readonly final: 'always' | 'alone' | 'never'
+}
+
+/** サーバの文だけで、答えが決まったか。`places` は、質問が挙げているまちの数（2 つなら、2 つとも調べるまで決めない）。 */
+export function isSettledBy(answers: readonly BusAnswer[], places: number): boolean {
+  if (answers.length === 0 || answers.length < places) return false
+  if (answers.every(({ final }) => final === 'always')) return true
+  return answers.length === 1 && answers[0]?.final === 'alone'
+}
+
+/** まち 1 つの、答えのもと。 */
+type Town = {
+  readonly row: TransitMunicipalityRow
+  readonly municipality: TransitMunicipality
+}
+
+/** ビューごとの、文と値と表・図。 */
+type Shown = {
+  readonly sentencesJa: readonly string[]
+  readonly facts: readonly FactLine[]
+  readonly panel: BusEffect['panel']
+  readonly districtJa?: string | null
+}
+
+/** 名前で 1 つの地区を聞かれて、1 つに決まったとき、地図で寄る地区。 */
+function focusedDistrict(list: TransitDistrictList, { districts }: DistrictQuery): string | null {
+  const [only, ...others] = list.districts
+  return districts?.length === 1 && only !== undefined && others.length === 0 ? only.nameJa : null
+}
+
+function listFacts(list: TransitDistrictList): FactLine[] {
+  const { order, districts } = list
+  return [
+    ...generalFacts(list.summaryJa),
+    // 絞った地区の中での「いちばん」（名前で聞かれた地区の文には入っていないが、AI が言うことがある）
+    ...generalFacts(districts.length > 1 ? [leaderJa(order, districts)] : []),
+    ...districtFacts(list.districts),
+    ...generalFacts(list.notListedJa === null ? [] : [list.notListedJa]),
+  ]
+}
+
+function districtsShown({ row }: Town, query: DistrictQuery, draft: boolean): Shown {
+  const list = districtListOf(row, query)
+  return {
+    sentencesJa: draft ? list.draftJa : list.summaryJa,
+    facts: [...listFacts(list), ...generalFacts(draft ? list.draftJa : [])],
+    panel: list.districts.length === 0 ? null : districtsPanel(list, query, draft),
+    districtJa: focusedDistrict(list, query),
+  }
+}
+
+/** ビューごとの答え。 */
+function shownOf(town: Town, ask: BusAsk): Shown {
+  const { municipality } = town
+  switch (ask.view) {
+    case 'districts':
+      return districtsShown(town, ask.query, false)
+    case 'draft':
+      return districtsShown(town, ask.query, true)
+    case 'outlook': {
+      const sentencesJa = outlookSentences(municipality, ask.year ?? undefined)
+      const facts = [...generalFacts(sentencesJa), ...yearFacts(municipality.oneLine.byYear)]
+      return { sentencesJa, facts, panel: outlookPanel(municipality) }
+    }
+    case 'overview':
+      return { sentencesJa: municipality.summaryJa, facts: [], panel: null }
+    case 'official': {
+      const facts = officialFacts(municipality)
+      return {
+        sentencesJa: facts.map(({ textJa }) => `${textJa.replace(/。$/, '')}。`),
+        facts,
+        panel: null,
+      }
+    }
+  }
+}
+
+/** まち全体の値（どのビューでも、AI に一緒に渡す：「まちの人口は？」「予約制は？」にも、道具を呼び直さずに答えられる）。 */
+export function townFacts(municipality: TransitMunicipality): FactLine[] {
+  return [
+    ...generalFacts(municipality.summaryJa),
+    ...overviewFacts(municipality),
+    ...leaderFacts(municipality.districts),
+  ]
+}
+
+async function answerForTown(town: Town, ask: BusAsk, asker: BusAsker): Promise<BusAnswer> {
+  const { municipality } = town
+  const shown = shownOf(town, ask)
+  const { code, nameJa, fewStopsJa } = municipality
+  return {
+    // バス停のデータがほとんど無いまちは、数より先に、そのことを言う。
+    sentencesJa: [...(fewStopsJa === null ? [] : [fewStopsJa]), ...shown.sentencesJa],
+    english: townEn(municipality),
+    facts: ofTown(
+      nameJa,
+      withNames(namesOfTown(municipality), [...shown.facts, ...townFacts(municipality)]),
+    ),
+    effect: {
+      kind: 'bus',
+      code,
+      districtJa: shown.districtJa ?? null,
+      panel: shown.panel,
+      suggestionsJa: await townFollowUps(answeredBy(ask), town, asker),
+    },
+    final: ask.view === 'draft' ? 'always' : 'never',
+  }
+}
+
+/** まちについて、続けて聞けること。バスの画面では、答えたまちが開くので、まちの名前は入れない。 */
+export async function townFollowUps(
+  answered: readonly BusPresetId[],
+  { row, municipality }: Town,
+  { onBusScreen }: BusAsker,
+): Promise<string[]> {
+  const placeJa = onBusScreen ? null : callNameOf(row, await municipalityRows())
+  return followUpsJa(answered, municipality, placeJa)
+}
+
+/** コードのまち（知らないコードは null）。 */
+async function townAt(code: string): Promise<Town | null> {
+  const row = await transitMunicipality(code)
+  return row === null ? null : { row, municipality: municipalityOf(row) }
+}
+
+/** まちに限らない質問（全国の値・数え方）に答えたあと、続けて聞けること。まちを開いていれば、そのまちのこと。 */
+export async function generalFollowUps(answered: BusPresetId, asker: BusAsker): Promise<string[]> {
+  const open = asker.openCode === null ? null : await townAt(asker.openCode)
+  return open === null ? nationFollowUpsJa(answered) : townFollowUps([answered], open, asker)
+}
+
+/** 名前の続き（「土佐清水市中浜」の「中浜」）を、地区の名前として足す。 */
+function withRest(ask: BusAsk, restJa: string | null): BusAsk {
+  if (restJa === null || ask.query.districts !== undefined) return ask
+  return { ...ask, query: { ...ask.query, districts: [restJa] } }
+}
+
+/** 質問に答える。 */
+export async function answerBus(ask: BusAsk, asker: BusAsker): Promise<BusAnswer> {
+  if (ask.placeJa === null) {
+    const open = asker.openCode === null ? null : await townAt(asker.openCode)
+    return open === null ? whichPlaceAnswer() : answerForTown(open, ask, asker)
+  }
+  const rows = await municipalityRows()
+  const place = resolveTransitPlace(ask.placeJa, rows)
+  switch (place.kind) {
+    case 'one': {
+      const town = await townAt(place.row.code)
+      return town === null
+        ? notFoundAnswer(ask.placeJa)
+        : answerForTown(town, withRest(ask, place.restJa), asker)
+    }
+    case 'area':
+      return areaAnswer(place.area, ask.view, rows)
+    case 'many':
+      return manyAnswer(ask.placeJa, place.rows, ask.view)
+    case 'none':
+      return notFoundAnswer(ask.placeJa)
+  }
+}

@@ -1,0 +1,101 @@
+/**
+ * まちが 1 つに決まらなかったときの答え（2027-01-01・PR-4）：どのまちかを聞く・同じ名前のまちを並べる・政令指定都市と都道府県は合計を言う・
+ * 見つからない。どれもサーバの文をそのまま出す（AI に推測で選ばせない）。
+ */
+
+import { type TransitMunicipalityListRow } from '@/db/transit'
+import { aboutPeopleJa, peopleJa, shareJa } from '@/domain/transit/numbers'
+import { callNameOf, type TransitArea } from '@/domain/transit/place'
+import { MAX_ANSWER_SUGGESTIONS } from '@/shared/suggestions'
+import { type BusEffect } from '@/ai/types'
+import { type BusAnswer, type BusView } from './answer'
+import { WHICH_PLACE_EN } from './english'
+import { generalFacts, ofTown } from './facts'
+import { askedOfPlaceJa } from './suggestions'
+
+/** 文の中に並べるまちの名前の数の上限。 */
+const NAMES_MAX = 12
+/** 例に出すまち（市や会社の案内と照らして選んだ例・`docs/transit_data.md` §11.1）。 */
+const EXAMPLES_JA: readonly string[] = ['土佐清水市', '島田市', '横浜市港北区', '西東京市']
+
+/** 表も地図も動かさない、サーバの文だけの答え（ほかのまちと一緒に聞かれたのなら、AI がまとめる）。 */
+export function plainAnswer(
+  sentencesJa: readonly string[],
+  suggestionsJa: readonly string[],
+  english: string = WHICH_PLACE_EN,
+): BusAnswer {
+  const effect: BusEffect = {
+    ...{ kind: 'bus', code: null, districtJa: null, panel: null },
+    suggestionsJa,
+  }
+  return { sentencesJa, english, facts: generalFacts(sentencesJa), effect, final: 'alone' }
+}
+
+/** まちを言われていないし、開いてもいない。 */
+export function whichPlaceAnswer(): BusAnswer {
+  return plainAnswer(
+    [
+      `どのまちのことですか？市区町村の名前を入れて聞いてください（例：${EXAMPLES_JA.join('・')}）。`,
+    ],
+    EXAMPLES_JA.map((nameJa) => askedOfPlaceJa('districts', nameJa)),
+  )
+}
+
+export function notFoundAnswer(askedJa: string): BusAnswer {
+  return plainAnswer(
+    [
+      `「${askedJa}」という市区町村は見つかりませんでした。`,
+      `市区町村の名前で聞いてください（例：${EXAMPLES_JA.join('・')}）。`,
+    ],
+    EXAMPLES_JA.map((nameJa) => askedOfPlaceJa('districts', nameJa)),
+  )
+}
+
+/** 名前を並べる（多ければ途中まで）。 */
+function namesJa(names: readonly string[]): string {
+  const shown = names.slice(0, NAMES_MAX).join('・')
+  return names.length > NAMES_MAX ? `${shown}ほか` : shown
+}
+
+/** 同じ名前のまちがいくつもある（人口の多い順に並べる。1 路線だけの人の数では並べない）。 */
+export function manyAnswer(
+  askedJa: string,
+  rows: readonly TransitMunicipalityListRow[],
+  view: BusView,
+): BusAnswer {
+  const labels = [...rows].sort((a, b) => b.people - a.people).map(({ label }) => label)
+  const which = labels.length === 2 ? 'どちら' : 'どれ'
+  return plainAnswer(
+    [`「${askedJa}」に当たるまちは、${namesJa(labels)}があります。${which}のことですか？`],
+    labels.map((label) => askedOfPlaceJa(view, label)),
+  )
+}
+
+/** 合計の人数の書き方（都道府県は、路線の分け方で動くので、おおよその数）。 */
+function areaPeopleJa({ kind, one }: TransitArea): string {
+  return kind === 'prefecture' ? aboutPeopleJa(one) : peopleJa(one)
+}
+
+/** 政令指定都市・東京 23 区・都道府県：合計と、その中のまち。順位は言わない。 */
+export function areaAnswer(
+  area: TransitArea,
+  view: BusView,
+  rows: readonly TransitMunicipalityListRow[],
+): BusAnswer {
+  const { kind, nameJa, people, one, municipalities } = area
+  const unit = kind === 'city' ? '区' : '市区町村'
+  const bySize = [...municipalities].sort((a, b) => b.people - a.people)
+  const answer = plainAnswer(
+    [
+      `${nameJa}の全体では、駅まで 1km より遠く、歩いて行けるバスが 1 路線だけの場所に ${areaPeopleJa(area)}が住んでいます（人口の ${shareJa(one, people)}）。`,
+      `地区の一覧は、${unit}ごとに見られます（${municipalities.length} の${unit}）。どの${unit}を見ますか？`,
+      ...(kind === 'prefecture'
+        ? ['まちどうしの順位は、路線の分け方が会社によって違うため、出していません。']
+        : []),
+    ],
+    bySize
+      .slice(0, MAX_ANSWER_SUGGESTIONS)
+      .map((row) => askedOfPlaceJa(view, callNameOf(row, rows))),
+  )
+  return { ...answer, facts: ofTown(nameJa, answer.facts) }
+}

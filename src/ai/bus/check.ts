@@ -1,0 +1,86 @@
+/**
+ * バスの答えを出す前の照合（純関数・2027-01-01・PR-4・`docs/transit_data.md` §12.4）。
+ *
+ * AI の文を、AI に渡した値（`facts.ts` の行）と照らす：すべての数字（`check-numbers.ts`）・数でない主張（`check-claims.ts`）・使わない
+ * 言葉（`words.ts`）・国の一覧表の片方だけを言うこと・渡していない路線の名前・地区の並べすぎ・書き損じ・答えの言語。
+ * 1 つでも合わなければ、AI の文は出さず、書き直させるか、サーバの文に替える（`turn.ts`）。
+ */
+
+import { claimViolations } from './check-claims'
+import { numberViolations } from './check-numbers'
+import { givenNames, mentionsIn, withoutNames } from './names'
+import { plainText } from './text-numbers'
+import { type CheckInput, type Violation } from './violation'
+import { bannedWordsIn } from './words'
+
+/** 国の届けは、「交通空白」と要モニタリング地区の両方を言う（片方だけだと、届けを言い落とす）。 */
+function officialViolations(answer: string): Violation[] {
+  const text = plainText(answer)
+  const gap = /交通空白」?(?:地区)?(?:は|が|：|:)[^。]{0,12}\d+ ?地区/.test(text)
+  const watch = /要モニタリング(?:地区)?(?:は|が|：|:)[^。]{0,12}\d+ ?地区/.test(text)
+  return gap === watch
+    ? []
+    : [{ kind: 'official', detail: gap ? '交通空白だけ' : '要モニタリングだけ' }]
+}
+
+/** かぎかっこの中の、路線の名前らしいもの。 */
+const LINE_LIKE = /「([^「」]{1,40}(?:線|系統|ルート|コース|号|便|バス))」/g
+
+/** 渡した値にも質問にも無い路線の名前。 */
+function nameViolations({ answer, question, facts }: CheckInput): Violation[] {
+  const known = plainText(
+    [question, ...facts.flatMap((each) => [each.subjectJa ?? '', each.textJa])].join('\n'),
+  )
+  return [...plainText(answer).matchAll(LINE_LIKE)]
+    .map(([, name = '']) => name)
+    .filter((name) => !known.includes(name))
+    .map((name) => ({ kind: 'name', detail: name }))
+}
+
+/** 文の中に並べてよい地区の数の上限（多いと読まれず、一部だけを全部のように見せる。全部は表とコピーと CSV にある）。 */
+const DISTRICTS_IN_TEXT = 6
+
+/** 地区を並べすぎていないか。 */
+function lengthViolations({ answer, facts }: CheckInput): Violation[] {
+  const names = facts.flatMap(({ subjectJa }) => (subjectJa === null ? [] : [plainText(subjectJa)]))
+  const listed = new Set(mentionsIn(plainText(answer), names).map(({ nameJa }) => nameJa)).size
+  return listed > DISTRICTS_IN_TEXT ? [{ kind: 'long', detail: String(listed) }] : []
+}
+
+/** 助詞が 2 つ続く書き損じ（「国勢調査をのもとに」「並べたときにがいちばん」）。軽いモデルが、ときどき書く。 */
+const GLITCH =
+  /をの(?!り)|をが|がを|[きりいた]にが(?=[いも一-龠])|はを(?!り)|のの|をを|がが(?=[一-龠])/
+
+/** 書き損じと、使わない言葉。名前の中の言葉（「しののめ号」「廃止代替路線」）は、渡した名前なので見ない。 */
+function wordingViolations({ answer, facts, language }: CheckInput): Violation[] {
+  const text = withoutNames(plainText(answer), givenNames(facts))
+  const glitch = language === 'ja' ? GLITCH.exec(text) : null
+  return [
+    ...bannedWordsIn(text).map((detail): Violation => ({ kind: 'word', detail })),
+    ...(glitch === null ? [] : [{ kind: 'glitch', detail: glitch[0] } as const]),
+  ]
+}
+
+const KANA = /[ぁ-んァ-ヶ]/g
+const LATIN = /[A-Za-z]/g
+
+/** 質問の言語で答えているか（英語の質問に、日本語で答えない。名前の漢字とかなは入ってよい）。 */
+function languageViolations({ answer, language }: CheckInput): Violation[] {
+  const [kana, latin] = [KANA, LATIN].map((pattern) => answer.match(pattern)?.length ?? 0)
+  const isJapanese = (kana ?? 0) * 2 >= (latin ?? 0)
+  return isJapanese === (language === 'ja') ? [] : [{ kind: 'language', detail: language }]
+}
+
+/** 答えを照らす。合わないことが無ければ空。 */
+export function checkAnswer(input: CheckInput): Violation[] {
+  if (input.answer.trim() === '') return [{ kind: 'empty', detail: '' }]
+  return [
+    ...numberViolations(input),
+    ...claimViolations(input),
+    ...wordingViolations(input),
+    ...officialViolations(input.answer),
+    ...nameViolations(input),
+    ...lengthViolations(input),
+    ...languageViolations(input),
+  ]
+}

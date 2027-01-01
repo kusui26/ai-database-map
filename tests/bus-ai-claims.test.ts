@@ -1,0 +1,273 @@
+/**
+ * バスの答えの照合のうち、曜日（`src/ai/bus/check-numbers.ts`）と、数でない主張（`src/ai/bus/check-claims.ts`）（2027-01-01・PR-4・
+ * `docs/transit_data.md` §12.4）。
+ *
+ * どれも、**数字はすべて渡した値にあるのに、言っていることが誤り**の文：平日の本数を日曜の本数と言う・減るのに「増える」と言う・その地区に
+ * 来ない路線を言う・日曜に来るのに「来ません」と言う。はっきり逆だと言えない文は止めない（止めると、正しい答えまで出せなくなる）。
+ */
+
+import { describe, expect, it } from 'vitest'
+import { checkAnswer } from '@/ai/bus/check'
+import {
+  districtFacts,
+  type FactLine,
+  generalFacts,
+  leaderFacts,
+  namesOfTown,
+  nationFacts,
+  ofTown,
+  overviewFacts,
+  withNames,
+  yearFacts,
+} from '@/ai/bus/facts'
+import { type CheckInput } from '@/ai/bus/violation'
+import { municipalityOf } from '@/domain/transit/municipality'
+import { nationOf } from '@/domain/transit/nation'
+import { overviewRow, townDistrict, townLine, townRow } from './fixtures/transit'
+
+/** 平日しか走らない路線・時刻表の無い路線。 */
+const WEEKDAYS = townLine({ id: 'weekdays', name: '山手循環', saturday: 0, sunday: 0 })
+const UNTIMED = townLine({
+  ...{ id: 'untimed', name: '西回り', source: 'national' },
+  ...{ weekday: null, saturday: null, sunday: null, days: null },
+})
+
+/** 75 歳以上の少ない地区（松尾が、いちばん割合の高い地区のまま）。 */
+const few = (over: Parameters<typeof townDistrict>[0]) => townDistrict({ people75: 9, ...over })
+
+const base = townRow()
+const TOWN = municipalityOf(
+  townRow({
+    lines: [...base.lines, WEEKDAYS, UNTIMED],
+    districts: [
+      ...base.districts,
+      few({ district: '山手', lineId: 'weekdays', people: 90, saturday: 0, sunday: 0 }),
+      few({
+        ...{ district: '西町', lineId: 'untimed', people: 80 },
+        ...{ weekday: null, saturday: null, sunday: null },
+      }),
+      // 場所によって、日曜も来る足摺線か、来ない山手循環
+      few({ district: '足摺岬', people: 60 }),
+      few({ district: '足摺岬', lineId: 'weekdays', people: 50, saturday: 0, sunday: 0 }),
+    ],
+  }),
+)
+
+/** AI に渡す値（`answer.ts` と同じ組み立て）。 */
+const FACTS: readonly FactLine[] = ofTown(
+  TOWN.nameJa,
+  withNames(namesOfTown(TOWN), [
+    ...generalFacts(TOWN.summaryJa),
+    ...overviewFacts(TOWN),
+    ...leaderFacts(TOWN.districts),
+    ...yearFacts(TOWN.oneLine.byYear),
+    ...districtFacts(TOWN.districts),
+  ]),
+)
+
+const kinds = (answer: string, over: Partial<CheckInput> = {}): string[] =>
+  checkAnswer({ answer, question: '', facts: FACTS, language: 'ja', ...over }).map(
+    ({ kind }) => kind,
+  )
+
+describe('曜日と本数', () => {
+  it('言った曜日の本数なら通し、別の曜日の本数なら止める', () => {
+    expect(kinds('中浜の足摺線は、平日は片道 9 本、日曜は 8 本です。')).toEqual([])
+    expect(kinds('中浜の足摺線は、日曜は片道 9 本です。')).toEqual(['day'])
+    expect(kinds('中浜の足摺線は、平日は片道 8 本です。')).toEqual(['day'])
+    // 曜日を言わなければ、見ない
+    expect(kinds('中浜の足摺線は、片道 9 本です。')).toEqual([])
+  })
+
+  it('曜日を 2 つ言ったら、どちらの値でもなければならない', () => {
+    expect(kinds('中浜は、平日も土曜も片道 9 本です。')).toEqual([])
+    expect(kinds('中浜は、平日も日曜も片道 9 本です。')).toEqual(['day'])
+    // 窪津線は、平日も土日も 5 本
+    expect(kinds('グリーンハイツは、平日も土日も片道 5 本です。')).toEqual([])
+  })
+
+  it('数のうしろで曜日を言う形（かっこ・英語）', () => {
+    expect(kinds('中浜は、片道 9 本（平日）・8 本（日曜）です。')).toEqual([])
+    expect(kinds('中浜は、片道 8 本（平日）・9 本（日曜）です。')).toEqual(['day', 'day'])
+    const english = { language: 'en' as const }
+    expect(kinds('中浜 has 9 trips on weekdays and 8 trips on Sundays.', english)).toEqual([])
+    expect(kinds('On Sundays, 中浜 has 8 trips.', english)).toEqual([])
+    expect(kinds('中浜 has 9 trips on Sundays.', english)).toEqual(['day'])
+  })
+
+  it('人の数は、「日曜に来ない所に住む人」と言ったときだけ', () => {
+    expect(kinds('日曜も来る中浜には、369 人が住んでいます。')).toEqual([])
+    expect(kinds('日曜に 1 本も来ない所に住む人は、1,303 人です。')).toEqual(['day'])
+  })
+
+  it('値の行の曜日は、すぐ前に無ければ、その文のはじめから読む（日曜に来ない地区の、合計の人数）', () => {
+    const facts = generalFacts([
+      '島田市で、条件（日曜に 1 本も来ない）に合う地区は 7 か所あり、合わせて 5,022 人が住んでいます。',
+    ])
+    expect(kinds('日曜に 1 本も来ない地区に住む人は、合わせて 5,022 人です。', { facts })).toEqual(
+      [],
+    )
+  })
+
+  it('前の数に付いたかっこの曜日を、次の数の曜日にしない', () => {
+    expect(kinds('中浜は、片道 9 本（平日）で、75 歳以上は 46% です。')).toEqual([])
+  })
+
+  it('割合も、曜日の話かを見る（「1 本も」の 1 は、値ではないので、曜日との間に入ってもよい）', () => {
+    const facts = nationFacts(nationOf(overviewRow()))
+    expect(
+      kinds('日曜に 1 本も来ない所に住む人は、2010 年の 21% から 32% に増えました。', { facts }),
+    ).toEqual([])
+    expect(kinds('日曜に 1 本も来ない所に住む人は、51% です。', { facts })).toEqual(['day'])
+  })
+})
+
+describe('増える・減るの向き', () => {
+  it('数と逆の向きを止める', () => {
+    const change = (words: string) =>
+      `2025 年の 1,303 人から、2050 年には 652 人に${words}推計です。`
+    expect(kinds(change('減る'))).toEqual([])
+    expect(kinds(change('増える'))).toEqual(['trend'])
+    expect(kinds(change('なる'))).toEqual([])
+  })
+
+  it('割合でも・英語でも', () => {
+    const facts = nationFacts(nationOf(overviewRow()))
+    const sunday = (words: string) =>
+      `日曜に来ない所に住む人の割合は、2010 年の 21% から 32% に${words}。`
+    expect(kinds(sunday('増えました'), { facts })).toEqual([])
+    expect(kinds(sunday('減りました'), { facts })).toEqual(['trend'])
+    const english = (words: string) =>
+      `The number will ${words} from 1,303 people in 2025 to 652 people in 2050.`
+    expect(kinds(english('decrease'), { language: 'en' })).toEqual([])
+    expect(kinds(english('increase'), { language: 'en' })).toEqual(['trend'])
+  })
+
+  it('「A から B」でない数・両方の向きを言う文は、決めつけない', () => {
+    expect(kinds('中浜は 369 人、グリーンハイツは 703 人で、どちらも減る見込みです。')).toEqual([])
+    expect(
+      kinds('1,303 人から 652 人に減りますが、75 歳以上の割合は増える見込みです。', {
+        question: '2050 年は？',
+      }),
+    ).toEqual([])
+  })
+})
+
+describe('地区と、来る路線', () => {
+  it('その地区に来ない路線を言えば止める（地区が先でも、路線が先でも）', () => {
+    expect(kinds('中浜に来るのは、足摺線だけです。')).toEqual([])
+    expect(kinds('中浜に来るのは、窪津線だけです。')).toEqual(['line'])
+    expect(kinds('足摺線だけが来るのは、中浜と松尾です。')).toEqual([])
+    expect(kinds('窪津線だけが来るのは、中浜と松尾です。')).toEqual(['line', 'line'])
+  })
+
+  it('地区をいくつか並べたら、それぞれの路線を見る', () => {
+    expect(kinds('中浜は足摺線、グリーンハイツは窪津線だけです。')).toEqual([])
+    expect(kinds('中浜は窪津線、グリーンハイツは足摺線だけです。')).toEqual(['line', 'line'])
+    expect(kinds('足摺岬には、場所によって足摺線か山手循環だけが来ます。')).toEqual([])
+  })
+
+  it('1 字の地区の名前（「南」）は、ふつうの言葉と見分けられないので、地区とみない', () => {
+    const south = districtFacts(
+      TOWN.districts.slice(1, 2).map((each) => ({ ...each, nameJa: '南' })),
+    )
+    const names = namesOfTown({ districts: [{ nameJa: '南' }], lines: TOWN.lines })
+    const facts = withNames(names, south)
+    expect(kinds('窪津線は、南の海沿いを通ります。', { facts })).toEqual([])
+  })
+
+  it('まちの名前の中の地区の名前（枝幸町の「幸町」）を、地区とみない', () => {
+    const sakae = districtFacts(
+      TOWN.districts.slice(1, 2).map((each) => ({ ...each, nameJa: '幸町' })),
+    )
+    const names = namesOfTown({ districts: [{ nameJa: '幸町' }], lines: TOWN.lines })
+    const facts = ofTown('枝幸町', withNames(names, sakae))
+    expect(kinds('枝幸町には、窪津線も来ます。', { facts })).toEqual([])
+    expect(kinds('幸町には、窪津線も来ます。', { facts })).toEqual(['line'])
+  })
+
+  it('打ち消した路線・どちらの名前か分からないもの・渡していない地区は、止めない', () => {
+    expect(kinds('中浜に窪津線は来ません。')).toEqual([])
+    expect(kinds('中浜は足摺線だけで、窪津線は通りません。')).toEqual([])
+    // 「足摺岬」という路線もあるまち：地区のことか、路線のことか分からない
+    const same = withNames(
+      namesOfTown({
+        districts: TOWN.districts,
+        lines: [...TOWN.lines, { operatorJa: '高知西南交通', nameJa: '足摺岬' }],
+      }),
+      FACTS,
+    )
+    expect(kinds('窪津線は、足摺岬のほうへは行きません。', { facts: same })).toEqual([])
+  })
+})
+
+describe('いちばんの地区', () => {
+  it('渡した値が「いちばん」と言っている地区だけ（人・75 歳以上・本数のどれか）', () => {
+    expect(kinds('いちばん多い地区は、グリーンハイツの 703 人です。')).toEqual([])
+    expect(kinds('グリーンハイツがいちばん多く、703 人です。')).toEqual([])
+    expect(kinds('いちばん多い地区は、中浜の 369 人です。')).toEqual(['leader'])
+    expect(kinds('中浜が最も多く、369 人です。')).toEqual(['leader'])
+    // 松尾は、75 歳以上の割合ではいちばん高いが、人の数ではいちばん多くない
+    expect(kinds('75 歳以上の割合がいちばん高い地区は、松尾の 49% です。')).toEqual([])
+    expect(kinds('いちばん多い地区は、松尾の 232 人です。')).toEqual(['leader'])
+  })
+
+  it('2 番めからの地区・地区の名前の無い文は、見ない', () => {
+    expect(kinds('いちばん多い地区はグリーンハイツの 703 人で、次が中浜の 369 人です。')).toEqual(
+      [],
+    )
+    expect(kinds('グリーンハイツが 703 人でいちばん多く、次いで中浜が 369 人です。')).toEqual([])
+    expect(kinds('いちばん厳しい地区は、見方で変わります。')).toEqual([])
+  })
+})
+
+describe('国の「交通空白」', () => {
+  it('ある地区が入っていると言い切れば止め、分からないと言えば通す（一覧表に、地区の名前は無い）', () => {
+    expect(kinds('中浜は、国の「交通空白」に入っています。')).toEqual(['word'])
+    expect(kinds('この地区は交通空白地です。')).toEqual(['word'])
+    expect(kinds('中浜が「交通空白」に入っているかどうかは、このデータでは分かりません。')).toEqual(
+      [],
+    )
+  })
+})
+
+describe('日曜に来るか', () => {
+  it('値と逆なら止める', () => {
+    expect(kinds('中浜には、日曜にバスが来ません。')).toEqual(['service'])
+    expect(kinds('中浜には、日曜も来ます。')).toEqual([])
+    expect(kinds('山手には、日曜も来ます。')).toEqual(['service'])
+    expect(kinds('山手には、日曜に 1 本も来ません。')).toEqual([])
+    expect(kinds('山手には、毎日 9 本来ます。')).toEqual(['service'])
+    expect(kinds('山手には、平日に 9 本来ます。')).toEqual([])
+    // 地区の名前と、日曜の話が、読点で分かれていても
+    expect(kinds('中浜は、平日には来ますが、日曜には来ません。')).toEqual(['service'])
+  })
+
+  it('まち全体のこととして言い切ったら、まちの値と照らす（所によって違うまちでは、どちらも言い切れない）', () => {
+    const factsOf = (oneNoSunday: number): readonly FactLine[] => {
+      const town = municipalityOf(townRow({ oneNoSunday }))
+      return ofTown(town.nameJa, withNames(namesOfTown(town), overviewFacts(town)))
+    }
+    const [everywhere, partly, nowhere] = [0, 400, 1_303.439].map(factsOf)
+    const [comes, none] = ['日曜も来ます。', '日曜は 1 本も来ません。']
+    expect(kinds(comes, { facts: everywhere })).toEqual([])
+    expect(kinds(none, { facts: everywhere })).toEqual(['service'])
+    expect(kinds(comes, { facts: nowhere })).toEqual(['service'])
+    expect(kinds(none, { facts: nowhere })).toEqual([])
+    expect(kinds(comes, { facts: partly })).toEqual(['service'])
+    expect(kinds(none, { facts: partly })).toEqual(['service'])
+    expect(kinds('日曜も来ますが、来ない所もあります。', { facts: partly })).toEqual([])
+  })
+
+  it('場所によって違う地区・時刻表の無い地区・一部の所の話は、止めない', () => {
+    for (const answer of [
+      '足摺岬では、日曜に来ない所があります。',
+      '足摺岬では、場所によって、日曜も来ます。',
+      '西町に、日曜に来ないかどうかは分かりません。',
+      '日曜に来ない所があります。',
+      '中浜は日曜も来ますが、山手は日曜には来ません。',
+    ]) {
+      expect(kinds(answer), answer).toEqual([])
+    }
+  })
+})

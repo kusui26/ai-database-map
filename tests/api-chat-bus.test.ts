@@ -1,0 +1,634 @@
+/**
+ * `/api/chat` の、バスの質問の回（`src/ai/bus/turn.ts`・2027-01-01・PR-4・`docs/transit_data.md` §12.3・§12.4）を、ルートごと確かめる。
+ *
+ * - 決まった質問は、AI を呼ばずに答える（鍵が無くても・AI の回数の上限を使い切っても）
+ * - AI の書いた文は、照合が済むまで画面に流さない。合わなければ 1 回だけ書き直させ、それでも合わなければサーバの文に替える
+ * - AI が止まっているとき（上限・障害・時間切れ・鍵が無い）も、データの答えを出す
+ * - **バスではない質問の回に、モデルへ渡すものは、1 文字も変わらない**
+ * - 記録に、発話を出さない
+ *
+ * モデルは `MockLanguageModelV3`、データベースは `@/db/transit` と `@/db/queries` の関数だけを差し替え、道具・SDK・ルートは本物を通す。
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { APICallError, simulateReadableStream } from 'ai'
+import { MockLanguageModelV3 } from 'ai/test'
+import { resetRateLimitStore } from '@/ai/rate-limit'
+import { clearBusContextCache } from '@/ai/bus/context'
+import { buildSystemPrompt } from '@/ai/system-prompt'
+import { clearAreaCache } from '@/ai/area/catalog'
+import { DbError } from '@/db/client'
+import { ANSWER_ORIGIN_LABELS_JA, answerOriginSchema } from '@/shared/answer-origin'
+import { busQuestionJa } from '@/shared/bus-questions'
+import { BUS_DATA_FAILURE_JA } from '@/shared/chat-errors'
+import { type MapResponse, mapResponseSchema } from '@/shared/protocol'
+import { answerSuggestionsSchema } from '@/shared/suggestions'
+import { AREA_STATIONS } from './fixtures/area-catalog'
+import { overviewRow, townRow } from './fixtures/transit'
+
+const current: { model: MockLanguageModelV3 | null; configured: boolean } = {
+  model: null,
+  configured: true,
+}
+
+vi.mock('@/ai/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/ai/client')>()
+  return { ...actual, chatModel: () => current.model, isChatConfigured: () => current.configured }
+})
+
+const transit = vi.hoisted(() => ({
+  transitOverview: vi.fn(),
+  transitMunicipalityList: vi.fn(),
+  transitMunicipality: vi.fn(),
+  transitPoint: vi.fn(),
+}))
+vi.mock('@/db/transit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/db/transit')>()
+  return { ...actual, ...transit }
+})
+
+const queries = vi.hoisted(() => ({
+  stationCatalog: vi.fn(),
+  stationByGrp: vi.fn(),
+  nearestStations: vi.fn(),
+}))
+vi.mock('@/db/queries', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/db/queries')>()
+  return { ...actual, ...queries }
+})
+
+const { POST } = await import('@/app/api/chat/route')
+const { clearMunicipalityCache } = await import('@/domain/transit/search')
+
+// --- モデルの応答 ------------------------------------------------------------------------------
+
+type StepAnswer = Awaited<ReturnType<MockLanguageModelV3['doStream']>>
+type StreamPart = StepAnswer['stream'] extends ReadableStream<infer Part> ? Part : never
+
+const USAGE = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 1, text: 1, reasoning: undefined },
+}
+
+function step(unified: 'stop' | 'tool-calls', parts: StreamPart[]): StepAnswer {
+  const start: StreamPart = { type: 'stream-start', warnings: [] }
+  const finish: StreamPart = {
+    type: 'finish',
+    finishReason: { unified, raw: 'STOP' },
+    usage: USAGE,
+  }
+  return { stream: simulateReadableStream({ chunks: [start, ...parts, finish] }) }
+}
+
+function says(text: string): StepAnswer {
+  return step('stop', [
+    { type: 'text-start', id: 't1' },
+    { type: 'text-delta', id: 't1', delta: text },
+    { type: 'text-end', id: 't1' },
+  ])
+}
+
+let callId = 0
+function looksUp(input: Record<string, unknown>): StepAnswer {
+  callId += 1
+  return step('tool-calls', [
+    {
+      type: 'tool-call',
+      toolCallId: `c${callId}`,
+      toolName: 'getBusMunicipality',
+      input: JSON.stringify(input),
+    },
+  ])
+}
+
+const refused = (statusCode: number): APICallError =>
+  new APICallError({
+    message: 'provider said no',
+    url: 'https://example.invalid/model',
+    requestBodyValues: {},
+    statusCode,
+  })
+
+/** 呼ばれるたびに次の応答（か失敗）を返すモデル。 */
+function useModel(...answers: readonly (StepAnswer | Error)[]): MockLanguageModelV3 {
+  const queue = [...answers]
+  const model = new MockLanguageModelV3({
+    doStream: async () => {
+      const next = queue.shift()
+      if (next === undefined) throw new Error('テストの応答を使い切った')
+      if (next instanceof Error) throw next
+      return next
+    },
+  })
+  current.model = model
+  return model
+}
+
+// --- 質問と応答 --------------------------------------------------------------------------------
+
+type Chunk = Record<string, unknown>
+const isChunk = (value: unknown): value is Chunk =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const TOWN = { bus: { municipality: '39209' } }
+const NATION = { bus: { municipality: null } }
+
+type Said = { readonly role: 'user' | 'assistant'; readonly text: string }
+
+function post(conversation: readonly Said[], extra: Record<string, unknown>, ip: string) {
+  const messages = conversation.map(({ role, text }) => ({
+    role,
+    parts: [{ type: 'text', text }],
+  }))
+  return POST(
+    new Request('http://localhost/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-vercel-forwarded-for': ip },
+      body: JSON.stringify({ messages, ...extra }),
+    }),
+  )
+}
+
+type Answer = {
+  readonly chunks: readonly Chunk[]
+  readonly text: string
+  readonly origin: string | null
+  readonly map: MapResponse | null
+  readonly suggestions: readonly string[]
+}
+
+function answerOf(chunks: readonly Chunk[]): Answer {
+  const last = (type: string) => chunks.filter((chunk) => chunk.type === type).at(-1)?.data
+  const map = mapResponseSchema.safeParse(last('data-map'))
+  const origin = answerOriginSchema.safeParse(last('data-origin'))
+  return {
+    chunks,
+    text: chunks.map((chunk) => (chunk.type === 'text-delta' ? String(chunk.delta) : '')).join(''),
+    origin: origin.success ? origin.data : null,
+    map: map.success ? map.data : null,
+    suggestions: answerSuggestionsSchema.parse(last('data-suggestions') ?? []),
+  }
+}
+
+async function talk(
+  conversation: readonly Said[],
+  extra: Record<string, unknown> = TOWN,
+): Promise<Answer> {
+  const response = await post(conversation, extra, '198.51.100.7')
+  const lines = (await response.text()).split('\n')
+  return answerOf(
+    lines
+      .filter((line) => line.startsWith('data: ') && !line.includes('[DONE]'))
+      .map((line): unknown => JSON.parse(line.slice('data: '.length)))
+      .filter(isChunk),
+  )
+}
+
+const ask = (question: string, extra: Record<string, unknown> = TOWN) =>
+  talk([{ role: 'user', text: question }], extra)
+
+/** モデルが受け取ったもの（`index` 回目の呼び出し）。 */
+function received(index = 0) {
+  const call = current.model?.doStreamCalls[index]
+  const system = call?.prompt.find((message) => message.role === 'system')
+  return {
+    system: typeof system?.content === 'string' ? system.content : '',
+    messages: (call?.prompt ?? []).filter(({ role }) => role !== 'system'),
+    toolChoice: call?.toolChoice?.type,
+    toolNames: (call?.tools ?? []).map(({ name }) => name),
+  }
+}
+
+const listed = (code: string, prefecture: string, name: string) => ({
+  ...{ code, name, label: `${prefecture}${name}`, prefecture },
+  ...{ people: 10_000, one: 1_000 },
+})
+
+beforeEach(() => {
+  resetRateLimitStore()
+  clearAreaCache()
+  clearMunicipalityCache()
+  clearBusContextCache()
+  current.configured = true
+  for (const each of [...Object.values(transit), ...Object.values(queries)]) each.mockReset()
+  transit.transitOverview.mockResolvedValue(overviewRow())
+  transit.transitMunicipality.mockImplementation(async (code: string) =>
+    code === '22209'
+      ? townRow({ code, name: '島田市', label: '静岡県島田市' })
+      : code === '39209'
+        ? townRow()
+        : null,
+  )
+  transit.transitMunicipalityList.mockResolvedValue([
+    listed('39209', '高知県', '土佐清水市'),
+    listed('22209', '静岡県', '島田市'),
+  ])
+  queries.stationCatalog.mockResolvedValue([...AREA_STATIONS])
+  queries.stationByGrp.mockResolvedValue(null)
+  queries.nearestStations.mockResolvedValue([])
+  vi.spyOn(console, 'info').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  current.model = null
+})
+
+const LIST_TEXT =
+  '高知県土佐清水市では、バスが 1 路線だけの地区は 3 か所あり、合わせて 1,303 人が住んでいます。'
+
+describe('決まった質問（ボタンと候補）', () => {
+  it('AI を呼ばずに、文・表・地図の操作・続けて聞ける候補を出し、データから作ったと名乗る', async () => {
+    const model = useModel()
+    const { text, origin, map, suggestions } = await ask(busQuestionJa('draft'))
+    expect(model.doStreamCalls).toHaveLength(0)
+    expect(text).toContain('高知県土佐清水市の候補を下書きしました')
+    expect(origin).toBe('data')
+    expect(map?.panels.map(({ type }) => type)).toEqual(['busDistricts'])
+    expect(map?.mapActions).toEqual([{ type: 'showMunicipality', code: '39209', districtJa: null }])
+    expect(suggestions).toEqual(
+      (['fewTrips', 'noSunday', 'over75', 'outlook'] as const).map((id) => busQuestionJa(id)),
+    )
+  })
+
+  it('AI の鍵が無くても答える（ほかの質問は、いままでどおり断る）', async () => {
+    current.configured = false
+    expect((await ask(busQuestionJa('outlook'))).text).toContain('2050 年には')
+    const other = await post([{ role: 'user', text: '横浜駅の人口は？' }], {}, '198.51.100.8')
+    expect(other.status).toBe(503)
+  })
+
+  it('AI の質問の上限を使い切っても答える。決まった質問にも、別の上限がある', async () => {
+    const question: Said[] = [{ role: 'user', text: busQuestionJa('districts') }]
+    current.configured = false
+    for (let index = 0; index < 20; index += 1) {
+      await post([{ role: 'user', text: '横浜駅の人口は？' }], {}, '198.51.100.9')
+    }
+    const status = async () => (await post(question, TOWN, '198.51.100.9')).status
+    const over = await post([{ role: 'user', text: '75 歳以上は？' }], TOWN, '198.51.100.9')
+    expect(over.status).toBe(429)
+    expect(await status()).toBe(200)
+    for (let index = 1; index < 120; index += 1) await post(question, TOWN, '198.51.100.9')
+    expect(await status()).toBe(429)
+  })
+
+  it('形だけが決まった質問で、まちの名前ではないものは、AI の回数に数える', async () => {
+    current.configured = false
+    const odd: Said[] = [{ role: 'user', text: '日本は、2050 年にはどうなる？' }]
+    for (let index = 0; index < 20; index += 1) await post(odd, TOWN, '198.51.100.10')
+    expect((await post(odd, TOWN, '198.51.100.10')).status).toBe(429)
+  })
+
+  it('ボタンを続けて押しても、会話が長いと断らない（50 で断っていて、26 回目で止まった）。とても長ければ、日本語で断る', async () => {
+    const exchange: Said[] = [
+      { role: 'user', text: busQuestionJa('fewTrips') },
+      { role: 'assistant', text: '…' },
+    ]
+    const talked = (times: number) => Array.from({ length: times }, () => exchange).flat()
+    const question: Said = { role: 'user', text: busQuestionJa('districts') }
+    expect((await talk([...talked(60), question])).text).toContain('バスが 1 路線だけの地区は')
+    const refusal = await post([...talked(100), question], TOWN, '198.51.100.12')
+    expect(refusal.status).toBe(400)
+    expect(await refusal.text()).toContain('会話が長くなりました')
+  })
+
+  it('ふだんの地図でも、バスの答えの下の候補はすぐ答える', async () => {
+    const model = useModel()
+    const { text, map } = await talk(
+      [
+        { role: 'user', text: busQuestionJa('districts', '島田市') },
+        { role: 'assistant', text: '…' },
+        { role: 'user', text: busQuestionJa('outlook', '島田市') },
+      ],
+      {},
+    )
+    expect(model.doStreamCalls).toHaveLength(0)
+    expect(text).toContain('静岡県島田市の')
+    expect(map?.panels[0]?.type).toBe('trendChart')
+  })
+})
+
+describe('AI が答える質問', () => {
+  it('道具で調べ、照合の済んだ文を出す。本文は、照合の前には 1 文字も流さない', async () => {
+    useModel(looksUp({ show: 'districts' }), says(LIST_TEXT))
+    const { chunks, text, origin, map } = await ask('どのへんがバス 1 本だけなの？')
+    expect(text).toBe(LIST_TEXT)
+    expect(origin).toBe('ai')
+    expect(map?.panels[0]?.type).toBe('busDistricts')
+    const types = chunks.map(({ type }) => type)
+    // 表は、文より先に出る
+    expect(types.indexOf('data-map')).toBeLessThan(types.indexOf('text-start'))
+    expect(types.filter((type) => type === 'text-start')).toHaveLength(1)
+  })
+
+  it('数が違えば、どこが違うかを伝えて 1 回だけ書き直させる。画面には直した文だけ', async () => {
+    const model = useModel(
+      looksUp({ show: 'districts' }),
+      says('土佐清水市では、9,999 人が住んでいます。'),
+      says(LIST_TEXT),
+    )
+    const { text, origin, chunks } = await ask('どのへんがバス 1 本だけなの？')
+    expect(text).toBe(LIST_TEXT)
+    expect(origin).toBe('ai')
+    expect(JSON.stringify(chunks)).not.toContain('9,999')
+    expect(model.doStreamCalls).toHaveLength(3)
+    // 書き直しは、道具を使わせない。何を直すかを、会話の続きとして渡す
+    expect(received(2).toolChoice).toBe('none')
+    expect(JSON.stringify(received(2).messages.at(-1))).toContain('9,999')
+  })
+
+  it('書き直しても合わなければ、サーバの文に替え、データから作ったと名乗る', async () => {
+    useModel(
+      looksUp({ show: 'districts' }),
+      says('土佐清水市では、9,999 人が住んでいます。'),
+      says('土佐清水市では、8,888 人が住んでいます。'),
+    )
+    const { text, origin } = await ask('どのへんがバス 1 本だけなの？')
+    expect(text).toContain('バスが 1 路線だけの地区は 3 か所あり')
+    expect(text).not.toMatch(/9,999|8,888/)
+    expect(origin).toBe('read')
+  })
+
+  it('使わない言葉（利用者・廃止される…）も、同じように止める', async () => {
+    useModel(says('利用者は 1,303 人です。'), says('利用者は 1,303 人です。'))
+    const { text } = await ask('何人が使っているの？')
+    expect(text).not.toContain('利用者は')
+    expect(text).toContain('うまく答えられませんでした')
+  })
+
+  it('条件をつけた下書きは、AI が条件を読んだら、サーバの文と表で終わり（続きを書かせない）', async () => {
+    const model = useModel(looksUp({ show: 'draft', maxTrips: 5 }))
+    const { text, origin, map } = await ask('平日 5 本以下の地区だけで、候補の一覧を作って')
+    expect(model.doStreamCalls).toHaveLength(1)
+    expect(text).toContain('条件（平日の本数が片道 5 本以下）に合うのは、1 地区')
+    expect(origin).toBe('read')
+    expect(map?.panels[0]).toMatchObject({ draft: true, queryString: '?maxTrips=5' })
+  })
+
+  it('まちを 2 つ聞かれたら、2 つとも調べるまで終わらない', async () => {
+    const both =
+      '土佐清水市では 1,303 人（人口の 12%）、島田市では 1,303 人（人口の 12%）が、バスが 1 路線だけの場所に住んでいます。'
+    const model = useModel(
+      looksUp({ place: '土佐清水市', show: 'overview' }),
+      looksUp({ place: '島田市', show: 'overview' }),
+      says(both),
+    )
+    const { text } = await ask('土佐清水市と島田市を比べて', NATION)
+    expect(model.doStreamCalls).toHaveLength(3)
+    expect(text).toBe(both)
+  })
+
+  it('AI が同じことを 2 度調べても、同じ表は 1 つだけ', async () => {
+    useModel(looksUp({ show: 'districts' }), looksUp({ show: 'districts' }), says(LIST_TEXT))
+    const { text, map } = await ask('どのへんがバス 1 本だけなの？')
+    expect(text).toBe(LIST_TEXT)
+    expect(map?.panels).toHaveLength(1)
+  })
+
+  it('まちを 2 つ挙げた下書きも、1 つ目の下書きで止まらない', async () => {
+    const model = useModel(
+      looksUp({ place: '土佐清水市', show: 'draft' }),
+      looksUp({ place: '島田市', show: 'draft' }),
+    )
+    const { text, map } = await ask('土佐清水市と島田市の候補の一覧を作って', NATION)
+    expect(model.doStreamCalls).toHaveLength(2)
+    expect(text).toContain('高知県土佐清水市の候補')
+    expect(text).toContain('静岡県島田市の候補')
+    expect(map?.panels).toHaveLength(2)
+  })
+
+  it('「市」の無い名前でも、比べる言葉があれば、2 つとも調べる', async () => {
+    const model = useModel(
+      looksUp({ place: '土佐清水', show: 'draft' }),
+      looksUp({ place: '島田', show: 'draft' }),
+    )
+    await ask('土佐清水と島田の下書きを、それぞれ作って', NATION)
+    expect(model.doStreamCalls).toHaveLength(2)
+  })
+
+  it('まちの名前か、開いているまちの地区・路線が出てくれば、はじめに必ず調べさせる', async () => {
+    const choice = async (question: string, extra = TOWN) => {
+      useModel(looksUp({ show: 'draft' }))
+      await ask(question, extra)
+      return received().toolChoice
+    }
+    expect(await choice('島田市はどう？')).toBe('required')
+    expect(await choice('中浜はどうなの？')).toBe('required')
+    expect(await choice('足摺線が無くなったら？')).toBe('required')
+    expect(await choice('75 歳以上はどのくらい？')).toBe('auto')
+  })
+
+  it('文章を頼まれたら、道具を使わせずに書かせる', async () => {
+    useModel(says('土佐清水市では、1,303 人が、バスが 1 路線だけの場所に住んでいます。'))
+    const { origin } = await ask('この数字を、3 行でまとめて')
+    expect(received().toolChoice).toBe('none')
+    expect(origin).toBe('ai')
+  })
+
+  it('渡すのは、開いているまちの値・数え方・直前のやりとりだけ（長い会話でも断らない）', async () => {
+    const long: Said[] = Array.from({ length: 20 }, (_, index) => ({
+      role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+      text: `${index} 番目の発話。${'あ'.repeat(400)}`,
+    }))
+    useModel(says('土佐清水市では、1,303 人が、バスが 1 路線だけの場所に住んでいます。'))
+    const { origin } = await talk([...long, { role: 'user', text: '何人だっけ？' }])
+    expect(origin).toBe('ai')
+    expect(received().messages).toHaveLength(6)
+    expect(received().system).toContain('高知県土佐清水市')
+    expect(received().system).toContain('直線なので、坂・川・橋・実際の道のりは見ていない')
+    expect(received().toolNames).toEqual(['getBusMunicipality', 'getBusLine'])
+  })
+})
+
+describe('英語の質問', () => {
+  const EN = 'In 土佐清水市, 1,303 people live in places with only one bus line.'
+
+  it('英語で答えさせ、日本語で答えたら書き直させる', async () => {
+    useModel(looksUp({ show: 'districts' }), says(LIST_TEXT), says(EN))
+    const { text } = await ask('Which districts have only one bus line?')
+    expect(text).toBe(EN)
+    expect(received().system).toContain('Answer in English')
+    expect(JSON.stringify(received(1).messages.at(-1))).toContain('Answer in English')
+  })
+
+  it('下書きを頼まれても、英語の文は AI が書く（サーバの日本語の文では終わらない）', async () => {
+    const draft = 'I drafted a list of 3 districts in 土佐清水市, with 1,303 people in total.'
+    const model = useModel(looksUp({ show: 'draft' }), says(draft))
+    const { text, map } = await ask('Make a draft list of candidate areas')
+    expect(model.doStreamCalls).toHaveLength(2)
+    expect(text).toBe(draft)
+    expect(map?.panels[0]).toMatchObject({ draft: true })
+  })
+
+  it('AI が止まっていれば、サーバの英語の文', async () => {
+    useModel(refused(429))
+    const { text } = await ask('How many people live here?')
+    expect(text).toContain('The AI cannot answer right now')
+    expect(text).toContain('1,303 people')
+  })
+})
+
+describe('AI が止まっているとき', () => {
+  it('上限（429）なら、待たずに、データの答えを出す', async () => {
+    const model = useModel(refused(429))
+    const { text, origin, map } = await ask('75 歳以上はどのくらい？')
+    expect(model.doStreamCalls).toHaveLength(1)
+    expect(text).toContain('いま、AI が答えられません')
+    expect(origin).toBe('data')
+    expect(map?.panels[0]?.type).toBe('busDistricts')
+  })
+
+  it('一時的な不調（503）なら、1 回だけ聞き直す', async () => {
+    const ok = '土佐清水市の 75 歳以上は 400 人です。'
+    const model = useModel(refused(503), says(ok))
+    expect((await ask('75 歳以上はどのくらい？')).text).toBe(ok)
+    expect(model.doStreamCalls).toHaveLength(2)
+    useModel(refused(503), refused(503))
+    expect((await ask('75 歳以上はどのくらい？')).text).toContain('いま、AI が答えられません')
+  })
+
+  it('調べたあとで止まったら、調べた答えをそのまま出す（聞いたことに合う表）', async () => {
+    useModel(looksUp({ show: 'districts', order: 'over75' }), refused(429))
+    const { text, origin, map } = await ask('お年寄りの割合が高いのはどのへん？')
+    expect(text).toContain('75 歳以上の割合がいちばん高い地区は')
+    expect(origin).toBe('read')
+    expect(map?.panels[0]).toMatchObject({ orderJa: '75 歳以上の割合の高い順' })
+  })
+
+  it('返事が来ないまま時間が過ぎたら、データの答えを出す', async () => {
+    const controller = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal)
+    current.model = new MockLanguageModelV3({
+      doStream: ({ abortSignal }) =>
+        new Promise((_resolve, reject) => {
+          abortSignal?.addEventListener('abort', () => reject(abortSignal.reason))
+          controller.abort(new DOMException('時間切れ', 'TimeoutError'))
+        }),
+    })
+    const { text, origin } = await ask('75 歳以上はどのくらい？')
+    expect(text).toContain('いま、AI が答えられません')
+    expect(origin).toBe('data')
+  })
+
+  it('はじめの答えに時間がかかったら、書き直しは、残りの時間だけ待つ（合わせて 45 秒まで）', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const began = Date.now()
+    const now = vi.spyOn(Date, 'now')
+    const queue = [
+      looksUp({ show: 'districts' }),
+      says('9,999 人が住んでいます。'),
+      says(LIST_TEXT),
+    ]
+    current.model = new MockLanguageModelV3({
+      doStream: async () => {
+        // 道具を使ったあとの答えが、始まりから 30 秒後に届く
+        if (queue.length === 2) now.mockImplementation(() => began + 30_000)
+        const next = queue.shift()
+        if (next === undefined) throw new Error('テストの応答を使い切った')
+        return next
+      },
+    })
+    expect((await ask('どのへんがバス 1 本だけなの？')).text).toBe(LIST_TEXT)
+    const [first = 0, rewrite = 0] = timeout.mock.calls.map(([ms]) => ms)
+    expect(first).toBe(25_000)
+    // 質問が届くまでの数ミリ秒の差は見ない
+    expect(rewrite).toBeLessThan(15_500)
+    expect(rewrite).toBeGreaterThan(14_000)
+  })
+
+  it('鍵が無いときも、条件をつけた質問に、データの答えを出す', async () => {
+    current.configured = false
+    const { text, map } = await ask('平日 5 本以下の地区だけで、候補の一覧を作って')
+    expect(text).toContain('いま、AI が答えられません')
+    expect(map?.panels[0]).toMatchObject({ type: 'busDistricts', draft: true })
+  })
+
+  it('元のデータを読めなければ、そう言う（AI の失敗とは言わない）', async () => {
+    transit.transitOverview.mockRejectedValue(new DbError('transit_overview', '読めない'))
+    useModel()
+    const { chunks, text } = await ask('75 歳以上はどのくらい？')
+    expect(text).toBe('')
+    expect(chunks.find(({ type }) => type === 'error')?.errorText).toBe(BUS_DATA_FAILURE_JA)
+  })
+})
+
+describe('バスではない質問の回', () => {
+  const PLAIN = '横浜駅の人口は？'
+
+  it('モデルに渡すものは、いままでと同じ（バスの道具も、バスの言葉も見せない）', async () => {
+    useModel(says('横浜駅の…'))
+    await ask(PLAIN, {})
+    expect(received().system).toBe(buildSystemPrompt())
+    expect(received().toolNames.some((name) => name.startsWith('getBus'))).toBe(false)
+  })
+
+  it('答えに、だれが書いたかの印を付けない', async () => {
+    useModel(says('横浜駅の…'))
+    const { chunks } = await ask(PLAIN, {})
+    expect(chunks.some(({ type }) => type === 'data-origin')).toBe(false)
+  })
+
+  it('バスの画面でまちを開いていれば、「このまち」がどこかだけを足す', async () => {
+    useModel(says('土佐清水市の地価は…'))
+    await ask('このまちの地価は？')
+    const { system } = received()
+    expect(system.startsWith(buildSystemPrompt())).toBe(true)
+    expect(system.slice(buildSystemPrompt().length)).toContain('「高知県土佐清水市」を開いています')
+  })
+
+  it('まちを開いていない・駅を選んでいる・まちを読めないときは、足さない', async () => {
+    const added = async (extra: Record<string, unknown>) => {
+      useModel(says('…'))
+      await ask('このまちの地価は？', extra)
+      return received().system.includes('バスの地図で市区町村')
+    }
+    expect(await added(NATION)).toBe(false)
+    expect(await added({ ...TOWN, selectedGrp: 'C#0' })).toBe(false)
+    transit.transitMunicipality.mockRejectedValue(new DbError('transit_overview', '読めない'))
+    expect(await added(TOWN)).toBe(false)
+  })
+
+  it('長い会話は、いままでどおり断る', async () => {
+    const long: Said[] = Array.from({ length: 10 }, () => ({
+      role: 'user',
+      text: 'あ'.repeat(450),
+    }))
+    const response = await post([...long, { role: 'user', text: PLAIN }], {}, '198.51.100.11')
+    expect(response.status).toBe(400)
+  })
+
+  it('送られてきたまちのコードの形が崩れていれば、ふだんの地図の質問として続ける', async () => {
+    useModel(says('…'))
+    await ask('このまちの人は何人？', { bus: { municipality: '../39209' } })
+    expect(received().system).toBe(buildSystemPrompt())
+  })
+})
+
+describe('記録', () => {
+  it('どう決まったか・時間・合わなかったことの種類だけ。発話も答えの文も出さない', async () => {
+    useModel(
+      looksUp({ show: 'districts' }),
+      says('土佐清水市では、9,999 人が住んでいます。'),
+      says(LIST_TEXT),
+    )
+    await ask('ひみつの質問：どのへんがバス 1 本だけなの？')
+    const logged = [console.info, console.warn, console.error]
+      .flatMap((each) => vi.mocked(each).mock.calls)
+      .flat()
+      .map(String)
+    expect(logged.some((line) => /^\[api\/chat\] bus rewritten \d+ms/.test(line))).toBe(true)
+    expect(logged.join('\n')).toContain('mismatch=number')
+    expect(logged.join('\n')).not.toMatch(/ひみつ|9,999|土佐清水/)
+  })
+})
+
+describe('だれが書いたかの言い方', () => {
+  it('3 つとも違う言い方で、AI が書いたものだけが「AI の答え」', () => {
+    const labels = Object.values(ANSWER_ORIGIN_LABELS_JA)
+    expect(new Set(labels).size).toBe(labels.length)
+    expect(ANSWER_ORIGIN_LABELS_JA.ai).toContain('AI の答え')
+    expect(ANSWER_ORIGIN_LABELS_JA.data).not.toContain('AI')
+  })
+})

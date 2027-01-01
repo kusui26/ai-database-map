@@ -1,0 +1,56 @@
+/**
+ * バスの答えの照合の型（2027-01-01・PR-4・`docs/transit_data.md` §12.4）。見るのは `check.ts`（入口）・`check-numbers.ts`（数）・
+ * `check-claims.ts`（数でない主張）。
+ */
+
+import { type FactLine } from './facts'
+
+export type AnswerLanguage = 'ja' | 'en'
+
+export type CheckInput = {
+  readonly answer: string
+  readonly question: string
+  readonly facts: readonly FactLine[]
+  readonly language: AnswerLanguage
+}
+
+/** 合わなかったこと。`kind` は記録に、`detail` は何が合わなかったかに使う。 */
+export type Violation = {
+  readonly kind:
+    | 'empty'
+    /** 渡した値に無い数。 */
+    | 'number'
+    /** 別の地区・路線・まちの数。 */
+    | 'subject'
+    /** 別の年の数。 */
+    | 'year'
+    /** 別のもの（75 歳以上・洪水・全部の人）の数。 */
+    | 'measure'
+    /** 別の曜日の数。 */
+    | 'day'
+    /** 別の分け方（駅の近く・2 路線以上…）の数。 */
+    | 'group'
+    /** まちの数のように言った、全国の数。 */
+    | 'nationwide'
+    /** 増える・減るの向きが、数と逆。 */
+    | 'trend'
+    /** いちばんではない地区を、いちばんと言う。 */
+    | 'leader'
+    /** その地区に来ない路線。 */
+    | 'line'
+    /** 日曜に来る・来ないが、値と逆。 */
+    | 'service'
+    /** 使わない言葉。 */
+    | 'word'
+    /** 国の一覧表の、片方だけ。 */
+    | 'official'
+    /** 渡していない路線の名前。 */
+    | 'name'
+    /** 地区の並べすぎ。 */
+    | 'long'
+    /** 日本語の書き損じ。 */
+    | 'glitch'
+    /** 質問と違う言語。 */
+    | 'language'
+  readonly detail: string
+}

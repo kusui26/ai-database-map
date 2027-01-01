@@ -129,7 +129,7 @@ function joinedWith(first: Row, restJa: string, rows: readonly Row[]): TransitPl
     : null
 }
 
-/** まちの名前で始まる言葉（「土佐清水市中浜」）。いちばん長い名前で切り、続きを返す。 */
+/** まちの名前で始まる言葉（「土佐清水市中浜」）。いちばん長い名前で切り、続きを返す（名前そのものは、先に `exactly` が読む）。 */
 function startingWith(text: string, rows: readonly Row[]): TransitPlace | null {
   const names = rows
     .flatMap((row) => [row.label, row.name].map((name) => ({ row, name })))
@@ -140,7 +140,6 @@ function startingWith(text: string, rows: readonly Row[]): TransitPlace | null {
   if (first === undefined) return null
   if (others.length > 0) return { kind: 'many', rows: found.map(({ row }) => row) }
   const restJa = text.slice(longest).trim()
-  if (restJa === '') return { kind: 'one', row: first.row, restJa: null }
   return joinedWith(first.row, restJa, rows) ?? { kind: 'one', row: first.row, restJa }
 }
 

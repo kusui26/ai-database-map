@@ -81,16 +81,14 @@ function futureYearOf(
   return year !== null && year >= FIRST_FUTURE_YEAR ? year : null
 }
 
-/** 同じものの、いまの数（同じ組・同じ種類・同じ持ち主）。 */
+/** 同じものの、いまの数（同じ組＝同じ地区かまちの、同じ種類の数）。 */
 function currentOf(future: KnownNumber, known: readonly KnownNumber[]): number | null {
   const current = known.find(
-    ({ series, year, measure, subjectJa, ownerJa, token }) =>
+    ({ series, year, measure, token }) =>
       series === future.series &&
       year === null &&
       token.unit === 'people' &&
-      measure === future.measure &&
-      subjectJa === future.subjectJa &&
-      ownerJa === future.ownerJa,
+      measure === future.measure,
   )
   return current?.token.value ?? null
 }

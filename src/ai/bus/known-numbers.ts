@@ -79,27 +79,37 @@ export function ownerOf(
   return WIDER.test(text.slice(last.end, at)) ? null : last.nameJa
 }
 
+/** まちの文に出てくる、地区と会社の名前。 */
+type NamedInLine = {
+  readonly districts: readonly Mention[]
+  readonly operators: readonly Mention[]
+}
+const NO_NAMES: NamedInLine = { districts: [], operators: [] }
+
+/** どの種類の名前も一緒に当てる（「気比三原線」の中の「三原」を、地区の名前にしない）。 */
+function namedInLine(line: string, fact: FactLine): NamedInLine {
+  const districts = new Set(listedNames([fact], 'districts'))
+  const operators = new Set(listedNames([fact], 'operators'))
+  const named = mentionsIn(line, [...districts, ...listedNames([fact], 'lines'), ...operators])
+  return {
+    districts: named.filter(({ nameJa }) => districts.has(nameJa)),
+    operators: named.filter(({ nameJa }) => operators.has(nameJa)),
+  }
+}
+
 /**
  * まちの文の中の数の持ち主：会社の名前のすぐあとの数（「…会社で分けると、島田市 1,234 人・しずてつ 5,678 人」）なら会社、そうでなければ、前に
  * 出てくる地区。路線の名前は持ち主にしない（路線を聞かれた答えでは、どの数もその路線のこと）。
  */
-function ownerInLine(token: NumberToken, line: string, fact: FactLine): string | null {
-  const [districts, lines, operators] = (['districts', 'lines', 'operators'] as const).map((kind) =>
-    listedNames([fact], kind),
-  )
-  // どの種類の名前も一緒に当てる（「気比三原線」の中の「三原」を、地区の名前にしない）
-  const named = mentionsIn(
-    line,
-    [districts, lines, operators].flatMap((each) => each ?? []),
-  )
-  const last = named.findLast(({ end }) => end <= token.start)
-  const isRightBefore = last !== undefined && line.slice(last.end, token.start).trim() === ''
-  if (isRightBefore && operators?.includes(last.nameJa) === true) return last.nameJa
-  return ownerOf(
-    token,
-    line,
-    named.filter(({ nameJa }) => districts?.includes(nameJa) === true),
-  )
+function ownerInLine(
+  token: NumberToken,
+  line: string,
+  { districts, operators }: NamedInLine,
+): string | null {
+  const operator = operators.findLast(({ end }) => end <= token.start)
+  return operator !== undefined && line.slice(operator.end, token.start).trim() === ''
+    ? operator.nameJa
+    : ownerOf(token, line, districts)
 }
 
 /** 値の行の数の曜日：すぐ前の言葉に無ければ、その文のはじめから見る（「条件（日曜に来ない）に合う地区に 5,022 人」）。 */
@@ -118,12 +128,13 @@ function numbersOfFact(
   const text = plainText(fact.textJa)
   const line = withoutNames(text, ownTown)
   const tokens = numbersIn(withoutNames(text, numbered))
+  const named = subjectJa === null ? namedInLine(line, fact) : NO_NAMES
   return tokens.map((token) => {
     const before = clauseBefore(text, token.start)
     return {
       ...{ token, group, line },
       subjectJa: subjectJa === null ? null : plainText(subjectJa),
-      ownerJa: subjectJa === null ? ownerInLine(token, line, fact) : null,
+      ownerJa: ownerInLine(token, line, named),
       year: yearBefore(before),
       measure: measureBefore(before),
       days: knownDays(text, token, tokens),

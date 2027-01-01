@@ -141,8 +141,8 @@ function singleTrendViolations(
 /** 「いちばん多い」「最も高く」。何がいちばんか（多・高・少・低）まで読む。 */
 const TOP = /(?:いちばん|一番|最も|もっとも)(?<how>[多高少低])?/
 
-/** 「いちばん」の地区と、何がいちばんか（言っていなければ null）。 */
-type Leader = { readonly nameJa: string; readonly how: string | null }
+/** 「いちばん」の地区と、どういちばんか（多・高…。言っていなければ null）・本数の話か（人のいちばん多い地区と、本数のいちばん多い地区は別）。 */
+type Leader = { readonly nameJa: string; readonly how: string | null; readonly ofTrips: boolean }
 
 /**
  * 文が「いちばん」と言っている地区：同じ節の、言葉の前の地区（「中浜がいちばん多く、次が…」）。無ければ、あとにはじめて出てくる地区
@@ -155,7 +155,9 @@ function leaderSaid(sentence: string, facts: readonly FactLine[]): Leader | null
   const clauseStart = sentence.lastIndexOf('、', top.index) + 1
   const before = districts.findLast(({ start }) => start >= clauseStart && start < top.index)
   const said = before ?? districts.find(({ start }) => start > top.index)
-  return said === undefined ? null : { nameJa: said.nameJa, how: top.groups?.how ?? null }
+  if (said === undefined) return null
+  const ofTrips = /本数|便数/.test(sentence.slice(clauseStart, top.index))
+  return { nameJa: said.nameJa, how: top.groups?.how ?? null, ofTrips }
 }
 
 /** 値の行が「いちばん」と言っている地区。 */
@@ -172,7 +174,9 @@ function leaderViolations(
 ): Violation[] {
   const said = leaderSaid(sentence, facts)
   const known = leaders.some(
-    ({ nameJa, how }) => nameJa === said?.nameJa && (said.how === null || how === said.how),
+    ({ nameJa, how, ofTrips }) =>
+      nameJa === said?.nameJa &&
+      (said.how === null || (how === said.how && ofTrips === said.ofTrips)),
   )
   return said === null || known
     ? []

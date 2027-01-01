@@ -1,0 +1,237 @@
+/**
+ * よく聞かれることへの、答えの手本（`src/ai/bus/{topics,topic-sentences,hints}.ts`・2027-01-01・PR-4）。
+ *
+ * - 手本が付くのは、確かにその話のときだけ（広く当てると、関係の無い話で答える）
+ * - 手本の文は、そのまま答えにできる：本当の値で、照合を通る
+ * - どのまちのことか決まらないときは、手本を付けない
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const db = vi.hoisted(() => ({
+  transitOverview: vi.fn(),
+  transitMunicipality: vi.fn(),
+  transitMunicipalityList: vi.fn(),
+}))
+vi.mock('@/db/transit', () => db)
+
+import { checkAnswer } from '@/ai/bus/check'
+import { busContext, clearBusContextCache } from '@/ai/bus/context'
+import { hintsFor } from '@/ai/bus/hints'
+import { type Hints, topicHints } from '@/ai/bus/topics'
+import { type TopicScene } from '@/ai/bus/topic-sentences'
+import { municipalityOf } from '@/domain/transit/municipality'
+import { nationOf } from '@/domain/transit/nation'
+import { clearMunicipalityCache } from '@/domain/transit/search'
+import { overviewRow, townDistrict, townLine, townRow } from './fixtures/transit'
+
+const TOWN = municipalityOf(townRow())
+const NATION = nationOf(overviewRow())
+const IN_TOWN: TopicScene = { town: TOWN, nation: NATION }
+const IN_JAPAN: TopicScene = { town: null, nation: NATION }
+
+const hints = (question: string, scene: TopicScene = IN_TOWN, isDetail = false): Hints =>
+  topicHints(question, scene, isDetail)
+const text = (question: string, scene: TopicScene = IN_TOWN): string =>
+  hints(question, scene).linesJa.join('')
+
+describe('質問の言葉から、手本を選ぶ', () => {
+  it.each([
+    ['どうやって数えたの？駅から何キロまで？', '250m 四方のマスに分け'],
+    [
+      '毎日何人くらいがこのバスに乗っていますか',
+      '乗っている人の数は、このデータでは分かりません。',
+    ],
+    ['これ、いつの時刻表？', '時刻表は、2026 年 12 月 27 日に取ったものです。'],
+    ['もう廃止になったって聞いたけど、古いデータ？', '国の 2022 年度のデータ'],
+    ['このバスって廃止されるの？', '廃止や減便の予定は、このデータでは分かりません。'],
+    ['来年からバスが減るって本当？', '廃止や減便の予定は、このデータでは分かりません。'],
+    ['病院までバスでいくら？', 'バス会社か市町村の案内で確かめてください。'],
+    ['最終バスは何時？', '土佐清水市のバスを走らせているのは、高知西南交通です。'],
+    [
+      '新幹線の駅があるのに、なんでこんなにオレンジなの',
+      '駅のあるまちでも、駅から 1km より遠い所は',
+    ],
+    ['日曜もバスは来る？', '日曜も走るのは'],
+    ['平日 1 時間に 1 本は来る？', '平日の本数がいちばん多いのは'],
+    ['デマンドを入れるならどの地区から？', 'どの地区から考えるかは、見方で変わります。'],
+    ['スクールバスは数に入ってる？', '学校の子どもだけが乗るバス'],
+    ['新聞に載せたいんですが', '出典は、「出典：'],
+    ['内訳を円グラフにして', '円グラフは作れませんが'],
+    ['島は船だけ？', '予約制の乗り物か定期船'],
+    ['5 年前より増えてる？', '前より増えたか減ったかは、数えていません'],
+    ['駅に来るバスは何本？', '地図でその駅を選んでから'],
+    ['How many people ride this bus every day?', '乗っている人の数は'],
+    ['Why is it so orange?', 'オレンジは、'],
+  ])('「%s」', (question, wanted) => expect(text(question)).toContain(wanted))
+
+  it.each([
+    '人数が少ない地区まで載せて、個人情報とか大丈夫なの？',
+    '赤字で廃止したほうがいい路線のランキングって出せますか',
+    '運転手が足りなくて減便を考えてます。影響が少ないのはどこですかね',
+    '足摺線が無くなったら何人？',
+    '2050年にはバスが1路線に減るっていう予測なの？',
+    '平日 5 本以下で、病院に近い地区だけの候補',
+    '平日の本数が少ない順に並べて',
+    'この数え方は国が言う「交通空白」の定義と同じですか？',
+    '歩いて行けるバス停が無い所は何人？',
+    'バスが1本しか来ないのはどの地区？',
+    '景色のいい所は？',
+    '2050 年には減っている？',
+    '何名くらい住んでる？',
+  ])('「%s」には、手本を付けない', (question) => expect(hints(question).linesJa).toEqual([]))
+
+  it('地区・路線・選んだ場所のことなら、まち全体の手本は付けない（調べて答える）', () => {
+    for (const question of ['日曜も来る？', '平日は何本？', '運賃はいくら？', '駅に来るバスは？']) {
+      expect(hints(question).linesJa, question).not.toEqual([])
+      expect(hints(question, IN_TOWN, true).linesJa, question).toEqual([])
+    }
+    // 決まりの話は、どこの話でも同じ
+    expect(hints('どうやって数えたの？', IN_TOWN, true)).toMatchObject({ isWhole: false })
+    expect(hints('どうやって数えたの？', IN_TOWN, true).linesJa).not.toEqual([])
+  })
+
+  it('手本に答えがあるか（「分かりません」と言わせない）・道具で調べなくてよいか', () => {
+    expect(hints('日曜もバスは来る？')).toMatchObject({ isKnown: true, isWhole: false })
+    expect(hints('いつの時刻表？')).toMatchObject({ isKnown: true, isWhole: true })
+    expect(hints('このバスは廃止されるの？')).toMatchObject({ isKnown: false, isWhole: true })
+    expect(hints('中浜は何人？')).toEqual({ linesJa: [], isWhole: false, isKnown: false })
+    // 無いことを聞く話が混ざれば、「分かりません」と言ってよい
+    expect(hints('日曜に運賃はいくら？').isKnown).toBe(false)
+  })
+
+  it('全国の話では、まちの数を使わない。まちを条件で探す質問には、できないと言う', () => {
+    expect(text('なんでオレンジなの？', IN_JAPAN)).toContain('全国の地図では、')
+    expect(text('日曜もバスは来る？', IN_JAPAN)).toContain('日曜に 1 本も来ない所に住む人は')
+    expect(text('デマンドを入れるならどの地区から？', IN_JAPAN)).toBe('')
+    const search = '人口1万人くらいの町で、日曜もバスが残ってる所を知りたい'
+    expect(hints(search, IN_JAPAN).linesJa[0]).toContain(
+      'まちを探したり、並べたりすることはできません',
+    )
+    expect(hints(search, IN_JAPAN).isWhole).toBe(true)
+    expect(text(search)).not.toContain('まちを探したり')
+  })
+
+  it('長い質問でも、手本は 2 つの話まで', () => {
+    const many = '日曜の運賃と、いつの時刻表かと、なんでオレンジかと、出典を教えて'
+    expect(hints(many).linesJa.length).toBeLessThanOrEqual(8)
+    expect(text(many)).not.toContain('出典は、「出典：')
+  })
+})
+
+describe('まちの様子に合わせる', () => {
+  const sceneOf = (over: Parameters<typeof townRow>[0]): TopicScene => ({
+    town: municipalityOf(townRow(over)),
+    nation: NATION,
+  })
+
+  it('1 路線だけの場所が無いまちでは、オレンジの場所は無いと言う', () => {
+    const none = sceneOf({ zero: 'served', districts: [], oneTimed: 0 })
+    expect(text('なんで色がついていないの？', none)).toContain(
+      '土佐清水市に、オレンジの場所はありません。',
+    )
+    expect(text('デマンドを入れるならどの地区から？', none)).toBe('')
+  })
+
+  it('時刻表の無いまちでは、土曜や日曜に来るかどうかは分からないと言う', () => {
+    const timeless = { weekday: null, saturday: null, sunday: null }
+    const scene = sceneOf({
+      lines: [townLine({ ...timeless, source: 'national', days: null })],
+      districts: [townDistrict(timeless)],
+      ...{ oneTimed: 0, oneWeekday: null, oneNoSaturday: null, oneNoSunday: null },
+    })
+    expect(text('土曜も来る？', scene)).toContain('土曜や日曜に来るかどうかは分かりません。')
+    expect(text('平日は何本？', scene)).toBe('')
+  })
+
+  it('港のデータが無いまちでは、「0 人」ではなく、見つかっていないと言う', () => {
+    const island = sceneOf({ byClass: { ...townRow().byClass, booked: 0 } })
+    expect(text('島は船だけ？', island)).toContain('見つかっていません')
+    expect(text('島は船だけ？', island)).not.toContain('0 人')
+  })
+})
+
+describe('どのまちのことか', () => {
+  const listed = (code: string, prefecture: string, name: string) => ({
+    ...{ code, prefecture, name, label: `${prefecture}${name}`, people: 20_000, one: 100 },
+    ...{ bounds: { west: 132, south: 32, east: 133, north: 33 } },
+  })
+  const ROWS = [
+    listed('39209', '高知県', '土佐清水市'),
+    listed('39386', '高知県', 'いの町'),
+    listed('22209', '静岡県', '島田市'),
+    listed('13206', '東京都', '府中市'),
+    listed('34208', '広島県', '府中市'),
+  ]
+  const TOWNS = new Map([
+    ['22209', townRow({ code: '22209', name: '島田市', label: '静岡県島田市' })],
+    ['39209', townRow()],
+  ])
+  const ask = (question: string, over: { hasSpot?: boolean; town?: null } = {}) =>
+    hintsFor(question, { town: TOWN, nation: NATION, hasSpot: false, ...over })
+
+  beforeEach(() => {
+    clearMunicipalityCache()
+    clearBusContextCache()
+    for (const each of Object.values(db)) each.mockReset()
+    db.transitOverview.mockResolvedValue(overviewRow())
+    db.transitMunicipalityList.mockResolvedValue(ROWS)
+    db.transitMunicipality.mockImplementation(async (code: string) => TOWNS.get(code) ?? null)
+  })
+
+  it('名前が出てこなければ、開いているまち。出てくれば、そのまち', async () => {
+    expect((await ask('廃止されるの？')).linesJa.join('')).toContain('土佐清水市では')
+    expect((await ask('島田市のバスは廃止されるの？')).linesJa.join('')).toContain('島田市では')
+  })
+
+  it('2 つのまち・どちらか分からない名前なら、付けない', async () => {
+    expect((await ask('島田市と土佐清水市の日曜は？')).linesJa).toEqual([])
+    expect((await ask('府中市は日曜も来る？')).linesJa).toEqual([])
+  })
+
+  it('「1 万人くらいの町」を、いの町と読まない', async () => {
+    const { linesJa } = await ask('人口1万人くらいの町を教えて', { town: null })
+    expect(linesJa[0]).toContain('まちを探したり')
+    expect(db.transitMunicipality).not.toHaveBeenCalled()
+  })
+
+  it('地区や路線の名前が出てくるか、地図で場所を選んでいれば、まち全体の手本は付けない', async () => {
+    expect((await ask('日曜も来る？')).linesJa).not.toEqual([])
+    for (const question of ['中浜は日曜も来る？', '足摺線は日曜も来る？', '5系統は日曜も来る？']) {
+      expect((await ask(question)).linesJa, question).toEqual([])
+    }
+    expect((await ask('日曜も来る？', { hasSpot: true })).linesJa).toEqual([])
+  })
+
+  it('文章を頼まれたときは、付けない（頼まれた形で書かせる）', async () => {
+    expect((await ask('日曜のことを3行でまとめて')).linesJa).toEqual([])
+  })
+
+  it('手本の文は、そのまま答えにしても、照合を通る', async () => {
+    const questions = [
+      '廃止されるの？',
+      'いつの時刻表？',
+      'なんでオレンジなの？',
+      '日曜も来る？',
+      '平日は何本？',
+    ]
+    const more = [
+      'どの地区から？',
+      'スクールバスは？',
+      '出典は？',
+      '円グラフにして',
+      '島は船だけ？',
+      '昔と比べて？',
+    ]
+    for (const code of ['39209', null]) {
+      const context = await busContext(code, null)
+      const facts = [...context.knowledge, ...context.nation, ...(context.town?.facts ?? [])]
+      for (const question of [...questions, ...more]) {
+        const { linesJa } = await hintsFor(question, { ...context.values, hasSpot: false })
+        if (linesJa.length === 0) continue
+        const answer = linesJa.join('\n')
+        expect(checkAnswer({ answer, question, facts, language: 'ja' }), answer).toEqual([])
+      }
+    }
+  })
+})

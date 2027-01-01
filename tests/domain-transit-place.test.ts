@@ -274,6 +274,22 @@ describe('文の中の名前', () => {
     expect(placeNamesIn('このまちの一覧', ROWS)).toEqual([])
   })
 
+  it('ひらがなで始まる名前は、前の言葉の続きなら読まない（「1 万人くらいの町」は、いの町ではない）', () => {
+    const rows = [...ROWS, town('高知県', 'いの町')]
+    for (const text of ['人口1万人くらいの町は？', '同じぐらいの町', 'きれいの町']) {
+      expect(placeNamesIn(text, rows), text).toEqual([])
+    }
+    for (const text of [
+      'いの町は？',
+      '高知のいの町は？',
+      '隣はいの町です',
+      '高知県いの町',
+      '「いの町」',
+    ]) {
+      expect(placeNamesIn(text, rows).at(-1), text).toContain('いの町')
+    }
+  })
+
   it('人の名前や、「市」の付かない言葉は読まない', () => {
     for (const text of ['島田さんの町は？', 'この市町村は？', '清水の舞台', '国の一覧表は？']) {
       expect(placeNameIn(text, ROWS), text).toBeNull()

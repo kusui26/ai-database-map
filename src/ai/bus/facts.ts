@@ -10,8 +10,9 @@ import { leaderJa, type ToldDistrict } from '@/domain/transit/district-sentences
 import { onlyLinesJa } from '@/domain/transit/districts'
 import { namedLineJa, shortLineNameJa } from '@/domain/transit/lines'
 import { OFFICIAL_NOTE_JA } from '@/domain/transit/notes'
-import { aboutPeopleJa, peopleJa, shareJa } from '@/domain/transit/numbers'
+import { aboutPeopleJa, afterWordJa, peopleJa, shareJa } from '@/domain/transit/numbers'
 import {
+  type DistrictOrder,
   type TransitClassId,
   type TransitDistrict,
   type TransitLine,
@@ -226,7 +227,44 @@ function operatorsJa({ lines }: TransitMunicipality): string[] {
     .map(([operatorJa, people]) => `${operatorJa} ${peopleJa(people)}`)
   return words.length === 0
     ? []
-    : [`1 路線だけの場所に住む人を、その路線を運行する会社・市町村で分けると、${words.join('・')}`]
+    : [
+        `1 路線だけの場所に住む人を、その路線を運行する会社・市町村で分けると、${words.join('・')}です。`,
+      ]
+}
+
+/** 文の中に並べる会社の数の上限。 */
+const COMPANIES_MAX = 6
+
+/** まちに来るバスの会社と市町村（路線の一覧に出てくる順＝1 路線だけの場所の人が多い順）。「どこに聞けばいい？」に答えるため。 */
+export function companiesJa({ nameJa, lines }: TransitMunicipality): string[] {
+  const names = [...new Set(lines.map(({ operatorJa }) => operatorJa))]
+  const rest = names.length > COMPANIES_MAX ? 'など' : ''
+  return names.length === 0
+    ? []
+    : [
+        `${nameJa}のバスを走らせているのは、${names.slice(0, COMPANIES_MAX).join('・')}${rest}です。`,
+      ]
+}
+
+/** 土曜と日曜も走る路線の数（時刻表のある路線の中で）。 */
+export function weekendLinesJa({ lines }: TransitMunicipality): string[] {
+  const timed = lines.filter(({ trips }) => trips.sunday !== null)
+  const running = (day: 'saturday' | 'sunday'): number =>
+    timed.filter(({ trips }) => (trips[day] ?? 0) > 0).length
+  return timed.length === 0
+    ? []
+    : [
+        `時刻表のある ${timed.length} 路線のうち、土曜も走るのは ${running('saturday')} 路線、日曜も走るのは ${running('sunday')} 路線です。`,
+      ]
+}
+
+/** 分け方ごとの、どこに住む人か（名前に「場所」を付けるだけだと、AI が「バスが 1 路線だけに住む人」と写した）。 */
+const LIVING_JA: Readonly<Record<TransitClassId, string>> = {
+  rail: '駅の近くに住む人',
+  many: '2 路線以上のバスが来る場所に住む人',
+  booked: '予約制の乗り物か定期船のある場所に住む人',
+  one: 'バスが 1 路線だけの場所に住む人',
+  none: '歩いて行けるバス停が見つからない場所に住む人',
 }
 
 /** 分け方ごとの人と、駅から遠い人・歩ける人の合計。`write` は人の数の書き方（全国は、おおよその数）。 */
@@ -237,16 +275,16 @@ function groupFacts(
   const rail = classes.find(({ id }) => id === 'rail')?.people ?? 0
   const far = population - rail
   return [
-    ...classes.map(({ id, labelJa, peopleJa: people, shareJa: share }) =>
-      ofGroup(id, `「${labelJa}」場所に住む人は ${people}（人口の ${share}）`),
+    ...classes.map(({ id, peopleJa: people, shareJa: share }) =>
+      ofGroup(id, `${LIVING_JA[id]}は${afterWordJa(people)}（人口の ${share}）です。`),
     ),
     ofGroup(
       'far',
-      `駅まで 1km より遠い場所に住む人は、全部で ${write(far)}（人口の ${shareJa(far, population)}）`,
+      `駅まで 1km より遠い場所に住む人は、全部で${afterWordJa(write(far))}（人口の ${shareJa(far, population)}）です。`,
     ),
     ofGroup(
       'covered',
-      `駅か、定時のバス停まで歩ける人（交通カバー率）は ${coverage.peopleJa}（人口の ${coverage.shareJa}）`,
+      `駅か、定時のバス停まで歩ける人（交通カバー率）は${afterWordJa(coverage.peopleJa)}（人口の ${coverage.shareJa}）です。`,
     ),
   ]
 }
@@ -258,40 +296,59 @@ function tripFacts({ oneLine, zeroReason }: TransitMunicipality): FactLine[] {
   if (trips === null) {
     return [
       general(
-        'バスが 1 路線だけの場所に来るバスの、平日の本数と、日曜に来るかどうかは、分からない（時刻表のオープンデータが見つからないため）',
+        'バスが 1 路線だけの場所に来るバスの、平日の本数と、土曜や日曜に来るかどうかは、分かりません（時刻表のオープンデータが見つからないため）。',
       ),
     ]
   }
-  const { timed, noSunday } = trips
+  const { timed, noSaturday, noSunday } = trips
+  const scope =
+    timed.people < oneLine.people ? '時刻表のある所では、' : 'バスが 1 路線だけの場所のうち、'
   const sunday =
     noSunday.people === 0 ? 'comes' : noSunday.people >= timed.people ? 'none' : 'mixed'
   const service: Service = { of: 'town', lines: [], sunday }
-  return [general(trips.textJa), { ...general(trips.shortJa), service }]
+  return [
+    general(trips.textJa),
+    { ...general(trips.shortJa), service },
+    general(`${scope}土曜に 1 本も来ない所に住む人は ${noSaturday.shareJa} です。`),
+  ]
 }
 
 /** まちの内訳・交通カバー率・洪水・本数・来る路線の数。 */
 export function overviewFacts(municipality: TransitMunicipality): FactLine[] {
   const { oneLine, populationJa, lines, districts } = municipality
   return [
-    general(`まちの人口（2025 年の推計）は ${populationJa}`),
+    general(`まちの人口（2025 年の推計）は ${populationJa}です。`),
     ...groupFacts(municipality, peopleJa),
     ...tripFacts(municipality),
     ...[
-      `バスが 1 路線だけの場所のうち、洪水の浸水想定区域に住む人は ${oneLine.flood.peopleJa}（1 路線だけの場所の人の ${oneLine.flood.shareJa}）`,
-      `平日にこのまちに来るバスは、全部で ${lines.length} 路線`,
-      `バスが 1 路線だけの地区は ${districts.length} 地区`,
+      `バスが 1 路線だけの場所のうち、洪水の浸水想定区域に住む人は ${oneLine.flood.peopleJa}（1 路線だけの場所の人の ${oneLine.flood.shareJa}）です。`,
+      `平日にこのまちに来るバスは、全部で ${lines.length} 路線です。`,
+      ...weekendLinesJa(municipality),
+      ...companiesJa(municipality),
+      `バスが 1 路線だけの地区は ${districts.length} 地区です。`,
       ...operatorsJa(municipality),
     ].map(general),
   ]
 }
 
+/** その並べ方で、いちばんの地区の文（地区が無いか、本数が分からなければ空）。 */
+export function leaderLineJa(
+  order: DistrictOrder,
+  districts: readonly TransitDistrict[],
+): string[] {
+  const ordered = districtsInOrder(districts, order)
+  const [top] = ordered
+  const needsTrips = order === 'trips' || order === 'mostTrips'
+  if (top === undefined || (needsTrips && fewestTripsOf(top) === null)) return []
+  return [leaderJa(order, ordered)]
+}
+
+/** はじめから渡す、いちばんの地区の並べ方（人がいちばん多い地区は、まちの文に入っている）。 */
+const LEADER_ORDERS = ['over75', 'trips', 'mostTrips'] as const
+
 /** まちの中で、75 歳以上の割合と、平日の本数で見た、いちばんの地区（「いちばん厳しい地区は？」に、いくつかの見方で答えるため）。 */
 export function leaderFacts(districts: readonly TransitDistrict[]): FactLine[] {
-  return (['over75', 'trips'] as const).flatMap((order) => {
-    const [top] = districtsInOrder(districts, order)
-    if (top === undefined || (order === 'trips' && fewestTripsOf(top) === null)) return []
-    return [general(leaderJa(order, districtsInOrder(districts, order)))]
-  })
+  return LEADER_ORDERS.flatMap((order) => leaderLineJa(order, districts)).map(general)
 }
 
 /** AI に渡す、まちに来る路線の数の上限。 */
@@ -321,10 +378,10 @@ export function nationFacts(nation: TransitNation): FactLine[] {
   const facts = [
     ...[
       ...nation.summaryJa,
-      `うち 75 歳以上は ${oneLine.over75.peopleJa}（1 路線だけの場所の人の ${oneLine.over75.shareJa}）`,
+      `うち 75 歳以上は${afterWordJa(oneLine.over75.peopleJa)}（1 路線だけの場所の人の ${oneLine.over75.shareJa}）です。`,
       ...oneLine.byYear.map(
         ({ year, people }) =>
-          `${year} 年の推計：1 路線だけの場所に住む人は ${aboutPeopleJa(people)}`,
+          `${year} 年の推計：1 路線だけの場所に住む人は${afterWordJa(aboutPeopleJa(people))}`,
       ),
       changes.since2010.noSunday.textJa,
       changes.since2010.noWeekend.textJa,

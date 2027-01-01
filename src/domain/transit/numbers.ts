@@ -93,6 +93,11 @@ export function aboutPeopleJa(people: number): string {
   return `約 ${manPeopleJa((Math.round(people / step) * step) / MAN)}`
 }
 
+/** 「に」「は」のあとに続ける人の数：数字の前は空け、「約」の前は空けない（「場所に 300 人」「場所に約 33 万人」）。 */
+export function afterWordJa(people: string): string {
+  return people.startsWith('約') ? people : ` ${people}`
+}
+
 /** 千人の単位で書かれた数の言い方（「約 32 万 8 千人」「約 8 千人」。0 は「千人未満」）。 */
 export function thousandPeopleJa(thousand: number): string {
   if (thousand === 0) return '千人未満'

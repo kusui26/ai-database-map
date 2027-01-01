@@ -22,10 +22,12 @@ import { checkAnswer } from './check'
 import { type BusContext, busContext, type BusSpot } from './context'
 import { type FactLine } from './facts'
 import { fallbackAnswer } from './fallback'
+import { ABOUT_DETAIL, hintsFor, namesDetail, WRITING } from './hints'
 import { presetAnswer } from './presets'
 import { busSystemPrompt } from './prompt'
 import { rewriteRequest, speak, type SpeakInput, type Spoken } from './speak'
 import { createBusTools } from './tools'
+import { type Hints } from './topics'
 import { type AnswerLanguage, type Violation } from './violation'
 
 export type BusTurn = {
@@ -114,9 +116,6 @@ function factsSeen(context: BusContext, answers: readonly BusAnswer[]): FactLine
   ]
 }
 
-/** 文章を書いてと頼んでいるか（「3 行でまとめて」「要望書の文章」「読み上げる用に」）。候補の一覧の下書きとは別。 */
-const WRITING = /まとめて|要約|文章|原稿|読み上げ|要望書|スピーチ|summar|write/i
-
 /** まちを比べているか（「浜松と豊橋を比べて」のように、「市」の無い名前でも分かるように、言葉で見る）。 */
 const COMPARING = /比べ|比較|違い|どちら|どっち|それぞれ|両方|compare|versus|\bvs\b/i
 
@@ -126,29 +125,20 @@ async function placesAsked(question: string): Promise<number> {
   return COMPARING.test(question.normalize('NFKC')) ? Math.max(named, 2) : named
 }
 
-/** まちの中の、場所や路線を聞いているか（「どのへん？」「足ずり線がなくなったら」）。 */
-const ABOUT_DETAIL = /どのへん|どのあたり|どの地区|どこの地区|[^路沿幹直支電]線|系統/
-
 /** 先の年を聞いているか（調べさせると、2025 年との比べと、年ごとの図が付く）。 */
 const ABOUT_FUTURE = /20[345]\d|将来|この先|これから|今後|何年後|年後/
 
-/** 地区か路線の名前のはじめ（「川根町笹間上」の「川根」・「大字」は外す）が、質問に出てくるか。 */
-const NAME_HEAD_CHARS = 2
-function namesDetail(question: string, names: readonly string[]): boolean {
-  const heads = names.map((name) => name.replace(/^大?字/, '').slice(0, NAME_HEAD_CHARS))
-  return heads.some((head) => head.length === NAME_HEAD_CHARS && question.includes(head))
-}
-
 /**
  * 道具の使わせ方。開いているまちのほかのまち・そのまちの地区や路線が出てくる質問は、はじめに必ず調べさせる——調べずに「データにありません」と
- * 答えたり、覚えていることで答えたり、聞き返したりした。文章を頼まれたときは、渡してある値から書かせる（候補の下書きと取り違えた）。
+ * 答えたり、覚えていることで答えたり、聞き返したりした。文章を頼まれたときと、手本だけで答えになるときは、渡してある値から書かせる（候補の
+ * 下書きと取り違えた）。
  */
-async function modeOf({ turn, context }: Scene): Promise<SpeakInput['mode']> {
+async function modeOf({ turn, context }: Scene, hints: Hints): Promise<SpeakInput['mode']> {
   const question = turn.question.normalize('NFKC')
   const { town, townNames } = context
   const named = namedPlaceIn(question, await municipalityRows())
   if (named !== null && town?.nameJa.endsWith(named) !== true) return 'lookUp'
-  if (WRITING.test(question) && town !== null) return 'write'
+  if ((WRITING.test(question) && town !== null) || hints.isWhole) return 'write'
   const detailed =
     [ABOUT_DETAIL, ABOUT_FUTURE].some((words) => words.test(question)) ||
     namesDetail(question, townNames)
@@ -160,23 +150,36 @@ function isSameAnswer(a: BusAnswer, b: BusAnswer): boolean {
   return a.effect.code === b.effect.code && a.sentencesJa.join('') === b.sentencesJa.join('')
 }
 
+/** 下書きを頼まれていないのに、AI が下書きを作ったか（「デマンドを入れるなら、どの地区から？」）。表だけ使い、答えは AI に書かせる。 */
+const ASKS_DRAFT = /下書き|たたき台|候補|リスト|一覧|作って|作成|まとめ|届け|提出|調査/
+function isUnaskedDraft(question: string, answers: readonly BusAnswer[]): boolean {
+  const { panel } = answers.at(-1)?.effect ?? { panel: null }
+  return (
+    panel?.type === 'busDistricts' && panel.draft && !ASKS_DRAFT.test(question.normalize('NFKC'))
+  )
+}
+
 /** AI への頼み方。道具が作った答えは `answers` に足し、表は、できたところで画面に出す。 */
 async function speakInputOf(scene: Scene, answers: BusAnswer[]): Promise<SpeakInput> {
   const { writer, turn, context, asker, language, startedAt } = scene
   const places = await placesAsked(turn.question)
+  const hints = await hintsFor(turn.question, { ...context.values, hasSpot: turn.spot !== null })
   return {
-    system: busSystemPrompt({ ...context, language }),
+    system: busSystemPrompt({ ...context, language, hints }),
     messages: turn.messages,
     tools: createBusTools(asker, language, (answer) => {
       if (answers.some((each) => isSameAnswer(each, answer))) return
       answers.push(answer)
       writeMap(writer, effectsOf(answers), '')
     }),
-    mode: await modeOf(scene),
+    mode: await modeOf(scene, hints),
     until: startedAt + TURN_MS,
     // 英語の質問と、文章を頼まれたときは、サーバの文で終わらせず、AI に書いてもらう
     isSettled: () =>
-      language === 'ja' && !WRITING.test(turn.question) && isSettledBy(answers, places),
+      language === 'ja' &&
+      !WRITING.test(turn.question) &&
+      !isUnaskedDraft(turn.question, answers) &&
+      isSettledBy(answers, places),
     show: (chunk) => writer.write(chunk),
   }
 }

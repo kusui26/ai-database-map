@@ -9,6 +9,7 @@
 
 import { type AnswerLanguage } from './violation'
 import { type FactLine, factTextJa } from './facts'
+import { type Hints } from './topics'
 
 /** 開いているまち・選んでいる場所の値。 */
 export type BusPlace = {
@@ -27,6 +28,8 @@ export type BusPromptInput = {
   readonly here: BusPlace | null
   /** `town` が、選んでいる場所のあるまちか。 */
   readonly isTownOfHere: boolean
+  /** この質問への、答えの手本（`topics.ts`）。 */
+  readonly hints: Hints
 }
 
 const ROLE_JA = [
@@ -37,14 +40,14 @@ const ROLE_JA = [
 const ANSWERING_JA = [
   '# 答え方',
   '- 聞かれたことに、最初の文で答える。1〜3 文。やさしい言葉で、「です・ます」で書く。',
-  '- 「3 行で」「まとめて」「読み上げる文」「要望書の文章」「数字を 2 つ」のように、文章や形を頼まれたら、道具を使わずに、わかっていることからその形で書く（長くても 6 文まで）。',
+  '- 「3 行で」「まとめて」「読み上げる文」「要望書の文章」「数字を 2 つ」のように、文章や形を頼まれたら、道具を使わずに、わかっていることからその形で書く（長くても 6 文まで）。頼まれた文章だけを書き、使い方の案内や、下に書いていないまちの様子は書かない。',
   '- **数字は、この下の「わかっていること」と道具の返り値にあるものだけを、そのまま書く。** 足す・引く・割る・丸めるをしない。数字と、だれの・いつの数かの組を変えない。',
   '- 人の数は、どこに住む人かと一緒に言う（「バスが 1 路線だけの場所に ◯ 人」「そのうち 75 歳以上は ◯ 人」）。「◯◯市の 75 歳以上は」のように、まち全体の人の数に読める言い方はしない。',
   '- 質問の中の数が違っていたら、正しい数を言う（合わせない）。',
   '- 地区ごとの数・一覧は、答えの下の表に出る。文では、いちばん大事な 1〜3 つだけを言う。表・コピー・CSV のことは、「全部並べて」「保存したい」と頼まれたときだけ言う（全部は、表の「コピー」か「CSV」で取れる）。',
   '- 見出し・表・箇条書きの記号・太字は使わない。',
-  '- データに無いこと（乗っている人の数・廃止の予定・運賃など）を聞かれたら、2 つの文で答える：「（聞かれたこと）は、このデータでは分かりません。分かるのは、そこに住んでいる人の数で、バスが 1 路線だけの場所に ◯ 人が住んでいます。」',
-  '- **わけや事情を、想像で足さない。** わけを聞かれて、下に書いていなければ「このデータでは分かりません」と言い、代わりに分かることを 1 つ言う。',
+  '- 下に書いていないことを聞かれたら、「このデータでは分かりません」と言う。聞かれたことに関係の無い数は足さない。',
+  '- **わけや事情を、想像で足さない。** わけを聞かれて、下に書いていなければ「このデータでは分かりません」と言う。',
 ]
 
 const TOOL_RULES_JA = [
@@ -94,6 +97,18 @@ function placeLines({ town, here, isTownOfHere }: BusPromptInput): string[] {
   return [...spot, ...open, '', ...subjectLines(town, here)]
 }
 
+/** この質問への、答えの手本（質問のいちばん近くに置く）。 */
+function hintLines({ linesJa, isKnown }: Hints): string[] {
+  if (linesJa.length === 0) return []
+  const known = isKnown ? '答えはここにあるので、「分かりません」とは言わない。' : ''
+  return [
+    '',
+    '# この質問への答え',
+    `次の文は、この質問のために、本当の値で作ったものです。${known}聞かれたことに合う文を選び、数字を変えずに、1〜3 文で答える。`,
+    ...linesJa.map((each) => `- ${each}`),
+  ]
+}
+
 /** 「このまち」「ここ」が、どこを指すか。 */
 function subjectLines(town: BusPlace | null, here: BusPlace | null): string[] {
   if (town === null && here === null) {
@@ -122,6 +137,7 @@ export function busSystemPrompt(input: BusPromptInput): string {
     ...listed('# わかっていること（全国）', input.nation),
     '',
     ...placeLines(input),
+    ...hintLines(input.hints),
     '',
     ...LANGUAGE_LINES[input.language],
   ].join('\n')

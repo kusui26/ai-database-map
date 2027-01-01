@@ -242,11 +242,22 @@ function spokenNames({ label, name, prefecture }: Row): string[] {
   ]
 }
 
+/**
+ * 文の中に、そのまちの名前があるか。ひらがなで始まる名前（いの町・あま市）は、前の言葉の続きのことがあるので（「1 万人くら**いの町**」）、
+ * 助詞か、ひらがなではない字のあとだけを読む。
+ */
+function hasName(text: string, name: string): boolean {
+  const at = text.indexOf(name)
+  if (at < 0) return false
+  const before = text.charAt(at - 1)
+  return !/^[ぁ-ん]/.test(name) || /^$|[^ぁ-ん]|[はがのをにでとも]/.test(before)
+}
+
 /** 文の中に出てくるまちの名前の全部（長い順・同じ長さなら先に出てくる順）。長い名前の一部（「静岡県島田市」の「島田市」）は数えない。 */
 export function placeNamesIn(sentence: string, rows: readonly Row[]): string[] {
   const text = withoutLinks(sentence.normalize('NFKC'))
   const found = [...new Set(rows.flatMap(spokenNames))]
-    .filter((name) => text.includes(name))
+    .filter((name) => hasName(text, name))
     .sort((a, b) => b.length - a.length || text.indexOf(a) - text.indexOf(b))
   return found.reduce<{ names: string[]; rest: string }>(
     ({ names, rest }, name) =>

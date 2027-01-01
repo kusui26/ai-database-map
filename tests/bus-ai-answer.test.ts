@@ -12,7 +12,7 @@ import { answerBus, type BusAnswer, type BusAsk, type BusAsker, isSettledBy } fr
 import { checkAnswer } from '@/ai/bus/check'
 import { nationFacts } from '@/ai/bus/facts'
 import { fallbackAnswer } from '@/ai/bus/fallback'
-import { knowledgeFacts } from '@/ai/bus/knowledge'
+import { knowledgeFacts, METHOD_ANSWER_JA } from '@/ai/bus/knowledge'
 import { answerBusLine } from '@/ai/bus/line-answer'
 import { knownPresetOf, presetAnswer } from '@/ai/bus/presets'
 import { isPresetQuestion } from '@/ai/bus/receive'
@@ -667,6 +667,27 @@ describe('AI が止まっているとき', () => {
     expect(textOf(answer)).toContain('AI を使わずにすぐ出せます')
     for (const chip of answer.effect.suggestionsJa) {
       expect(await knownPresetOf(chip, null), chip).not.toBeNull()
+    }
+  })
+
+  it.each([
+    'どうやって数えたの？駅から何キロまで？',
+    '駅から何ｍまでが「近い」なの？',
+    '「遠い」の基準は？',
+    '島田市では、どのように計算していますか',
+  ])('数え方を聞かれたら、まちの数ではなく、数え方を答える：%s', async (question) => {
+    for (const busy of [true, false]) {
+      const answer = await fallbackAnswer(question, OPEN, busy)
+      expect(answer.sentencesJa[0]).toContain('代わりに、分かることをお答えします。')
+      expect(answer.sentencesJa.slice(1)).toEqual(METHOD_ANSWER_JA)
+      expect(answer.effect).toMatchObject({ code: null, panel: null })
+    }
+  })
+
+  it('数え方の言葉に似ていても、まちのことを聞かれたら、まちの答え', async () => {
+    for (const question of ['何名くらい住んでる？', 'どうやって国に届けるの？', '何もない所は？']) {
+      const answer = await fallbackAnswer(question, OPEN, false)
+      expect(textOf(answer), question).not.toContain('分かることをお答えします')
     }
   })
 

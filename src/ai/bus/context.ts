@@ -10,7 +10,7 @@ import { loadTransitNation } from '@/domain/transit/nation'
 import { NOT_LOADED_JA } from '@/domain/transit/notes'
 import { loadTransitPoint } from '@/domain/transit/point'
 import { ttlCache } from '@/lib/ttl-cache'
-import { type TransitNation } from '@/shared/transit'
+import { type TransitMunicipality, type TransitNation } from '@/shared/transit'
 import { townFacts } from './answer'
 import { type FactLine, namesOfTown, nationFacts, ofTown, pointFacts, withNames } from './facts'
 import { knowledgeFacts } from './knowledge'
@@ -31,6 +31,11 @@ export type BusContext = {
   readonly townNames: readonly string[]
   /** 「このまち」のコード。 */
   readonly openCode: string | null
+  /** 「このまち」と全国の、もとの値（答えの手本を作る）。 */
+  readonly values: {
+    readonly town: TransitMunicipality | null
+    readonly nation: TransitNation
+  }
 }
 
 const NATION_TTL_MS = 60 * 60 * 1000
@@ -49,8 +54,10 @@ async function loadedNation(): Promise<TransitNation> {
   throw new Error(NOT_LOADED_JA)
 }
 
-type TownContext = Pick<BusContext, 'town' | 'townNames'>
-const NO_TOWN: TownContext = { town: null, townNames: [] }
+type TownContext = Pick<BusContext, 'town' | 'townNames'> & {
+  readonly municipality: TransitMunicipality | null
+}
+const NO_TOWN: TownContext = { town: null, townNames: [], municipality: null }
 
 async function townContext(code: string | null): Promise<TownContext> {
   const row = code === null ? null : await transitMunicipality(code)
@@ -63,6 +70,7 @@ async function townContext(code: string | null): Promise<TownContext> {
       facts: ofTown(nameJa, withNames(namesOfTown(municipality), townFacts(municipality))),
     },
     townNames: [...districts, ...lines].map((each) => each.nameJa),
+    municipality,
   }
 }
 
@@ -89,10 +97,12 @@ export async function busContext(
   const codeOfHere = here?.code ?? null
   // 島田市を開いて藤枝駅を選んでいれば、画面は「現在の対象：藤枝駅」なので、「このまち」は藤枝市。
   const code = codeOfHere ?? openCode
+  const { municipality, ...town } = await townContext(code)
   return {
     knowledge: knowledgeFacts(nation),
     nation: nationFacts(nation),
-    ...(await townContext(code)),
+    ...town,
+    values: { town: municipality, nation },
     here: here?.place ?? null,
     isTownOfHere: codeOfHere !== null,
     openCode: code,

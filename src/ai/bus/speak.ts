@@ -151,6 +151,8 @@ const FIX_JA: Readonly<Record<Violation['kind'], (detail: string) => string>> = 
     `${detail}と言っていますが、渡した値では違います。渡した値が「いちばん」と言っている地区だけを、そう言ってください`,
   line: (detail) => `「${detail}」は誤りです。その地区に来る路線を、渡した値から言ってください`,
   service: (detail) => `「${detail}」は誤りです。日曜に来るかどうかが、渡した値と逆です`,
+  method: (detail) =>
+    `「${detail}」は、数え方の説明と違います。「わかっていること（数え方と画面）」の文を、言い換えずに写してください`,
   word: (detail) => `「${detail}」は使わない言葉です（予定や良し悪しは、分からないと言う）`,
   official: () => '「交通空白」地区と要モニタリング地区の、片方しか言っていません',
   name: (detail) => `「${detail}」は、渡した値に無い路線の名前です`,

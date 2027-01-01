@@ -351,6 +351,22 @@ describe('AI が答える質問', () => {
     expect(origin).toBe('read')
   })
 
+  it('数え方を言い違えたら書き直させ、それでも違えば、数え方の決まった答えに替える', async () => {
+    const wrong = '駅のまん中から直線で測って、500m 以内に平日のバスが何路線来るかを調べています。'
+    const right = 'マスのまん中から直線で測って、駅は 1km、バス停は 500m までを見ています。'
+    useModel(says(wrong), says(right))
+    expect(await ask('どうやって数えたの？駅から何キロまで？')).toMatchObject({
+      text: right,
+      origin: 'ai',
+    })
+    expect(JSON.stringify(received(1).messages.at(-1))).toContain('数え方の説明と違います')
+    useModel(says(wrong), says(wrong))
+    const { text, map } = await ask('どうやって数えたの？駅から何キロまで？')
+    expect(text).toContain('代わりに、分かることをお答えします。')
+    expect(text).toContain('全国を 250m 四方のマスに分け、マスのまん中から')
+    expect(map?.panels ?? []).toEqual([])
+  })
+
   it('使わない言葉（利用者・廃止される…）も、同じように止める', async () => {
     useModel(says('利用者は 1,303 人です。'), says('利用者は 1,303 人です。'))
     const { text } = await ask('何人が使っているの？')
@@ -365,6 +381,37 @@ describe('AI が答える質問', () => {
     expect(text).toContain('条件（平日の本数が片道 5 本以下）に合うのは、1 地区')
     expect(origin).toBe('read')
     expect(map?.panels[0]).toMatchObject({ draft: true, queryString: '?maxTrips=5' })
+  })
+
+  it('頼まれていない下書きは、答えにしない（「どの地区から？」に、候補の一覧の文を返さない）', async () => {
+    const model = useModel(
+      looksUp({ show: 'draft' }),
+      says('人がいちばん多いのは、グリーンハイツの 703 人です。決めるのは市区町村です。'),
+    )
+    const { text, origin } = await ask('デマンドを入れるなら、どの地区から？')
+    expect(model.doStreamCalls).toHaveLength(2)
+    expect(text).toContain('グリーンハイツ')
+    expect(origin).toBe('ai')
+    // 手本は、質問のいちばん近く（プロンプトの終わり）に置く
+    const { system } = received()
+    expect(system).toContain('# この質問への答え')
+    expect(system.indexOf('# この質問への答え')).toBeGreaterThan(
+      system.indexOf('# わかっていること'),
+    )
+    expect(system).toContain('どの地区から考えるかは、見方で変わります。')
+  })
+
+  it('手本だけで答えになる質問では、道具を使わせない。手本の無い質問には、何も足さない', async () => {
+    useModel(says('時刻表は、2026 年 12 月 27 日に取ったものです。'))
+    await ask('これ、いつの時刻表？')
+    expect(received().toolChoice).toBe('none')
+    expect(received().system).toContain('「分かりません」とは言わない')
+    useModel(says('乗っている人の数は、このデータでは分かりません。'))
+    await ask('何人くらい乗っていますか')
+    expect(received().system).not.toContain('「分かりません」とは言わない')
+    useModel(says(LIST_TEXT))
+    await ask('どこの話？')
+    expect(received().system).not.toContain('# この質問への答え')
   })
 
   it('先の年の推計も、サーバの文で終わり（AI が言い直すと、いまの路線のままの数だという断りが落ちた）', async () => {

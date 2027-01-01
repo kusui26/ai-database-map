@@ -6,7 +6,7 @@
 import { type TransitMunicipalityListRow } from '@/db/transit'
 import { conditionsJa } from '@/domain/transit/district-conditions'
 import { DISTRICT_ORDER_LABELS_JA } from '@/domain/transit/district-order'
-import { aboutPeopleJa, peopleJa, shareJa } from '@/domain/transit/numbers'
+import { aboutPeopleJa, afterWordJa, peopleJa, shareJa } from '@/domain/transit/numbers'
 import { callNameOf, type TransitArea } from '@/domain/transit/place'
 import { cityOfWard } from '@/shared/municipality'
 import { MAX_ANSWER_SUGGESTIONS } from '@/shared/suggestions'
@@ -136,7 +136,7 @@ function whatJa({ view, query }: AskedShape): string {
 /** 合計の文。条件をつけて聞かれたら、**絞る前の数だと言う**（「日曜に来ない地区は？」に、全部の人の数だけを答えない）。 */
 function totalJa(area: TransitArea, { query }: AskedShape): string {
   const { nameJa, people, one } = area
-  const total = `${nameJa}の全体では、駅まで 1km より遠く、歩いて行けるバスが 1 路線だけの場所に ${areaPeopleJa(area)}が住んでいます（人口の ${shareJa(one, people)}）。`
+  const total = `${nameJa}の全体では、駅まで 1km より遠く、歩いて行けるバスが 1 路線だけの場所に${afterWordJa(areaPeopleJa(area))}が住んでいます（人口の ${shareJa(one, people)}）。`
   return conditionsJa(query) === null ? total : `${total}これは、条件で絞る前の数です。`
 }
 

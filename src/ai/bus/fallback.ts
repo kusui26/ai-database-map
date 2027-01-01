@@ -10,10 +10,11 @@ import { loadTransitNation } from '@/domain/transit/nation'
 import { municipalityRows } from '@/domain/transit/search'
 import { placeNamesIn } from '@/domain/transit/place'
 import { type DistrictQuery } from '@/shared/transit'
-import { answerAt, type BusAnswer, type BusAsker, type BusView } from './answer'
-import { type AskedPlace, askedPlaceOf } from './asked-place'
-import { BUSY_EN, nationEn, UNSURE_EN, WHICH_PLACE_EN } from './english'
+import { answerAt, type BusAnswer, type BusAsker, type BusView, generalFollowUps } from './answer'
+import { type AskedPlace, askedPlaceOf, townAt } from './asked-place'
+import { BUSY_EN, nationEn, townEn, UNSURE_EN, WHICH_PLACE_EN } from './english'
 import { namesOfTown } from './facts'
+import { hintsFor } from './hints'
 import { namedAmong } from './names'
 import { plainAnswer } from './place-answer'
 import { spokenQueryOf } from './spoken-query'
@@ -36,6 +37,26 @@ const FUTURE = /20[345]\d|将来|これから|この先|今後/
 function viewOf(text: string): BusView {
   if (DRAFT.test(text)) return 'draft'
   return FUTURE.test(text) ? 'outlook' : 'districts'
+}
+
+/** よく聞かれること（数え方・廃止の予定・色の意味…）なら、用意してある文で答える。まちの数を並べても、聞かれたことの答えにならない。 */
+async function topicAnswer(
+  question: string,
+  lead: Lead,
+  asker: BusAsker,
+): Promise<BusAnswer | null> {
+  const nation = await loadTransitNation()
+  if (nation === null) return null
+  const open = asker.openCode === null ? null : await townAt(asker.openCode)
+  const values = { town: open?.municipality ?? null, nation, hasSpot: false }
+  const { linesJa } = await hintsFor(question, values)
+  if (linesJa.length === 0) return null
+  const answer = plainAnswer(
+    [...linesJa],
+    await generalFollowUps('method', asker),
+    open === null ? nationEn(nation) : townEn(open.municipality),
+  )
+  return withLead(`${lead.ja}代わりに、分かることをお答えします。`, lead.en, answer)
 }
 
 /** 読めた条件と、何をお見せするかの文。 */
@@ -109,6 +130,8 @@ export async function fallbackAnswer(
   busy: boolean,
 ): Promise<BusAnswer> {
   const [lead, text] = [busy ? BUSY : UNSURE, question.normalize('NFKC')]
+  const topic = await topicAnswer(question, lead, asker)
+  if (topic !== null) return topic
   const names = placeNamesIn(text, await municipalityRows())
   const [placeJa = null, ...others] = names
   if (others.length > 0) return oneByOne(lead, names, viewOf(text))

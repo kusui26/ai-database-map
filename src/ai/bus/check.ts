@@ -1,12 +1,13 @@
 /**
  * バスの答えを出す前の照合（純関数・2027-01-01・PR-4・`docs/transit_data.md` §12.4）。
  *
- * AI の文を、AI に渡した値（`facts.ts` の行）と照らす：すべての数字（`check-numbers.ts`）・数でない主張（`check-claims.ts`）・使わない
- * 言葉（`words.ts`）・国の一覧表の片方だけを言うこと・渡していない路線の名前・地区の並べすぎ・書き損じ・答えの言語。
+ * AI の文を、AI に渡した値（`facts.ts` の行）と照らす：すべての数字（`check-numbers.ts`）・数でない主張（`check-claims.ts`）・数え方の
+ * 説明（`check-method.ts`）・使わない言葉（`words.ts`）・国の一覧表の片方だけを言うこと・渡していない路線の名前・地区の並べすぎ・書き損じ・答えの言語。
  * 1 つでも合わなければ、AI の文は出さず、書き直させるか、サーバの文に替える（`turn.ts`）。
  */
 
 import { claimViolations } from './check-claims'
+import { methodViolations } from './check-method'
 import { numberViolations } from './check-numbers'
 import { withLineNames } from './line-numbers'
 import { givenNames, mentionsIn, withoutNames } from './names'
@@ -47,9 +48,9 @@ function lengthViolations({ answer, facts }: CheckInput): Violation[] {
   return listed > DISTRICTS_IN_TEXT ? [{ kind: 'long', detail: String(listed) }] : []
 }
 
-/** 書き損じ：助詞が 2 つ続く（「国勢調査をのもとに」「並べたときにがいちばん」）・「5 つに分かりました」。軽いモデルが、ときどき書く。 */
+/** 書き損じ：助詞が 2 つ続く（「国勢調査をのもとに」「並べたときにがいちばん」）・「5 つに分かりました」・字が落ちる（「本数がちばん多い」）・手本の目印が残る（「◯ 人」）。軽いモデルが、ときどき書く。 */
 const GLITCH =
-  /をの(?!り)|をが|がを|[きりいた]にが(?=[いも一-龠])|はを(?!り)|のの|をを|がが(?=[一-龠])|つに分か(?:り|っ)/
+  /をの(?!り)|をが|がを|[きりいた]にが(?=[いも一-龠])|はを(?!り)|のの|をを|がが(?=[一-龠])|つに分か(?:り|っ)|(?<!い)ちばん|[◯○〇]|聞かれたこと/
 
 /** 書き損じと、使わない言葉。名前の中の言葉（「しののめ号」「廃止代替路線」）は、渡した名前なので見ない。 */
 function wordingViolations({ answer, question, facts, language }: CheckInput): Violation[] {
@@ -81,6 +82,7 @@ export function checkAnswer(given: CheckInput): Violation[] {
   return [
     ...numberViolations(input),
     ...claimViolations(input),
+    ...methodViolations(input.answer),
     ...wordingViolations(input),
     ...officialViolations(input.answer),
     ...nameViolations(input),

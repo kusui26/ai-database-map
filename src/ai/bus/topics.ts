@@ -1,0 +1,198 @@
+/**
+ * よく聞かれることへの、答えの手本（純関数・2027-01-01・PR-4・`docs/transit_data.md` §12.3）。
+ *
+ * 質問の言葉から見分けて、**その質問の回にだけ**、サーバが本当の値で作った文をプロンプトの終わりに渡す。「データに無いことは、こう答える」と
+ * いう手本をいつも見せると、軽いモデルは、答えられる質問（「日曜も来る？」「いつの時刻表？」）まで、その形で「分かりません」と答えた。
+ * AI が止まっているときと、書いた文を出せないときは、この文をそのまま答えにする（`fallback.ts`）。
+ */
+
+import { companiesJa, leaderLineJa } from './facts'
+import { creditJa, METHOD_ANSWER_JA } from './knowledge'
+import {
+  adviceJa,
+  ASK_THERE_JA,
+  colorsOfTownJa,
+  COLORS_JA,
+  COLORS_OF_NATION_JA,
+  daysOffJa,
+  islandJa,
+  livingHereJa,
+  sharesJa,
+  sinceJa,
+  staleJa,
+  type TopicScene,
+  tripsHereJa,
+} from './topic-sentences'
+
+/** よく聞かれること 1 つ。上にあるものほど、先に見る。 */
+type Topic = {
+  readonly asks: RegExp
+  /** この言葉があれば、別の話。 */
+  readonly unless?: RegExp
+  /** 地区か路線の名前が出てくるか、地図で場所を選んでいれば、まち全体の手本ではなく、そこの値で答える。 */
+  readonly wholeTown?: true
+  /** 手本だけで答えになる（道具で調べさせない）。 */
+  readonly isWhole?: true
+  /** データに無いことを聞いている（手本が「分かりません」と言う）。 */
+  readonly isUnknown?: true
+  readonly linesJa: (scene: TopicScene) => readonly string[]
+}
+
+/** これからの予定の話ではない：「足摺線が無くなったら何人？」という仮定・「もう廃止になった」・「減便を考えている」・昔とくらべる話・推計の話。 */
+const NOT_PLAN =
+  /たら|れば|場合|とき|なら|(?:廃止|減便)(?:に)?(?:なった|された)|(?:ほう|方)が|べき|考えて|影響|ランキング|予測|減り|減った|20\d\d|\bif\b/i
+/** いつのデータかを聞いている。 */
+const HOW_OLD =
+  /古い|いつの(?:時|デ|も|情|ダ)|いつ時点|最新|更新|何年の(?:時|デ|ダ|も)|廃止(?:に)?(?:なった|された)|もう(?:無い|ない|走って)|(?:実際|現状)と(?:違|ちが)|outdated|up.to.date|how old|how recent/i
+
+const TOPICS: readonly Topic[] = [
+  {
+    asks: /(?:人口|規模|割合|大きさ)[^。]{0,14}(?:まち|町|市|村|自治体)(?:は|を|って|で|の中)|(?:似た|同じくらいの)(?:まち|町|市|村|自治体|規模)|(?:まち|町|市区町村|市町村|自治体)を(?:探|教|知|挙)/,
+    isWhole: true,
+    isUnknown: true,
+    linesJa: ({ town }) =>
+      town === null
+        ? [
+            '人口や割合の条件で、まちを探したり、並べたりすることはできません。',
+            '見たいまちの名前を言うと、そのまちの数をお答えします。',
+          ]
+        : [],
+  },
+  {
+    asks: /数え方|基準|定義|直線距離|何 ?(?:km|キロ|m(?![a-z])|メートル)|(?:どうやって|どのように|どう)(?:数え|計|測|調べ|集計)|how (?:did|do|was|were|is) .{0,20}(?:count|calculat|measur)/i,
+    isWhole: true,
+    unless: /交通空白/,
+    linesJa: () => METHOD_ANSWER_JA,
+  },
+  {
+    asks: /乗って(?:い)?る(?:人|の)|利用者|乗客|乗降|(?:何人|人数|どのくらいの人|どれくらいの人)[^。]{0,14}(?:乗|使|利用)|(?:乗|使|利用)[^。]{0,10}(?:何人|人数)|ridership|passengers?|riders?\b|how many[^.?]{0,24}(?:ride|use|take)/i,
+    isWhole: true,
+    isUnknown: true,
+    linesJa: (scene) => [
+      '乗っている人の数は、このデータでは分かりません。',
+      ...livingHereJa(scene),
+    ],
+  },
+  {
+    asks: HOW_OLD,
+    isWhole: true,
+    linesJa: staleJa,
+  },
+  {
+    asks: /廃止|減便|廃線|存続|(?:バス|路線|便|本数)[^。]{0,8}(?:減|無くな|なくな|残(?:る|り(?:ます|そう)|す)|やめ)|abolish|discontinu|cancel|cut back/i,
+    unless: NOT_PLAN,
+    isWhole: true,
+    isUnknown: true,
+    linesJa: (scene) => [
+      '廃止や減便の予定は、このデータでは分かりません。バス会社か市町村の案内で確かめてください。',
+      ...livingHereJa(scene),
+    ],
+  },
+  {
+    asks: /運賃|料金|いくら|半額|割引|定期券|終バス|最終(?:の)?(?:バス|便)|始発|乗り?換え|乗りかえ|行き方|(?<!歩いて)(?:行|い)け(?:る|ます)|何時|時刻表(?:を|は|見)|バス停(?:は|って)?(?:どこ|の場所|の名前)|遅れ|遅延|混(?:ん|雑)|買い?物|病院|通院|通学|通勤|\bfare|ticket|how much (?:is|does)|timetable|last bus|first bus|\b(?:get|go|travel) to\b/i,
+    unless: /地区|一覧|候補/,
+    wholeTown: true,
+    isWhole: true,
+    isUnknown: true,
+    linesJa: (scene) => [ASK_THERE_JA, ...companiesOf(scene), ...tripsHereJa(scene)],
+  },
+  {
+    asks: /(?:\d+|何|数) ?年前|昔|以前|(?:前|むかし)(?:より|と(?:比べ|くらべ)|に比べ)|(?:これまで|今まで|いままで)に|この ?\d+ ?年|増えて(?:い)?(?:ます|る)|減って(?:い)?(?:ます|る)|years ago|since 20[01]\d/i,
+    unless: /\d ?年後|将来|これから|この先|今後|20[345]\d/,
+    linesJa: sinceJa,
+  },
+  {
+    asks: /オレンジ|(?<!景|々)色(?!々)|塗|水色|グレー|(?:青|赤)(?:い|く|の|っぽ)|orange|colou?r|\bblue\b|\bgr[ae]y\b/i,
+    linesJa: ({ town }) => [
+      ...COLORS_JA,
+      ...(town === null ? [COLORS_OF_NATION_JA] : colorsOfTownJa(town)),
+    ],
+  },
+  {
+    asks: /日曜|土曜|土日|週末|休日|祝日|にちよう|どよう|sunday|saturday|weekend|holiday/i,
+    wholeTown: true,
+    linesJa: daysOffJa,
+  },
+  {
+    asks: /1 ?時間に|一時間に|何分おき|本数|何本|頻度|よく来|how often|frequen|how many (?:buses|times)/i,
+    unless: /古い|いつの|最新|少な|順|以上|以下|一覧|候補/,
+    wholeTown: true,
+    linesJa: (scene) => [
+      ...tripsHereJa(scene),
+      ...leaderLineJa('mostTrips', scene.town?.districts ?? []),
+    ],
+  },
+  {
+    asks: /(?:どの|どこの)(?:地区|場所|エリア|所)?から|どこから(?:先|手|始|見)|優先|入れるなら|重点|どこに(?:入れ|置|作|つく|必要)|(?:危|厳し|きび|深刻|大変|困)[^。]{0,8}(?:地区|所|場所|エリア|どこ)|where (?:should|to start)|which (?:area|district)s? (?:first|should)/i,
+    linesJa: ({ town }) => (town === null ? [] : adviceJa(town)),
+  },
+  {
+    asks: /船|フェリー|島(?:は|に|の|で|も|って|だけ)|\bisland|ferry|\bboat/i,
+    wholeTown: true,
+    linesJa: islandJa,
+  },
+  {
+    asks: /スクールバス|通学バス|送迎|school bus/i,
+    isWhole: true,
+    linesJa: () => [
+      '学校の子どもだけが乗るバスや、施設の送迎のバスは、数えていません。',
+      '予約制の交通（デマンド交通・乗合タクシー）は、公開データで乗り場が分かる所を「予約制の乗り物か定期船がある」に分けています。',
+    ],
+  },
+  {
+    asks: /(?:載せ|使い)(?:たい|ても|るとき|るには|ていい)|使って(?:も)?(?:いい|よい|良い)|掲載|引用|転載|出典|クレジット|\bcredit|\bcite|publish/i,
+    isWhole: true,
+    linesJa: ({ nation }) => [
+      creditJa(nation),
+      '地図は、バスの画面で見られます（ふだんの地図からは、バスの答えの下の「バスの地図を開く」で行けます）。',
+    ],
+  },
+  {
+    asks: /円グラフ|グラフ|チャート|(?<!地)図に|pie chart|\bchart\b/i,
+    linesJa: ({ town }) => [
+      '円グラフは作れませんが、5 つの分け方の割合は、まちの札の帯で見られます。',
+      ...(town === null ? [] : sharesJa(town)),
+    ],
+  },
+  {
+    asks: /駅(?:前)?(?:に|を|から)(?:来|入|着|出|通|発車|停|とま)[^。]{0,8}(?:バス|路線)|駅(?:前)?の(?:バス|路線)(?:の)?(?:本数|は|って|が)|駅(?:前)?発のバス/,
+    wholeTown: true,
+    isWhole: true,
+    isUnknown: true,
+    linesJa: () => [
+      '駅に来るバスの路線と本数は、地図でその駅を選んでから「ここに来るバスは？」と聞くと分かります。',
+    ],
+  },
+]
+
+function companiesOf({ town }: TopicScene): readonly string[] {
+  return town === null ? [] : companiesJa(town)
+}
+
+/** 手本の数の上限（いくつもの話に当たる長い質問で、手本ばかりにしない）。 */
+const TOPICS_MAX = 2
+
+/** 質問への、答えの手本。 */
+export type Hints = {
+  readonly linesJa: readonly string[]
+  /** 手本だけで答えになる（道具で調べさせない）。 */
+  readonly isWhole: boolean
+  /** 手本に、答えがある（「分かりません」と言わせない）。 */
+  readonly isKnown: boolean
+}
+export const NO_HINTS: Hints = { linesJa: [], isWhole: false, isKnown: false }
+
+/** 質問の言葉に当たる手本。`isDetail` は、地区・路線・地図で選んだ場所のことを聞いているか。 */
+export function topicHints(question: string, scene: TopicScene, isDetail: boolean): Hints {
+  const text = question.normalize('NFKC')
+  const found = TOPICS.filter(({ asks, unless }) => asks.test(text) && unless?.test(text) !== true)
+    .filter(({ wholeTown }) => wholeTown !== true || !isDetail)
+    .map((topic) => ({ ...topic, linesJa: topic.linesJa(scene) }))
+    .filter(({ linesJa }) => linesJa.length > 0)
+    .slice(0, TOPICS_MAX)
+  return {
+    linesJa: [...new Set(found.flatMap(({ linesJa }) => linesJa))],
+    isWhole: !isDetail && found[0]?.isWhole === true,
+    isKnown: found.length > 0 && found.every(({ isUnknown }) => isUnknown !== true),
+  }
+}

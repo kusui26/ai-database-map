@@ -93,6 +93,23 @@ function lineNamesJa(lines: readonly LineOfTown[]): string {
   return lines.length > LINES_MAX ? `${names}ほか` : names
 }
 
+/** 平日の本数も一緒に言う、路線の数の上限（「205系統は 1 日何本？」に、3 つの路線が当たることがある）。 */
+const LINES_WITH_TRIPS_MAX = 4
+
+/** 路線の名前と、平日の本数。 */
+function lineWithTripsJa(line: LineOfTown): string {
+  const { weekday, weekdayJa } = line.trips
+  if (weekday === null) return `${namedLineJa(line)}（本数は分からない）`
+  return `${namedLineJa(line)}（平日は${/^\d/.test(weekdayJa) ? '片道 ' : ''}${weekdayJa}）`
+}
+
+/** 当たった路線を並べる。少なければ、平日の本数も。 */
+function foundLinesJa(found: readonly LineOfTown[]): string {
+  return found.length > LINES_WITH_TRIPS_MAX
+    ? lineNamesJa(found)
+    : found.map(lineWithTripsJa).join('・')
+}
+
 /** 名前に当たる路線が無いときの文（似た名前を探せるように、来る路線を並べる）。 */
 function missingSentences(askedJa: string, { placeJa, lines }: Searched): string[] {
   return [
@@ -109,7 +126,7 @@ function severalSentences(
 ): string[] {
   const people = found.reduce((sum, { id }) => sum + (byLine.get(id) ?? 0), 0)
   return [
-    `${placeJa}で「${askedJa}」に当たるのは ${found.length} 路線あります（${lineNamesJa(found)}）。`,
+    `${placeJa}で「${askedJa}」に当たるのは ${found.length} 路線あります：${foundLinesJa(found)}。`,
     Math.round(people) === 0
       ? `${placeJa}の中には、そのどれか 1 つだけが来る場所は見つかりません（沿線のどこにも、歩いて行ける駅か、ほかのバスか、予約制の交通があります）。`
       : `${placeJa}の中で、そのどれか 1 つだけが来る場所に住んでいる人は、合わせて ${peopleJa(people)}です。`,

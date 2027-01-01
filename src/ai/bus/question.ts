@@ -28,7 +28,7 @@ const STOP_COUNT =
   /バス停(?:の|は|って)?(?:数|いくつ|何(?:か所|箇所|個|ヶ所)|が(?:近くに)?\d+|の多い|が多い)|停留所(?:の)?数|busstops/
 /** バスと言わなくても、バスか交通空白の話と分かる言葉。 */
 const TRANSPORT_GAP =
-  /交通空白|空白地(?:帯|域)|交通不便|交通の便|要モニタリング|デマンド|でまんど|乗合タクシー|コミュニティバス|公共交通|リストアップ調査|免許(?:証)?(?:を)?返|(?:人|住民|地域)の足|駅(?:から|が)(?:遠|離れ)[^。]*(?:人|所|地域|まち|地区)|車(?:が|も)?(?:ない|無い|なし|無し)(?:と|で|では|の)|withoutacar/
+  /交通空白|空白地(?:帯|域)|交通不便|交通の便|要モニタリング|デマンド|でまんど|乗合タクシー|コミュニティバス|公共交通|リストアップ調査|免許(?:証)?(?:を)?返|(?:人|住民|地域)の足|駅(?:から|が)(?:遠|離れ)[^。]*(?:人|所|地域|まち|地区)|駅も、?バス(?:停)?も|バス(?:停)?も、?駅も|車(?:が|も)?(?:ない|無い|なし|無し)(?:と|で|では|の)|withoutacar/
 const BUS_ENGLISH =
   /bus(?:es)?(?:route|line|service|timetable|only|$)|only(?:one|a?single)bus|onebus|byabus|bybus/
 
@@ -75,11 +75,15 @@ function mentionsBus(text: string): boolean {
   return mentionsTransport(text) && (saysBus(text) || !asksOtherValue(text))
 }
 
-/** バスの画面で、バスの話ではない質問か。 */
+/** バスの画面の、地図の色の話（「新幹線の駅があるのに、なんでこんなにオレンジなの」）。 */
+const MAP_COLOR = /オレンジ|(?<!景|々)色(?!々)|塗(?:ら|っ|り)|水色/
+
+/** バスの画面で、バスの話ではない質問か。「バス」と言っていれば、病院や学校の話が混ざっていても、バスの質問（「病院までバスでいくら？」）。 */
 function isOtherTopic(text: string): boolean {
+  if (MAP_COLOR.test(text) || mentionsTransport(text)) return false
   const aboutStations = [STATION_SUBJECT, ABOUT_STATIONS, ASKS_STATIONS]
-  const isOther = asksOtherValue(text) || aboutStations.some((each) => each.test(text))
-  return isOther && !mentionsTransport(text)
+  if (aboutStations.some((each) => each.test(text))) return true
+  return asksOtherValue(text) && !saysBus(text)
 }
 
 /** その回の、画面の様子。 */

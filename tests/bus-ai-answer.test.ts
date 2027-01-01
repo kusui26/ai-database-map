@@ -16,6 +16,7 @@ import { knowledgeFacts } from '@/ai/bus/knowledge'
 import { answerBusLine } from '@/ai/bus/line-answer'
 import { knownPresetOf, presetAnswer } from '@/ai/bus/presets'
 import { isPresetQuestion } from '@/ai/bus/receive'
+import { askOf } from '@/ai/bus/tools'
 import { suggestionsFor } from '@/ai/assemble'
 import { nationOf } from '@/domain/transit/nation'
 import { BUS_PRESET_IDS, busQuestionJa } from '@/shared/bus-questions'
@@ -195,6 +196,21 @@ describe('どのまちのことか', () => {
     expect(textOf(missing)).toContain('「大浜のほう」は、')
   })
 
+  it('AI が、地区の名前の所にまち自身の名前を入れたら、まちの全体', async () => {
+    const answer = await answerBus(ask({ query: { districts: ['土佐清水市'] } }), OPEN)
+    expect(textOf(answer)).toContain('バスが 1 路線だけの地区は 3 か所')
+  })
+
+  it('AI が、まちの名前の所に「全国」「日本」と入れたら、全国の答え', async () => {
+    for (const placeJa of ['全国', '日本', '日本全体']) {
+      const answer = await answerBus(ask({ placeJa }), OPEN)
+      expect(textOf(answer), placeJa).toContain('約 1,100 万人')
+      expect(answer.effect.code, placeJa).toBeNull()
+    }
+    const future = await answerBus(ask({ placeJa: '日本', view: 'outlook' }), OPEN)
+    expect(textOf(future)).toContain('2050 年には約 850 万人になる推計です')
+  })
+
   it('名前の一部だけが当たるまちは、そのまちの数を答えずに、聞き返す', async () => {
     const answer = await answerBus(ask({ placeJa: '東町', view: 'outlook' }), NATION)
     expect(textOf(answer)).toBe(
@@ -315,6 +331,33 @@ describe('続けて聞ける候補', () => {
     ])
     const all = suggestionsFor(answers.map(({ effect }) => effect))
     expect(all).toHaveLength(MAX_ANSWER_SUGGESTIONS)
+  })
+})
+
+describe('AI の入力の読み方', () => {
+  const queryOf = (over: Partial<Parameters<typeof askOf>[0]>) =>
+    askOf({ show: 'districts', ...over }).query
+
+  it('名前ではない言葉（全部・バス・空）は、言われていないのと同じ', () => {
+    expect(queryOf({ districts: ['全部'], line: 'バス' })).toMatchObject({
+      districts: undefined,
+      line: undefined,
+    })
+    expect(queryOf({ districts: ['', '中浜', 'すべて'], line: '１路線' })).toMatchObject({
+      districts: ['中浜'],
+      line: undefined,
+    })
+    expect(queryOf({ districts: ['全州'], line: '東急バス' })).toMatchObject({
+      districts: ['全州'],
+      line: '東急バス',
+    })
+  })
+
+  it('75 歳以上の割合を 0.5 と入れられたら、50% のこと', () => {
+    expect(queryOf({ minOver75: 0.5 }).minOver75).toBe(50)
+    expect(queryOf({ minOver75: 30 }).minOver75).toBe(30)
+    expect(queryOf({ minOver75: 1 }).minOver75).toBe(1)
+    expect(queryOf({ minOver75: 0 }).minOver75).toBe(0)
   })
 })
 

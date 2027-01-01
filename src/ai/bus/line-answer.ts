@@ -191,6 +191,7 @@ export async function answerBusLine(
       return nearAnswer(placeJa ?? '', place.rows, 'districts')
     case 'none':
       return notFoundAnswer(placeJa ?? '')
+    case 'nation':
     case 'unsaid':
       return whichPlaceAnswer()
   }

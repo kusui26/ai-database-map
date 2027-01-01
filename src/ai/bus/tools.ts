@@ -99,13 +99,29 @@ function saidOrNull(text: string | undefined): string | null {
   return said === '' ? null : said
 }
 
+/** 名前ではない言葉（モデルが「全部」「バス」を、地区や路線の名前の所に入れることがある）。言われていないのと同じ。 */
+const NOT_A_NAME =
+  /^(?:全部|すべて|全て|全体|全地区|各地区|どの地区も?|地区|バス|路線|路線バス|1 ?路線(?:だけ)?|all)$/i
+
+function nameOrNull(text: string | undefined): string | null {
+  const said = saidOrNull(text)
+  return said === null || NOT_A_NAME.test(said.normalize('NFKC')) ? null : said
+}
+
+const PERCENT = 100
+
+/** 割合の下限（%）。0.5 と入れられたら 50% のこと（「0.5% 以上」を聞く人はいない）。 */
+function percentOf(share: number | undefined): number | undefined {
+  return share !== undefined && share > 0 && share < 1 ? share * PERCENT : share
+}
+
 function queryOf(input: DistrictsInput): DistrictQuery {
   const { districts, line, minPeople, maxTrips, minOver75, maxFuture } = input
-  const names = (districts ?? []).flatMap((each) => saidOrNull(each) ?? [])
+  const names = (districts ?? []).flatMap((each) => nameOrNull(each) ?? [])
   return {
     districts: names.length === 0 ? undefined : names,
-    line: saidOrNull(line) ?? undefined,
-    ...{ minPeople, maxTrips, minOver75, maxFuture },
+    line: nameOrNull(line) ?? undefined,
+    ...{ minPeople, maxTrips, minOver75: percentOf(minOver75), maxFuture },
     ...{ sunday: input.sunday, order: input.order, limit: input.limit },
     // 「洪水の区域に住む人のいない地区」は聞かれないので、false は言われていないのと同じ
     flood: input.flood === true ? true : undefined,

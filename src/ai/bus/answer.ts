@@ -9,6 +9,7 @@ import { isNarrowed } from '@/domain/transit/district-conditions'
 import { districtListOf } from '@/domain/transit/district-list'
 import { leaderJa } from '@/domain/transit/district-sentences'
 import { districtsPanel } from '@/domain/transit/district-panel'
+import { loadTransitNation } from '@/domain/transit/nation'
 import { outlookPanel, outlookSentences } from '@/domain/transit/outlook'
 import { municipalityRows } from '@/domain/transit/search'
 import { callNameOf } from '@/domain/transit/place'
@@ -20,8 +21,8 @@ import {
   type TransitMunicipality,
 } from '@/shared/transit'
 import { type BusEffect } from '@/ai/types'
-import { type AskedPlace, askedPlaceOf, districtPartOf, type Town, townAt } from './asked-place'
-import { townEn } from './english'
+import { type AskedPlace, askedPlaceOf, districtsAskedOf, type Town, townAt } from './asked-place'
+import { nationEn, townEn } from './english'
 import {
   districtFacts,
   type FactLine,
@@ -39,9 +40,11 @@ import {
   manyAnswer,
   nearAnswer,
   notFoundAnswer,
+  plainAnswer,
   severalAnswer,
   whichPlaceAnswer,
 } from './place-answer'
+import { nationOutlookSentences, nationSentences } from './nation-sentences'
 import { answeredBy, followUpsJa, nationFollowUpsJa } from './suggestions'
 
 /** 何を答えるか：地区の一覧・候補の下書き・年ごとの推計・まちの内訳・国への届け。 */
@@ -232,8 +235,20 @@ export async function generalFollowUps(answered: BusPresetId, asker: BusAsker): 
 function withDistrict(ask: BusAsk, town: Town, districtJa: string | null): BusAsk {
   const asked = ask.query.districts ?? (districtJa === null ? undefined : [districtJa])
   if (asked === undefined) return ask
-  const districts = asked.map((each) => districtPartOf(each, town))
-  return { ...ask, query: { ...ask.query, districts } }
+  const districts = districtsAskedOf(asked, town)
+  return {
+    ...ask,
+    query: { ...ask.query, districts: districts.length === 0 ? undefined : [...districts] },
+  }
+}
+
+/** 全国のことを聞かれたときの答え（値がまだ入っていなければ、まちの名前を聞く）。 */
+async function nationAnswer(view: BusView, asker: BusAsker): Promise<BusAnswer> {
+  const nation = await loadTransitNation()
+  if (nation === null) return whichPlaceAnswer()
+  const sentencesJa = view === 'outlook' ? nationOutlookSentences(nation) : nationSentences(nation)
+  const id = view === 'outlook' ? 'outlook' : 'nation'
+  return plainAnswer(sentencesJa, await generalFollowUps(id, asker), nationEn(nation))
 }
 
 /** どこのことかが決まったあとの答え。 */
@@ -254,6 +269,8 @@ export async function answerAt(
       return severalAnswer(place.rows, ask.view)
     case 'near':
       return nearAnswer(askedJa, place.rows, ask.view)
+    case 'nation':
+      return nationAnswer(ask.view, asker)
     case 'none':
       return notFoundAnswer(askedJa)
     case 'unsaid':

@@ -515,6 +515,7 @@ describe('英語の質問', () => {
     const { text } = await ask('Which districts have only one bus line?')
     expect(text).toBe(EN)
     expect(received().system).toContain('Answer in English')
+    expect(received().system).toContain('add its share of the population')
     expect(JSON.stringify(received(1).messages.at(-1))).toContain('Answer in English')
   })
 

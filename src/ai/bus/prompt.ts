@@ -74,6 +74,7 @@ const LANGUAGE_LINES: Readonly<Record<AnswerLanguage, readonly string[]>> = {
   en: [
     '# Language',
     '- The question is in English. **Answer in English.** Write district and bus line names in Japanese, exactly as given (the data has no readings, so do not romanize them). Say "people who live there", never "riders", "users" or "people who rely on it".',
+    '- When you give the number of people in a town, add its share of the population from the list above, in the same sentence ("… people (…% of the population) live in places more than 1 km from a station, with only one bus line within walking distance").',
     '- "Here", "this town" and a question with no place name mean the open town (if one is open), not the whole of Japan.',
   ],
 }

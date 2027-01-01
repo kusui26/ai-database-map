@@ -46,11 +46,11 @@ const LINES_IN_TEXT = 15
 /** 「・」でつないだ長い列挙（データに無いものの一覧を、丸ごと写した答えがあった）。 */
 const LONG_LIST = /(?:[^。・\n]{1,20}・){7,}/
 
-/** 渡した名前と、かぎかっこの中を除いた文（「・」の入った名前〔「宮若市・宗像市」「千21・千22・千23」〕を、列挙と取り違えない）。 */
+/** 渡した名前を除いた文（「・」の入った名前〔「宮若市・宗像市」「千21・千22・千23」〕を、列挙と取り違えない）。 */
 function besidesNames(text: string, facts: CheckInput['facts']): string {
   return givenNames(facts)
     .sort((a, b) => b.length - a.length)
-    .reduce((rest, name) => rest.replaceAll(name, ''), text.replaceAll(/「[^」]*」/g, ''))
+    .reduce((rest, name) => rest.replaceAll(name, ''), text)
 }
 
 /** 地区か路線を並べすぎていないか・長い列挙になっていないか。 */

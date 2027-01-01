@@ -455,7 +455,7 @@ describe('AI が答える質問', () => {
     queries.searchStations.mockResolvedValue([{ stationName: '横浜', lon: 139.62, lat: 35.46 }])
     transit.transitPoint.mockResolvedValueOnce(pointRow())
     useModel(says('横浜駅には、日曜もバスが来る路線があります。'))
-    await ask('横浜駅の周りのバスはどのくらい？')
+    await ask('横浜駅から出る循環線のバスはある？')
     expect(received().toolChoice).not.toBe('required')
   })
 

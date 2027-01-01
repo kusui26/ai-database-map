@@ -23,8 +23,8 @@ import {
   whichPlaceAnswer,
 } from './place-answer'
 
-/** 聞き返すときに並べる路線の数の上限。 */
-const LINES_MAX = 8
+/** 聞き返すときに並べる路線の数の上限（携帯で読める長さ。照合が許す、文の中に並べてよい名前の数と同じ）。 */
+const LINES_MAX = 6
 
 /** 本数と時間帯の文。 */
 function serviceSentences({ trips, hoursJa }: TransitLine): string[] {

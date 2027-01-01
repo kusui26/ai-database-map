@@ -18,7 +18,7 @@ import {
 } from '@/ai/bus/facts'
 import { withLineNames } from '@/ai/bus/line-numbers'
 import { municipalityOf } from '@/domain/transit/municipality'
-import { townLine, townRow } from './fixtures/transit'
+import { townDistrict, townLine, townRow } from './fixtures/transit'
 
 const LINES = [
   townLine({ id: 'a', name: '市バス２０５号系統', weekday: 95, saturday: 88, sunday: 88 }),
@@ -32,6 +32,12 @@ const LINES = [
   townLine({ id: 'i', name: '9中浜', weekday: 3, saturday: 0, sunday: 0 }),
   townLine({ id: 'k', name: '藤戸線【100】', weekday: 6, saturday: 0, sunday: 0 }),
   townLine({ id: 'l', name: '5東山', weekday: 6, saturday: 0, sunday: 0 }),
+  townLine({ id: 'm', name: '30A系統／30系統', weekday: 8, saturday: 0, sunday: 0 }),
+  townLine({ id: 'n', name: '武３１／武３１深夜', weekday: 118, saturday: 103, sunday: 84 }),
+  townLine({ id: 'o', name: '41-2／41-3', weekday: 4, saturday: 0, sunday: 0 }),
+  townLine({ id: 'p', name: '121 松尾線／122 松尾線', weekday: 10, saturday: 10, sunday: 10 }),
+  townLine({ id: 'q', name: '駅前循環バス1番線／駅前循環バス2番線', weekday: 16, sunday: 14 }),
+  townLine({ id: 'r', name: '3港線', weekday: 2, saturday: 0, sunday: 0 }),
   townLine({
     ...{ id: 'j', weekday: 5, saturday: 0, sunday: 0 },
     name: '70気賀三ケ日線（姫街道車庫、聖隷三方原病院、気賀、三ヶ日、猪鼻湖神社）',
@@ -39,7 +45,9 @@ const LINES = [
 ]
 
 function factsOf(lines: typeof LINES): readonly FactLine[] {
-  const town = municipalityOf(townRow({ lines: [...townRow().lines, ...lines] }))
+  const row = townRow()
+  const districts = [...row.districts, townDistrict({ district: '3番丁', people: 20 })]
+  const town = municipalityOf(townRow({ lines: [...row.lines, ...lines], districts }))
   const rows = [
     ...overviewFacts(town),
     ...districtFacts(town.districts),
@@ -73,14 +81,29 @@ describe('番号で言った路線を、渡した名前に読み替える', () =
     expect(read('仙台港線は、')).toBe('40仙台港線は、')
     expect(read('40仙台港線は、')).toBe('40仙台港線は、')
     expect(read('藤戸線は、')).toBe('藤戸線【100】は、')
+    // いくつかの名前をまとめた路線は、それぞれの名前でも
+    expect(read('武31は、')).toBe('武31/武31深夜は、')
+    expect(read('武31深夜は、')).toBe('武31/武31深夜は、')
+    // 中に地区の名前（松尾）や番号（1番線）があっても、長いほうの名前で読む
+    expect(read('121 松尾線は、')).toBe('121 松尾線/122 松尾線は、')
+    expect(read('松尾は、')).toBe('松尾は、')
+    expect(read('駅前循環バス1番線は、')).toBe('駅前循環バス1番線/駅前循環バス2番線は、')
     expect(read('気賀三ケ日線と70番は、')).toBe(
       '70気賀三ケ日線(姫街道車庫、聖隷三方原病院、気賀、三ヶ日、猪鼻湖神社)と70気賀三ケ日線(姫街道車庫、聖隷三方原病院、気賀、三ヶ日、猪鼻湖神社)は、',
     )
   })
 
+  it('渡した名前の中にある番号は、読み替えない', () => {
+    expect(read('市バス205号系統と「30A系統／30系統」は、')).toBe(
+      '市バス205号系統と「30A系統/30系統」は、',
+    )
+    expect(read('30系統と30A系統／30系統は、')).toBe('30A系統/30系統と30A系統/30系統は、')
+  })
+
   it('いくつかの路線が同じ呼び名になるとき・地区の名前と同じときは、そのまま', () => {
     expect(read('市内線は、')).toBe('市内線は、')
     expect(read('中浜は、')).toBe('中浜は、')
+    expect(read('3番丁は、3番で')).toBe('3番丁は、3港線で')
     // 2 字の呼び名は、土地の名前などと見分けられない
     expect(read('東山のほうは、')).toBe('東山のほうは、')
   })
@@ -89,6 +112,7 @@ describe('番号で言った路線を、渡した名前に読み替える', () =
     // 高12 と 北12
     expect(read('12系統は、')).toBe('12系統は、')
     expect(read('999系統は、')).toBe('999系統は、')
+    expect(read('41-2番地は、')).toBe('41-2番地は、')
     expect(read('205 番目の地区・205番地・全部で 205 路線')).toBe(
       '205 番目の地区・205番地・全部で 205 路線',
     )

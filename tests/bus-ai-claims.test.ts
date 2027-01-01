@@ -417,6 +417,25 @@ describe('だれの・何の数か（数は合っていても、言っている�
   })
 })
 
+describe('会社と同じ名前の地区（日南市の「日南市」）', () => {
+  it('路線の数を、その地区の数と取り違えない', () => {
+    const own = { operator: '日南市', name: '細田・隈谷線' }
+    const town = municipalityOf(
+      townRow({
+        ...{ name: '日南市', label: '宮崎県日南市', lines: [townLine(own)] },
+        districts: [townDistrict({ district: '日南市', people: 2 })],
+      }),
+    )
+    const facts = withNames(namesOfTown(town), lineFacts(lineOf(lineRow(own))))
+    const said = '停留所から歩ける範囲に、10,044 人が住んでいます。'
+    expect(kinds(`この路線の${said}`, { facts })).toEqual([])
+    expect(kinds(`日南市の「細田・隈谷線」の${said}`, { facts })).toEqual([])
+    expect(kinds('この路線の停留所から歩ける範囲に、10,045 人が住んでいます。', { facts })).toEqual(
+      ['number'],
+    )
+  })
+})
+
 describe('増える・減るの向き', () => {
   it('数と逆の向きを止める', () => {
     const change = (words: string) =>

@@ -39,39 +39,64 @@ const BRACKETED = /\s*[([【].*$/
 /** 呼び名にする長さの下限（字）。短いと、ふつうの言葉と見分けられない。 */
 const CALL_NAME_MIN_CHARS = 3
 
-/** 番号とかっこ書きを外した呼び名 → 路線の名前。いくつかの路線が同じ呼び名になるなら、どれのことか決まらないので入れない。 */
-function callNames(names: readonly string[]): ReadonlyMap<string, string> {
-  const called = names.map((name) => ({
-    name,
-    call: name.replace(HEAD_NUMBER, '').replace(BRACKETED, ''),
-  }))
-  const isOnly = (call: string): boolean => called.filter((each) => each.call === call).length === 1
-  return new Map(
-    called
-      .filter(({ name, call }) => call !== name && call.length >= CALL_NAME_MIN_CHARS)
-      .filter(({ call }) => isOnly(call))
-      .map(({ name, call }) => [call, name]),
-  )
+/** 1 つの路線の呼び名：いくつかの名前をまとめたもの（「武31／武31深夜」）ならそれぞれと、番号とかっこ書きを外したもの。 */
+function callsOf(name: string): readonly string[] {
+  return name
+    .split('/')
+    .flatMap((part) => [part, part.replace(HEAD_NUMBER, '').replace(BRACKETED, '')])
+    .filter((call) => call.length >= CALL_NAME_MIN_CHARS)
 }
 
-/** 呼び名の出てくる所を、路線の名前に替える（地区や会社の名前の一部は、替えない）。 */
-function withFullNames(text: string, facts: readonly FactLine[]): string {
-  const calls = callNames(lineNames(facts))
-  const known = (['districts', 'lines', 'operators'] as const).flatMap((kind) =>
-    listedNames(facts, kind),
-  )
-  return mentionsIn(text, [...known, ...calls.keys()]).reduceRight(
-    (rest, { nameJa, start, end }) =>
-      known.includes(nameJa)
-        ? rest
-        : `${rest.slice(0, start)}${calls.get(nameJa) ?? nameJa}${rest.slice(end)}`,
-    text,
-  )
+/** 呼び名 → 路線の名前。いくつかの路線が同じ呼び名になるなら、どれのことか決まらないので入れない。 */
+function callNames(names: readonly string[]): ReadonlyMap<string, string> {
+  const pairs = names.flatMap((name) => callsOf(name).map((call) => [call, name] as const))
+  const last = new Map(pairs)
+  const shared = new Set(pairs.flatMap(([call, name]) => (last.get(call) === name ? [] : [call])))
+  return new Map(pairs.filter(([call]) => !shared.has(call)))
+}
+
+/** 渡した名前の出てくる所は変えずに、間の文だけを変える（名前の中にも「30A系統／30系統」のように番号がある）。 */
+function betweenNames(
+  text: string,
+  names: readonly string[],
+  change: (rest: string) => string,
+): string {
+  const mentions = mentionsIn(text, names)
+  const starts = [0, ...mentions.map(({ end }) => end)]
+  return starts
+    .flatMap((start, index) => {
+      const next = mentions[index]
+      const rest = change(text.slice(start, next?.start))
+      return next === undefined ? [rest] : [rest, text.slice(next.start, next.end)]
+    })
+    .join('')
+}
+
+/**
+ * 呼び名の出てくる所を、路線の名前に替える。地区や会社の名前と一緒に、長いほうから当てる（「121 引田線」の中の「引田」を地区にしない・
+ * 「中浜」が地区の名前でもあれば、路線のことにしない）。
+ */
+function withFullNames(
+  text: string,
+  known: readonly string[],
+  calls: ReadonlyMap<string, string>,
+): string {
+  const found = mentionsIn(text, [...known, ...calls.keys()])
+  return found.reduceRight((rest, { nameJa, start, end }) => {
+    const full = known.includes(nameJa) ? undefined : calls.get(nameJa)
+    return full === undefined ? rest : `${rest.slice(0, start)}${full}${rest.slice(end)}`
+  }, text)
 }
 
 /** 番号や呼び名で言った路線を、渡した路線の名前に読み替えた文。 */
 export function withLineNames(text: string, facts: readonly FactLine[]): string {
   const names = lineNames(facts)
-  const numbered = plainText(text).replace(BY_NUMBER, (said) => lineNameOf(said, names))
-  return withFullNames(numbered, facts)
+  const calls = callNames(names)
+  const known = (['districts', 'lines', 'operators'] as const).flatMap((kind) =>
+    listedNames(facts, kind),
+  )
+  const numbered = betweenNames(plainText(text), [...known, ...calls.keys()], (rest) =>
+    rest.replace(BY_NUMBER, (said) => lineNameOf(said, names)),
+  )
+  return withFullNames(numbered, known, calls)
 }

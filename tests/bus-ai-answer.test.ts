@@ -924,4 +924,21 @@ describe('サーバの文は、自分の照合を通る', () => {
       expect(rejected(answer, `${lineJa}は？`), lineJa).toEqual([])
     }
   })
+
+  it('路線を並べて聞き返すときは、6 つまで（照合が許す、並べてよい数と同じ）', async () => {
+    const wards = ['星丘', '平針', '金山', '徳重', '八事', '原', '鳴子', '植田']
+    const lines = wards.map((ward, index) => townLine({ id: `n${index}`, name: `${ward}１２` }))
+    const districts = [townDistrict({ lineId: 'n0' })]
+    TOWNS.set(
+      '23116',
+      townRow({ code: '23116', name: '天白区', label: '愛知県天白区', lines, districts }),
+    )
+    const asker = { openCode: '23116', onBusScreen: true }
+    for (const lineJa of ['12番', 'ない線']) {
+      const answer = await answerBusLine({ lineJa, placeJa: null }, asker)
+      const [, listed = ''] = /(「星丘１２」.*?)ほか/.exec(textOf(answer)) ?? []
+      expect(listed.match(/「/g), lineJa).toHaveLength(6)
+      expect(rejected(answer, `${lineJa}は？`), lineJa).toEqual([])
+    }
+  })
 })

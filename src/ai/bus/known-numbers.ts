@@ -93,14 +93,15 @@ const NO_NAMES: NamedInLine = { districts: [], operators: [] }
 
 /**
  * どの種類の名前も一緒に当てる（「気比三原線」の中の「三原」を、地区の名前にしない）。地区は、まちの名前を伏せた文（`line`）から、会社は
- * もとの文（`text`）から読む——コミュニティバスの会社の名前は、まちの名前（「矢巾町」）のことが多い。
+ * もとの文（`text`）から読む——コミュニティバスの会社の名前は、まちの名前（「矢巾町」）のことが多い。会社と同じ名前の地区（日南市の
+ * 「日南市」）は、会社のこと。
  */
 function namedInLine(text: string, line: string, fact: FactLine): NamedInLine {
   const districts = new Set(listedNames([fact], 'districts'))
   const operators = listedNames([fact], 'operators')
   const named = mentionsIn(line, [...districts, ...listedNames([fact], 'lines'), ...operators])
   return {
-    districts: named.filter(({ nameJa }) => districts.has(nameJa)),
+    districts: named.filter(({ nameJa }) => districts.has(nameJa) && !operators.includes(nameJa)),
     operators: mentionsIn(text, operators),
   }
 }

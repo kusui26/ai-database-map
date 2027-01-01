@@ -946,6 +946,54 @@ def chat_origins(browser: Browser) -> None:
     context.close()
 
 
+#: 間をあけて届く答え（`/api/chat` だけを差し替える。Playwright の代わりの応答は、少しずつ送れない）。
+SLOW_ANSWER = """([first, second, waitMs]) => {
+  const original = window.fetch.bind(window), encoder = new TextEncoder()
+  window.fetch = async (input, init) => {
+    if (!String(input?.url ?? input).endsWith('/api/chat')) return original(input, init)
+    const body = new ReadableStream({ async start(controller) {
+      controller.enqueue(encoder.encode(first))
+      await new Promise((resolve) => setTimeout(resolve, waitMs))
+      controller.enqueue(encoder.encode(second)); controller.close() } })
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } })
+  }
+}"""
+
+
+def opening(*codes: str) -> dict[str, Any]:
+    """まちを開く地図の操作（答えが送るもの）。"""
+    return {"type": "data-map", "id": "map", "data": {"messages": [], "mapActions": [{"type": "showMunicipality", "code": code, "districtJa": None} for code in codes], "panels": []}}
+
+
+def chat_slowly(browser: Browser) -> None:
+    print("== チャット（答えが少しずつ届くとき）")
+    for name, back in (("2 つのまちを比べる答えは、あとのまちを開き、積む履歴は 1 つ", False), ("答えの途中で「戻る」を押したら、そのあと届いた操作で、戻った先を上書きしない", True)):
+        context, page, errors = open_context(browser, WIDE)
+        page.goto(f"{BASE}/bus")
+        wait_until(page, lambda: card(page).count() == 1)
+        open_town(page, TOSA)
+        page.get_by_role("button", name=CHAT).click()
+        chat_of(page).locator(BUS_FIRST).wait_for(timeout=WAIT_MS)
+        whole = stream(opening(SHIMADA), {"type": "marker"}, opening(SHIMADA, KOHOKU), {"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "くらべると…"}, {"type": "text-end", "id": "a"}, {"type": "data-origin", "id": "origin", "data": "ai"})
+        first, second = whole.split('data: {"type": "marker"}\n\n')
+        page.evaluate(SLOW_ANSWER, [first, second, 2_500])
+        length = page.evaluate("history.length")
+        chat_of(page).get_by_label("チャット入力").fill("島田市と横浜市港北区を比べて")
+        page.keyboard.press("Enter")
+        chat_of(page).get_by_label("チャット入力").press("Enter")
+        opened = wait_until(page, lambda: params(page) == {"m": SHIMADA}, 2)
+        if back:
+            page.go_back()
+        wait_until(page, lambda: chat_of(page).get_by_text("くらべると…").count() == 1, 8)
+        page.wait_for_timeout(700)
+        if back:
+            check(name, opened and params(page) == {"m": TOSA}, page.url)
+        else:
+            check(name, opened and params(page) == {"m": KOHOKU} and page.evaluate("history.length") == length + 1, f"{page.url} {page.evaluate('history.length') - length}")
+        check("画面のエラーなし", errors == [], str(errors[:3]))
+        context.close()
+
+
 def chat_on_usual_map(browser: Browser) -> None:
     print("== ふだんの地図のチャットで、バスのことを聞く")
     context, page, errors = open_context(browser, WIDE)
@@ -1108,7 +1156,7 @@ def main() -> int:
     steps: dict[str, Callable[..., None]] = {
         "nation": nation_wide, "pointing": nation_pointing, "search": searching, "town": town_values, "table": town_table, "print": printing,
         "special": special_towns, "header": header_search, "together": together, "station": station_first, "maps": between_maps, "tablet": beside_chat, "usual": usual_map, "phone": phone,
-        "chat": chatting, "chat-origin": chat_origins, "chat-usual": chat_on_usual_map, "chat-phone": chat_on_phone,
+        "chat": chatting, "chat-origin": chat_origins, "chat-slow": chat_slowly, "chat-usual": chat_on_usual_map, "chat-phone": chat_on_phone,
     }
     print(f"BASE={BASE}")
     if ONLY is None:

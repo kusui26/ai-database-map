@@ -11,7 +11,7 @@
  * `docs/261001_fix_user_feedback_ui.md` §3）。上へスクロールして読んでいる間は追わない。
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DefaultChatTransport } from 'ai'
 import { useChat } from '@ai-sdk/react'
 import { Drawer } from 'vaul'
@@ -36,13 +36,16 @@ import { ChatMessage } from './ChatMessage'
 import { JumpToLatest } from './JumpToLatest'
 import { viewportOf, type Viewport } from './presentation'
 import { liveAnswerSuggestions, SuggestionChips } from './SuggestionChips'
-import { answerSuggestionsOf } from './messageParts'
+import { answeredTownOf, answerSuggestionsOf } from './messageParts'
 import { GuideWelcome } from '@/components/guide/GuideWelcome'
+import { useBusUrlState } from '@/components/transit/useBusUrlState'
+import { BusWelcome } from './BusWelcome'
 import { SparkleIcon } from './SparkleIcon'
 import { useApplyDetailFocus } from './useApplyDetailFocus'
 import { useApplyMapActions } from './useApplyMapActions'
 import { useCanvasAutoOpen } from './useCanvasAutoOpen'
 import { useChatScroll } from './useChatScroll'
+import { LowerSheetContext } from './useLowerSheet'
 import { HALF_SNAP, nextOpenCount, TOP_SNAP } from './phoneSheet'
 
 /** 入力の最大文字数（サーバ /api/chat の 500 字上限に合わせる）。 */
@@ -54,6 +57,9 @@ const MAX_INPUT_CHARS = 500
  * （ひとこと・できること 4 つ・説明用ページへの入口と合わせて数える・`tests/ui.first-screen.smoke.py`）。
  */
 const INPUT_PLACEHOLDER_JA = '駅名か、質問を入力…'
+
+/** バスの画面の入力欄の例（まちを開いていれば、名前は要らない）。 */
+const BUS_PLACEHOLDER_JA = { town: '質問を入力…', nation: 'まちの名前か、質問を入力…' } as const
 
 /** 現在の対象の 1 行（ピンの絵＋「現在の対象：」＋中身）。 */
 function CurrentSubject({ children }: { children: ReactNode }) {
@@ -99,6 +105,11 @@ function ChatBody() {
   const town = labeledTown(useTown(townCode), point)
   const setHighlightedGrps = useMapStore((state) => state.setHighlightedGrps)
   const closeChat = useChatStore((state) => state.setOpen)
+  // バスの画面（`/bus`）なら、開いているまち（2027-01-01・PR-4）。名前と地区は、地図に描いているまちのもの（届くまでは null）。
+  const { active: onBusScreen, code: busCode, openNation } = useBusUrlState()
+  const busTown = useMapStore(({ transitView }) =>
+    transitView?.kind === 'municipality' && transitView.code === busCode ? transitView : null,
+  )
   const applyMapActions = useApplyMapActions()
   // 1 回の回答で積む履歴は 1 つ（タブ・駅・ハザード・図をまとめて「戻る」1 回で取り消せる）。
   const answerHistory = useMemo(() => createAnswerHistory(), [])
@@ -137,8 +148,13 @@ function ChatBody() {
   const busy = status === 'submitted' || status === 'streaming'
   // 地図でいま選んでいるもの（最初の画面のボタンとチップが、何について聞くかを決める・261219 §6）。
   const subject = selectionSubjectOf(grp, point !== null)
+  // バスの画面で、駅も地点も選んでいないとき（選んでいるあいだは、その場所の話になる）。
+  const busScreen = !onBusScreen || subject !== 'none' ? null : busCode === null ? 'nation' : 'town'
   // 最後の質問を送ったときに選んでいたもの。答えのあとの候補はそのときの選択で作られるので、選択が変わったら出さない（§7）。
   const [askedSubject, setAskedSubject] = useState<SelectionSubject>('none')
+  // バスの画面で、最後の質問を送ったときに開いていたまち（まちに限らない答えのあとの候補は、このまちのまま出す）。
+  const [askedTown, setAskedTown] = useState<string | null>(null)
+  const sameTown = !onBusScreen || (answeredTownOf(messages) ?? askedTown) === busCode
 
   const send = (text: string): void => {
     const trimmed = text.trim()
@@ -146,13 +162,15 @@ function ChatBody() {
     detailFocus.reset() // 新しい回答の焦点は、前の回答と同じでも当て直す
     answerHistory.reset() // 新しい回答は、最初に URL を書くときに履歴を 1 つ積む
     setAskedSubject(subject)
+    setAskedTown(busCode)
     // 地図で駅を選択中なら、その選択を文脈として同送する（「この駅」等の解決に使う・P8e）。地図で地点を選んでいれば、
     // その地点を送る（「ここ」「この場所」・2026-12・②-2）。
     // 地図の表示範囲も同送する（同じ名前の路線を決める・2026-10-08 L3、「このあたり」・B3）。送る瞬間の値を読む
     // （地図を動かすたびにチャットを描き直さない）。
     const viewport = useMapStore.getState().viewport
     // 町丁目のコードは URL のまま送る（名前を読み終える前の質問でも、町丁目の回にする）。代表点と合うかはサーバが確かめる。
-    void sendMessage({ text: trimmed }, chatBody(grp, radiusM, viewport, point, townCode))
+    const bus = onBusScreen ? { municipality: busCode } : null
+    void sendMessage({ text: trimmed }, chatBody(grp, radiusM, viewport, point, townCode, bus))
     scroll.scrollToLatest() // 上を読んでいても、送った質問と「考え中」は必ず見せる
     setInput('')
   }
@@ -171,6 +189,7 @@ function ChatBody() {
     void setGrp(null)
     setPoint(null)
     setHighlightedGrps([])
+    if (onBusScreen) openNation()
   }
 
   const hasMessages = messages.length > 0
@@ -226,8 +245,13 @@ function ChatBody() {
             {!hasMessages ? (
               // 最初の画面：ひとこと＋できること 4 つ（言葉はガイドから・`guide/GuideWelcome.tsx`）。
               // 駅・地点を選んでいれば、ボタンはそれについて聞く（261219 §4.1）。
+              // バスの画面では、バスについての質問（`BusWelcome`・2027-01-01・PR-4）。
               <div className="mt-1">
-                <GuideWelcome onPick={send} disabled={busy} subject={subject} />
+                {busScreen === null ? (
+                  <GuideWelcome onPick={send} disabled={busy} subject={subject} />
+                ) : (
+                  <BusWelcome onPick={send} disabled={busy} town={busTown} />
+                )}
               </div>
             ) : (
               <Thread messages={messages} busy={busy} viewport={viewport} />
@@ -257,23 +281,29 @@ function ChatBody() {
             </span>
             駅（{radiusLabel(radiusM)}圏）
           </CurrentSubject>
+        ) : point !== null ? (
+          <CurrentSubject>
+            <span className="font-semibold">
+              {town === null ? MAP_POINT_LABEL_JA : townPointLabelJa(town)}
+            </span>
+          </CurrentSubject>
         ) : (
-          point !== null && (
+          busTown !== null && (
             <CurrentSubject>
-              <span className="font-semibold">
-                {town === null ? MAP_POINT_LABEL_JA : townPointLabelJa(town)}
-              </span>
+              <span className="font-semibold">{busTown.nameJa}</span>
             </CurrentSubject>
           )
         )}
         {/* 回答を待つ間も消さない（押せないだけ）。消すとスレッドの枠が伸び縮みし、回答の末尾が隠れる。 */}
         <SuggestionChips
           subject={subject}
+          busScreen={busScreen}
           hasMessages={hasMessages}
           answerSuggestions={liveAnswerSuggestions(
             answerSuggestionsOf(messages),
             askedSubject,
             subject,
+            sameTown,
           )}
           onPick={send}
           disabled={busy}
@@ -309,7 +339,7 @@ function ChatBody() {
               }
             }}
             rows={1}
-            placeholder={INPUT_PLACEHOLDER_JA}
+            placeholder={busScreen === null ? INPUT_PLACEHOLDER_JA : BUS_PLACEHOLDER_JA[busScreen]}
             aria-label="チャット入力"
             className="max-h-32 min-h-[2.5rem] flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
           />
@@ -386,6 +416,7 @@ function PhoneChatSheet({
   onOpenChange: (open: boolean) => void
 }) {
   const [snap, setSnap] = useState<number | string | null>(TOP_SNAP)
+  const lower = useCallback(() => setSnap(HALF_SNAP), [])
   // Esc で閉じるのは、焦点がこのシートの中にあるときだけ。
   const sheetRef = useRef<HTMLDivElement>(null)
 
@@ -411,7 +442,9 @@ function PhoneChatSheet({
         >
           <div className="mx-auto mt-3 mb-1 h-1.5 w-10 shrink-0 rounded-full bg-slate-300" />
           <Drawer.Title className="sr-only">AI チャット</Drawer.Title>
-          <ChatBody />
+          <LowerSheetContext value={lower}>
+            <ChatBody />
+          </LowerSheetContext>
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>

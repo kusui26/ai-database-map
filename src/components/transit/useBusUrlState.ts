@@ -10,7 +10,7 @@
 
 import { useCallback } from 'react'
 import { usePathname } from 'next/navigation'
-import { createParser, useQueryState } from 'nuqs'
+import { createParser, type HistoryOptions, useQueryState } from 'nuqs'
 import { MUNICIPALITY_CODE_PATTERN } from '@/shared/transit-codes'
 
 export const BUS_PATH = '/bus'
@@ -26,7 +26,8 @@ export type BusUrlState = {
   readonly active: boolean
   /** 選んでいるまち（全国なら null）。 */
   readonly code: string | null
-  readonly openMunicipality: (code: string) => void
+  /** まちを開く。履歴は積む（チャットの答えは、その答えの約束に従う・`chat/answerHistory.ts`）。 */
+  readonly openMunicipality: (code: string, history?: HistoryOptions) => void
   readonly openNation: () => void
 }
 
@@ -35,8 +36,8 @@ export function useBusUrlState(): BusUrlState {
   const [code, setCode] = useQueryState('m', municipalityParser)
   // 開いているまちをもう一度選んでも、何も書かない（同じ URL の履歴を積まない・`map/selection.ts` と同じ考え）。
   const openMunicipality = useCallback(
-    (next: string) => {
-      if (next !== code) void setCode(next)
+    (next: string, history: HistoryOptions = 'push') => {
+      if (next !== code) void setCode(next, { history })
     },
     [code, setCode],
   )

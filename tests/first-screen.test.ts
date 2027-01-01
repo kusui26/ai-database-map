@@ -16,6 +16,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AFTER_POINT, chipsFor, liveAnswerSuggestions } from '@/components/chat/SuggestionChips'
+import { busPresetOf, busQuestionJa } from '@/shared/bus-questions'
 import { guideSuggestionsJa } from '@/ai/guide/tool'
 import { EVAL_CASES } from '@/ai/eval/cases'
 import { appGuide, jobQuestionsJa } from '@/shared/guide'
@@ -159,14 +160,36 @@ describe('チップ（会話のあと・駅を選んだときだけ）', () => {
     expect(liveAnswerSuggestions([], 'station', 'station')).toEqual([])
   })
 
+  it('バスの画面の候補は、バスの決まった質問。最初の画面では、質問のボタンが同じことを聞くので出さない（2027-01-01・PR-4）', () => {
+    for (const screen of ['town', 'nation'] as const) {
+      expect(chipsFor('none', false, [], screen)).toEqual([])
+      const chips = chipsFor('none', true, [], screen)
+      expect(chips.length).toBeGreaterThan(0)
+      expect(chips.filter((chip) => busPresetOf(chip) === null)).toEqual([])
+    }
+    // まちのことを聞く候補は、まちを開いているときだけ
+    expect(chipsFor('none', true, [], 'nation')).not.toContain(busQuestionJa('districts'))
+    // 答えに候補があれば、それを出す。駅を選べば、その駅の掘り下げ
+    expect(chipsFor('none', true, [busQuestionJa('draft')], 'town')).toEqual([
+      busQuestionJa('draft'),
+    ])
+    expect(chipsFor('station', true, [], 'town')).toEqual(chipsFor('station', true))
+  })
+
+  it('バスの画面で、答えのあとにほかのまちへ移ったら、前のまちに合わせた候補は出さない', () => {
+    const chips = [busQuestionJa('noSunday')]
+    expect(liveAnswerSuggestions(chips, 'none', 'none', true)).toEqual(chips)
+    expect(liveAnswerSuggestions(chips, 'none', 'none', false)).toEqual([])
+  })
+
   it('チャットは、選んでいるものを最初の画面とチップに渡し、答えの候補はいま出せるものだけ渡す（動きは tests/ui.guide-answer.smoke.py）', () => {
     expect(CHAT).toContain('const subject = selectionSubjectOf(grp, point !== null)')
     expect(CHAT).toContain('setAskedSubject(subject)')
     expect(CHAT).toContain('<GuideWelcome onPick={send} disabled={busy} subject={subject} />')
     expect(CHAT).toMatch(
-      /answerSuggestions=\{liveAnswerSuggestions\(\s*answerSuggestionsOf\(messages\),\s*askedSubject,\s*subject,?\s*\)\}/,
+      /answerSuggestions=\{liveAnswerSuggestions\(\s*answerSuggestionsOf\(messages\),\s*askedSubject,\s*subject,\s*sameTown,?\s*\)\}/,
     )
-    expect(CHIPS).toContain('chipsFor(subject, hasMessages, answerSuggestions)')
+    expect(CHIPS).toContain('chipsFor(subject, hasMessages, answerSuggestions, busScreen)')
   })
 
   it('最初の画面のボタンは、選んでいるものについて聞く（例は選んでいないときだけ・261219 §4.1）', () => {

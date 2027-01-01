@@ -6,12 +6,12 @@
  */
 
 import { useCallback, useState } from 'react'
+import { DISTRICT_ORDER_LABELS_JA, districtsInOrder } from '@/domain/transit/district-order'
 import {
-  DISTRICT_ORDER_LABELS_JA,
   type DistrictOrder,
-  districtsInOrder,
-} from '@/domain/transit/district-order'
-import { type TransitDistrict, type TransitMunicipality } from '@/shared/transit'
+  type TransitDistrict,
+  type TransitMunicipality,
+} from '@/shared/transit'
 import { useMapStore } from '@/stores/mapStore'
 import { DistrictTable, onlyOperatorOf } from './DistrictTable'
 import { PrintSheet, type PrintJob } from './PrintSheet'

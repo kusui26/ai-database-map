@@ -44,6 +44,7 @@ export type MapTransitView =
   | {
       readonly kind: 'municipality'
       readonly code: string
+      readonly nameJa: string
       readonly cells: TransitCells
       readonly bounds: TransitBounds
       readonly districts: readonly TransitDistrict[]
@@ -54,6 +55,12 @@ export type MapImage = { readonly url: string; readonly width: number; readonly 
 
 /** 地区の一覧で選んだ地区（地図をそこへ寄せて、印を付ける）。 */
 export type TransitFocus = { readonly nameJa: string; readonly lon: number; readonly lat: number }
+
+/**
+ * まちの地区へ寄せる頼み（チャットの答え・チャットの表・2027-01-01・PR-4）。そのまちがまだ開いていないこともあるので、頼みだけを置き、
+ * まちを開き終わったところで `transit/TransitHost` が `transitFocus` にする。
+ */
+export type TransitFocusRequest = { readonly code: string; readonly districtJa: string }
 
 /**
  * チャットが指した**駅ではない地点**（`showPoint`・260824_flood §6.4）。
@@ -139,6 +146,8 @@ type MapStore = {
   setTransitView: (view: MapTransitView | null) => void
   transitFocus: TransitFocus | null
   setTransitFocus: (focus: TransitFocus | null) => void
+  transitFocusRequest: TransitFocusRequest | null
+  requestTransitFocus: (request: TransitFocusRequest | null) => void
   /** いま見えている地図を絵にする手続き（まちの一覧の印刷・地図が用意し、使えないあいだは null）。 */
   captureTransitMap: (() => MapImage | null) | null
   setCaptureTransitMap: (capture: (() => MapImage | null) | null) => void
@@ -186,7 +195,10 @@ export const useMapStore = create<MapStore>((set, get) => ({
   setHighlightedPoints: (points) => set({ highlightedPoints: points }),
 
   clearMapRequests: () =>
-    set({ flyTo: null, highlightedGrps: [], markedPoint: null, highlightedPoints: [] }),
+    set({
+      ...{ flyTo: null, highlightedGrps: [], markedPoint: null, highlightedPoints: [] },
+      transitFocusRequest: null,
+    }),
 
   stationColoring: null,
   setStationColoring: (coloring) => set({ stationColoring: coloring }),
@@ -195,6 +207,8 @@ export const useMapStore = create<MapStore>((set, get) => ({
   setTransitView: (view) => set({ transitView: view, transitFocus: null }),
   transitFocus: null,
   setTransitFocus: (focus) => set({ transitFocus: focus }),
+  transitFocusRequest: null,
+  requestTransitFocus: (request) => set({ transitFocusRequest: request }),
   captureTransitMap: null,
   setCaptureTransitMap: (capture) => set({ captureTransitMap: capture }),
 

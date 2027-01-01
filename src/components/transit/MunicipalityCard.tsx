@@ -12,6 +12,7 @@ import { formatNumber } from '@/shared/format'
 import { TRANSIT_FUTURE_YEAR, type TransitMunicipality } from '@/shared/transit'
 import { ClassBand, classesOnMap } from './ClassBand'
 import { DistrictSection } from './DistrictSection'
+import { DraftButton } from './DraftButton'
 import { NOT_ABOLITION_JA } from './NationFigures'
 import { TransitNotes } from './TransitNotes'
 
@@ -91,7 +92,10 @@ export function MunicipalityBody({
       )}
       <ClassBand classes={classesOnMap(municipality)} coverage={coverage} />
       {districts.length > 0 && (
-        <DistrictSection municipality={municipality} onShowMap={onShowMap} />
+        <>
+          <DraftButton />
+          <DistrictSection municipality={municipality} onShowMap={onShowMap} />
+        </>
       )}
       {official?.listed === true && (
         <p className="rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">

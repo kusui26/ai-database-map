@@ -10,6 +10,8 @@
  * - 地図の表示範囲（`bbox`・丸め済み・パネルに隠れていない部分）：同じ名前の路線（「中央線」＝JR・大阪メトロ）を決める。
  *   「このあたり」の質問の範囲にもなる（2026-10-09 B3）
  *
+ * - バスの画面（`/bus`）を開いているときだけ、そのことと、開いているまち（`bus`・2027-01-01・PR-4）：「このまち」を解決する
+ *
  * どれも無ければ何も送らない（以前の送信と同じ形）。
  */
 
@@ -32,14 +34,19 @@ function selection(
   return { selectedPoint: mapPointToTuple(point), radiusM, ...town }
 }
 
+/** バスの画面の様子（開いているまちのコード・全国なら null）。バスの画面でなければ、これごと null。 */
+export type BusSending = { readonly municipality: string | null }
+
 export function chatBody(
   grp: string | null,
   radiusM: number,
   viewport: Viewport | null,
   point: MapPoint | null = null,
   townCode: string | null = null,
+  bus: BusSending | null = null,
 ): ChatSendOptions {
   const range = viewport === null ? {} : { bbox: viewportToTuple(viewport) }
-  const body = { ...selection(grp, radiusM, point, townCode), ...range }
+  const screen = bus === null ? {} : { bus }
+  const body = { ...selection(grp, radiusM, point, townCode), ...range, ...screen }
   return Object.keys(body).length === 0 ? undefined : { body }
 }

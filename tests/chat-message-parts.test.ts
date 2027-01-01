@@ -8,6 +8,8 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  answeredTownOf,
+  answerOriginOf,
   answerSuggestionsOf,
   displayTextOf,
   panelPromotionsOf,
@@ -146,5 +148,34 @@ describe('答えのあとの候補（data-suggestions）', () => {
     ['多すぎる（7 つ）', Array.from({ length: 7 }, (_, index) => `問い ${index}？`)],
   ])('形が合わなければ空（%s）', (_label, data) => {
     expect(answerSuggestionsOf([answer([suggestionsPart(data)])])).toEqual([])
+  })
+})
+
+describe('バスの答え（2027-01-01・PR-4）', () => {
+  const shows = (code: string | null): Part => ({
+    type: 'data-map',
+    id: 'map',
+    data: {
+      messages: [],
+      mapActions: code === null ? [] : [{ type: 'showMunicipality', code, districtJa: null }],
+      panels: [],
+    },
+  })
+
+  it('だれが書いた文か（最後のもの）。ほかの答え・知らない値では、何も出さない', () => {
+    const origin = (data: unknown) => ({ type: 'data-origin', data })
+    expect(answerOriginOf([origin('data')])).toBe('data')
+    expect(answerOriginOf([origin('data'), origin('ai')])).toBe('ai')
+    expect(answerOriginOf([textPart('横浜駅は…')])).toBeNull()
+    expect(answerOriginOf([origin('human')])).toBeNull()
+  })
+
+  it('直前の答えが開いたまち。まちに限らない答え・答えを待っている間は無い', () => {
+    const question = { parts: [textPart('このまちは？')] }
+    const answer = { parts: [shows('39209'), textPart('…')] }
+    expect(answeredTownOf([question, answer])).toBe('39209')
+    expect(answeredTownOf([question, answer, question])).toBeNull()
+    expect(answeredTownOf([question, { parts: [shows(null)] }])).toBeNull()
+    expect(answeredTownOf([])).toBeNull()
   })
 })

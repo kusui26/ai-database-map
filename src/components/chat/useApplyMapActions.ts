@@ -17,6 +17,9 @@
  * URL を書く操作の履歴は、その回答の約束に従う（`answerHistory.ts`）——最初に書くなら push、
  * 送り直しは replace、回答の途中で「戻る／進む」を押されたら書かない（2026-10-02）。
  *
+ * バスの地図でまちを開く操作（`showMunicipality`・2027-01-01・PR-4）は **`?m` に書く**。1 つの地区の答えなら、そのまちが開いてから
+ * 地区へ寄せる（`mapStore.requestTransitFocus`）。バスの画面でなければ何もしない（答えの下のリンクから開ける）。
+ *
  * 携帯でチャットを開いているときの `selectStation` は、駅を選ぶが詳細のシートは開かない
  * （`?sheet=closed`）。シートがチャットを覆って回答が読めなくなるため。駅詳細は会話の中に出す（A4）。
  */
@@ -28,6 +31,7 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useHazardUrlState } from '@/components/map/useHazardUrlState'
 import { useColoringUrlState } from '@/components/map/useColoringUrlState'
 import { useMapUrlState } from '@/components/map/useMapUrlState'
+import { useBusUrlState } from '@/components/transit/useBusUrlState'
 import { useChatStore } from '@/stores/chatStore'
 import { useMapStore } from '@/stores/mapStore'
 import { type AnswerHistory } from './answerHistory'
@@ -48,6 +52,7 @@ const URL_ACTION_TYPES: ReadonlySet<MapAction['type']> = new Set([
   'setHazardLayers',
   'colorStations',
   'clearOverlays',
+  'showMunicipality',
 ])
 
 /** この応答が URL を書くか（書くときだけ、その回答の履歴の約束を使う）。 */
@@ -70,6 +75,8 @@ export function useApplyMapActions(): MapActionsApplier {
   const setMarkedPoint = useMapStore((state) => state.setMarkedPoint)
   const setHighlightedPoints = useMapStore((state) => state.setHighlightedPoints)
   const requestFlyTo = useMapStore((state) => state.requestFlyTo)
+  const { active: busOpen, openMunicipality } = useBusUrlState()
+  const requestTransitFocus = useMapStore((state) => state.requestTransitFocus)
 
   return useCallback(
     (response: MapResponse, answerHistory: AnswerHistory) => {
@@ -103,6 +110,13 @@ export function useApplyMapActions(): MapActionsApplier {
           case 'highlightPoints':
             setHighlightedPoints(action.points)
             break
+          case 'showMunicipality':
+            if (history === null || !busOpen) break
+            openMunicipality(action.code, history)
+            if (action.districtJa !== null) {
+              requestTransitFocus({ code: action.code, districtJa: action.districtJa })
+            }
+            break
           case 'colorStations':
             if (history === null) break
             setColoring(coloringOfAction(action), history)
@@ -134,6 +148,9 @@ export function useApplyMapActions(): MapActionsApplier {
       setMarkedPoint,
       setHighlightedPoints,
       requestFlyTo,
+      busOpen,
+      openMunicipality,
+      requestTransitFocus,
     ],
   )
 }

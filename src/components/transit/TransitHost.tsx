@@ -29,8 +29,8 @@ const NATION_VIEW: MapTransitView = { kind: 'nation' }
 function useTownView(municipality: TransitMunicipality | undefined): MapTransitView | undefined {
   return useMemo(() => {
     if (municipality === undefined) return undefined
-    const { code, cells, bounds, districts } = municipality
-    return { kind: 'municipality', code, cells, bounds, districts }
+    const { code, nameJa, cells, bounds, districts } = municipality
+    return { kind: 'municipality', code, nameJa, cells, bounds, districts }
   }, [municipality])
 }
 
@@ -42,6 +42,25 @@ function useMapView(view: MapTransitView | null | undefined): void {
     else if (useMapStore.getState().transitView === null) setTransitView({ kind: 'waiting' })
   }, [view, setTransitView])
   useEffect(() => () => setTransitView(null), [setTransitView])
+}
+
+/**
+ * チャットが頼んだ地区へ寄せる。そのまちの値が届いて、地図に描いてからにする（描くと、選んでいた地区は外れるため、`useMapView` のあとに
+ * 呼ぶ）。頼みは 1 回で捨てる——開いたままのまちを読み直しても、もう一度寄せない。
+ */
+function useRequestedFocus(municipality: TransitMunicipality | undefined): void {
+  const request = useMapStore((state) => state.transitFocusRequest)
+  const requestFocus = useMapStore((state) => state.requestTransitFocus)
+  const setFocus = useMapStore((state) => state.setTransitFocus)
+  useEffect(() => {
+    if (request === null || municipality?.code !== request.code) return
+    const found = municipality.districts.find(({ nameJa }) => nameJa === request.districtJa)
+    if (found !== undefined) {
+      const { nameJa, lon, lat } = found
+      setFocus({ nameJa, lon, lat })
+    }
+    requestFocus(null)
+  }, [request, municipality, setFocus, requestFocus])
 }
 
 /** 題（ブラウザのタブと履歴）に、選んでいるまちの名前を出す。 */
@@ -174,6 +193,7 @@ export function TransitHost({ initialNation }: { initialNation: TransitNation | 
   const failed = municipality.error !== undefined && municipality.data === undefined
   const view = code === null || failed ? nationView : townView
   useMapView(resting ? null : view)
+  useRequestedFocus(code === null ? undefined : municipality.data)
   useTitle(code === null ? null : (municipality.data?.nameJa ?? null))
   const frameRef = useCardFocus(code)
 

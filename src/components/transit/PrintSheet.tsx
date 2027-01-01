@@ -3,16 +3,23 @@
 /**
  * まちの一覧の印刷（A4・2026-12-31・PR-3）：いま見えている地図・人の数・内訳・地区の全部・数え方と出典を 1 つの紙にまとめる。
  * 会議の資料に、そのまま添えられるように。画面には出さず、印刷のあいだだけ文書の末尾に置く（`main` は紙に出さない）。
+ *
+ * チャットの答えの一覧（条件で絞ったもの・候補の下書き・2027-01-01・PR-4）も同じ紙に出す。下書きには、話し合いで書き込む欄を付ける。
  */
 
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { dateJa } from '@/domain/transit/numbers'
-import { type DistrictOrder, districtsInOrder } from '@/domain/transit/district-order'
+import { districtsInOrder } from '@/domain/transit/district-order'
 import { shortLineNameJa } from '@/domain/transit/lines'
 import { cn } from '@/lib/utils'
 import { formatNumber } from '@/shared/format'
-import { type TransitDistrict, type TransitMunicipality } from '@/shared/transit'
+import {
+  type DistrictOrder,
+  type TransitDistrict,
+  type TransitDistrictList,
+  type TransitMunicipality,
+} from '@/shared/transit'
 import { type MapImage } from '@/stores/mapStore'
 import { ClassBand, classesOnMap } from './ClassBand'
 import { NOT_ABOLITION_JA } from './NationFigures'
@@ -35,7 +42,7 @@ const PAGE_CSS = `
 const NUMBER_CELL = 'py-1 pl-3 text-right whitespace-nowrap'
 const AREA_DECIMALS = 2
 
-function DistrictRow({ district }: { district: TransitDistrict }) {
+function DistrictRow({ district, memo }: { district: TransitDistrict; memo: boolean }) {
   const { nameJa, lines, people, over75, people2050, flood, areaKm2, weekdayTripsJa } = district
   return (
     <tr className="border-b border-slate-200 align-top">
@@ -49,29 +56,46 @@ function DistrictRow({ district }: { district: TransitDistrict }) {
       <td className={NUMBER_CELL}>{formatNumber(flood, 'int')}</td>
       <td className={NUMBER_CELL}>{areaKm2.toFixed(AREA_DECIMALS)}</td>
       <td className={NUMBER_CELL}>{weekdayTripsJa}</td>
+      {memo && <td className="border-l border-slate-200" />}
     </tr>
   )
 }
 
-function DistrictsOnPaper({ districts }: { districts: readonly TransitDistrict[] }) {
+/** 一覧の題（下書き・条件で絞ったもの・まちの全部）。 */
+function listTitleJa(count: number, narrowed: PrintJob['narrowed']): string {
+  const title = narrowed?.draft === true ? '候補の一覧（下書き）' : 'バスが 1 路線だけの地区'
+  const conditions = narrowed?.list.conditionsJa ?? null
+  return `${title}（${count} 地区${conditions === null ? '' : `・条件：${conditions}`}）`
+}
+
+function DistrictsOnPaper({
+  districts,
+  narrowed,
+}: {
+  districts: readonly TransitDistrict[]
+  narrowed: PrintJob['narrowed']
+}) {
+  const memo = narrowed?.draft === true
+  const headers = ['人', '75 歳以上', '2050 年', '洪水*', 'km²**', '平日（片道）']
   return (
     <section>
-      <h2 className="text-[11pt] font-bold">バスが 1 路線だけの地区（{districts.length} 地区）</h2>
+      <h2 className="text-[11pt] font-bold">{listTitleJa(districts.length, narrowed)}</h2>
       <table className="mt-1 w-full text-[8pt] tabular-nums">
         <thead>
           <tr className="border-b border-slate-400 text-slate-600">
             <th className="py-1 text-left font-medium">地区</th>
             <th className="py-1 text-left font-medium">来る路線</th>
-            {['人', '75 歳以上', '2050 年', '洪水*', 'km²**', '平日（片道）'].map((nameJa) => (
+            {headers.map((nameJa) => (
               <th key={nameJa} className={cn(NUMBER_CELL, 'font-medium')}>
                 {nameJa}
               </th>
             ))}
+            {memo && <th className="w-[24%] py-1 pl-3 text-left font-medium">メモ</th>}
           </tr>
         </thead>
         <tbody>
           {districts.map((district) => (
-            <DistrictRow key={district.nameJa} district={district} />
+            <DistrictRow key={district.nameJa} district={district} memo={memo} />
           ))}
         </tbody>
       </table>
@@ -101,7 +125,17 @@ function Heading({ municipality }: { municipality: TransitMunicipality }) {
   )
 }
 
-export type PrintJob = { readonly image: MapImage | null; readonly order: DistrictOrder }
+export type PrintJob = {
+  readonly image: MapImage | null
+  readonly order: DistrictOrder
+  /** チャットの答えの一覧（条件で絞ったもの・候補の下書き）。無ければ、まちの全部。 */
+  readonly narrowed?: {
+    readonly list: TransitDistrictList
+    readonly draft: boolean
+    /** 表の下の断り。 */
+    readonly notesJa: readonly string[]
+  }
+}
 
 export function PrintSheet({
   municipality,
@@ -128,7 +162,9 @@ export function PrintSheet({
       window.removeEventListener('afterprint', onDone)
     }
   }, [onDone])
-  const { coverage, districts, official, fewStopsJa } = municipality
+  const { coverage, official, fewStopsJa } = municipality
+  const { narrowed, order } = job
+  const districts = narrowed?.list.districts ?? districtsInOrder(municipality.districts, order)
   return createPortal(
     <div className="transit-print space-y-3 text-[9pt] text-slate-900">
       <style>{PAGE_CSS}</style>
@@ -151,9 +187,10 @@ export function PrintSheet({
         </figure>
       )}
       <ClassBand classes={classesOnMap(municipality)} coverage={coverage} />
-      {districts.length > 0 && (
-        <DistrictsOnPaper districts={districtsInOrder(districts, job.order)} />
-      )}
+      {districts.length > 0 && <DistrictsOnPaper districts={districts} narrowed={narrowed} />}
+      {narrowed?.notesJa.map((noteJa) => (
+        <p key={noteJa}>{noteJa}</p>
+      ))}
       {official?.listed === true && <p>{official.textJa}</p>}
       <div className="border-t border-slate-300 pt-2 text-[7.5pt] text-slate-600">
         <TransitNotesBody data={municipality} />

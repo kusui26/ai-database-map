@@ -367,6 +367,15 @@ describe('AI が答える質問', () => {
     expect(map?.panels[0]).toMatchObject({ draft: true, queryString: '?maxTrips=5' })
   })
 
+  it('先の年の推計も、サーバの文で終わり（AI が言い直すと、いまの路線のままの数だという断りが落ちた）', async () => {
+    const model = useModel(looksUp({ show: 'outlook', year: 2050 }))
+    const { text, origin, map } = await ask('2050 年はどうなってるの？')
+    expect(model.doStreamCalls).toHaveLength(1)
+    expect(text).toContain('いまの路線が 1 本も変わらなかったときの数です')
+    expect(origin).toBe('read')
+    expect(map?.panels[0]?.type).toBe('trendChart')
+  })
+
   it('まちを 2 つ聞かれたら、2 つとも調べるまで終わらない', async () => {
     const both =
       '土佐清水市では 1,303 人（人口の 12%）、島田市では 1,303 人（人口の 12%）が、バスが 1 路線だけの場所に住んでいます。'

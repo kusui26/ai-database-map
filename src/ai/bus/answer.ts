@@ -79,8 +79,8 @@ export type BusAnswer = {
   readonly facts: readonly FactLine[]
   readonly effect: BusEffect
   /**
-   * サーバの文をそのまま答えにするか（AI に言い直させないか）：`always` 下書き・`alone` まちを聞き返すときと合計（ほかのまちと比べて
-   * いるなら AI がまとめる）・`never` ほか。
+   * サーバの文をそのまま答えにするか（AI に言い直させないか）：`always` 下書きと先の年の推計（言い直すと、「いまの路線が変わらなかったときの
+   * 数」という断りが落ちた）・`alone` まちを聞き返すときと合計（ほかのまちと比べているなら AI がまとめる）・`never` ほか。
    */
   readonly final: 'always' | 'alone' | 'never'
 }
@@ -206,6 +206,9 @@ export function townFacts(municipality: TransitMunicipality): FactLine[] {
   ]
 }
 
+/** サーバの文をそのまま答えにするビュー。 */
+const SERVER_WRITES: ReadonlySet<BusView> = new Set(['draft', 'outlook'])
+
 async function answerForTown(town: Town, ask: BusAsk, asker: BusAsker): Promise<BusAnswer> {
   const { municipality } = town
   const shown = shownOf(town, ask)
@@ -225,7 +228,7 @@ async function answerForTown(town: Town, ask: BusAsk, asker: BusAsker): Promise<
       panel: shown.panel,
       suggestionsJa: await townFollowUps(answeredBy(ask), town, asker),
     },
-    final: ask.view === 'draft' ? 'always' : 'never',
+    final: SERVER_WRITES.has(ask.view) ? 'always' : 'never',
   }
 }
 

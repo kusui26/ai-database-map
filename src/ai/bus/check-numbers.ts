@@ -60,9 +60,14 @@ function yearBefore(before: string): number | null {
 }
 const MEASURES: Readonly<Record<string, Measure>> = { 洪水: 'flood' }
 
-/** 文の、数より前の部分（その文のはじめから）。 */
+/** その文のはじまり。 */
+function sentenceStart(text: string, at: number): number {
+  return text.lastIndexOf('。', at - 1) + 1
+}
+
+/** 文の、数より前の部分。 */
 function clauseBefore(text: string, at: number): string {
-  return text.slice(text.lastIndexOf('。', at - 1) + 1, at)
+  return text.slice(sentenceStart(text, at), at)
 }
 
 /** その文の終わり。 */
@@ -99,7 +104,7 @@ function phraseBefore(
   const ends = tokens
     .filter((each) => each.end <= start && !isNotValue(each, text, []))
     .map(({ end }) => end)
-  return text.slice(Math.max(text.lastIndexOf('。', start - 1) + 1, ...ends), start)
+  return text.slice(Math.max(sentenceStart(text, start), ...ends), start)
 }
 
 /** 条件になる数の単位（「2 路線以上」「75 歳以上」は、分け方と年齢の名前で、条件ではない）。 */
@@ -112,7 +117,7 @@ function boundsIn(
   until: number,
   tokens: readonly NumberToken[],
 ): string[] {
-  const from = text.lastIndexOf('。', at - 1) + 1
+  const from = sentenceStart(text, at)
   return tokens
     .filter(({ bound, unit, start, end }) => {
       return bound && CONDITION_UNITS.has(unit) && start >= from && end <= until
@@ -252,7 +257,7 @@ type AskedNumber = {
 }
 
 function ownerOf(token: NumberToken, text: string, mentions: readonly Mention[]): string | null {
-  const from = text.lastIndexOf('。', token.start - 1) + 1
+  const from = sentenceStart(text, token.start)
   const last = mentions.filter(({ start, end }) => start >= from && end <= token.start).at(-1)
   if (last === undefined) return null
   return WIDER.test(text.slice(last.end, token.start)) ? null : last.nameJa
@@ -260,8 +265,7 @@ function ownerOf(token: NumberToken, text: string, mentions: readonly Mention[])
 
 /** 数のある文と、1 つ前の文の範囲。 */
 function nearbyRange(at: number, text: string): { readonly from: number; readonly to: number } {
-  const sentenceStart = text.lastIndexOf('。', at - 1) + 1
-  return { from: text.lastIndexOf('。', sentenceStart - 2) + 1, to: sentenceEnd(text, at) }
+  return { from: sentenceStart(text, sentenceStart(text, at) - 1), to: sentenceEnd(text, at) }
 }
 
 function yearsIn(numbers: readonly NumberToken[]): number[] {

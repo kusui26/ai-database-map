@@ -200,8 +200,8 @@ const THIS_TOWN =
   /^(?:ここ|(?:この|当|うちの|いまの|開いている)(?:まち|町|市|区|村|街|自治体|市町村|市区町村))$/
 
 /**
- * 聞かれた名前 → どこのことか。まちを開いていれば、そのまちの中で読む：そのまち自身 → 都道府県つきの名前 → **そのまちの地区** → ほかのまち
- * → そのまちの地区の一部 → 名前の似たまち。同じ名前のまちがよそにあっても（諫早市の小川町と、埼玉県小川町）、地区が先——よそのまちは、
+ * 聞かれた名前 → どこのことか。まちを開いていれば、そのまちの中で読む：そのまち自身 → **そのまちの地区** → ほかのまち → そのまちの地区の
+ * 一部 → 名前の似たまち。同じ名前のまちがよそにあっても（諫早市の小川町と、埼玉県小川町）、地区が先——よそのまちは、
  * 都道府県を付ければ聞ける。
  */
 export function resolveAskedPlace(
@@ -216,7 +216,6 @@ export function resolveAskedPlace(
   const hasDistrict = (matches: (nameJa: string, part: string) => boolean): boolean =>
     open.districtsJa.some((nameJa) => matches(nameJa, text))
   if (THIS_TOWN.test(text) || isNamedBy(text, open.row)) return inside(null)
-  if (place.kind === 'one' && text.startsWith(place.row.prefecture)) return place
   if (hasDistrict(isDistrictName)) return inside(text)
   if (place.kind !== 'near' && place.kind !== 'none') return place
   return hasDistrict(districtNamed) ? inside(text) : place

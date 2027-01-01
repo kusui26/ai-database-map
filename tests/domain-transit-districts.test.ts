@@ -127,6 +127,18 @@ describe('絞る', () => {
     expect(names({ districts: ['東町'] })).toEqual([])
   })
 
+  it('地区の名前は、丁目の数字の書き方・「大字」の有る無しの違いを見ない', () => {
+    const written = ['豊島五丁目', '豊島十五丁目', '大字金谷', '中浜']
+    const town = rowOf({ districts: written.map((name) => district(name, KUBOTSU, {})) })
+    const found = (asked: string) =>
+      districtListOf(town, { districts: [asked] }).districts.map(({ nameJa }) => nameJa)
+    expect(found('豊島５丁目')).toEqual(['豊島五丁目'])
+    expect(found('豊島15丁目')).toEqual(['豊島十五丁目'])
+    expect(found('金谷')).toEqual(['大字金谷'])
+    expect(found('大字中浜')).toEqual(['中浜'])
+    expect(found('　')).toEqual([])
+  })
+
   it('人の数・75 歳以上・2050 年は、表に出る数で比べる', () => {
     // 川根町下は 99.4 人（表では 99 人）
     expect(names({ minPeople: 99 })).toContain('川根町下')
@@ -382,6 +394,12 @@ describe('一覧の文', () => {
     ])
     // 名前に当たる路線がいくつもあれば、どれの本数か決められない
     expect(listOf({ line: '高知西南交通', minPeople: 5_000 }).summaryJa).toHaveLength(1)
+  })
+
+  it('名前と、数（「多い順に 1 つ」）を言われたら、そこまでの地区の人も言う', () => {
+    expect(listOf({ districts: ['川根'], limit: 1 }).summaryJa).toContain(
+      '人の多い順の上から 1 地区に住む人は、合わせて 100 人です（1 路線だけの場所に住む人の 7%）。',
+    )
   })
 
   it('見つからないとき：地区の名前・路線の名前（来ない／来るが 1 路線だけの所が無い）・条件', () => {

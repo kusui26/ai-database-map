@@ -194,6 +194,15 @@ describe('まちを開いているとき', () => {
     expect(asked('高知', openTown('静岡県島田市', ['東高知町']))).toBe('1 つ：高知県高知市')
   })
 
+  it('丁目を省いた地区の名前も、よそのまち（豊島区）より先', () => {
+    const rows = [...ROWS, town('東京都', '豊島区')]
+    const row = ROWS.find(({ label }) => label === '東京都北区')
+    if (row === undefined) throw new Error('見本に無い')
+    const open = { row, districtsJa: ['豊島五丁目'] }
+    expect(written(resolveAskedPlace('豊島', rows, open))).toBe('1 つ：東京都北区＋豊島')
+    expect(written(resolveAskedPlace('豊島区', rows, open))).toBe('1 つ：東京都豊島区')
+  })
+
   it('地区の一部・書き方の違い（大字・丁目の数字・丁目の省略）でも、そのまちの地区', () => {
     expect(asked('川根', SHIMADA)).toBe('1 つ：静岡県島田市＋川根')
     expect(asked('金谷', SHIMADA)).toBe('1 つ：静岡県島田市＋金谷')

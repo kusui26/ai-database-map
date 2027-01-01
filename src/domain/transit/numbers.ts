@@ -52,7 +52,7 @@ export function shareJa(part: number, whole: number): string {
  * 0.4 人が 67% になり、表に「0%」と出る地区が、割合の高い順の先頭に来た。
  */
 function shareNumber(part: number, whole: number): number {
-  if (Math.round(whole) === 0 || Math.round(part) === 0) return 0
+  if (Math.round(part) === 0) return 0
   if (Math.round(whole - part) === 0) return 1
   return Number(Math.min(part / whole, 1).toFixed(SHARE_DECIMALS))
 }

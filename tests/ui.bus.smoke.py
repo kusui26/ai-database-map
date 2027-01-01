@@ -911,6 +911,11 @@ def chatting(browser: Browser) -> None:
     some = [each for each in api(f"/api/transit/municipalities/{NAKATSUGAWA}/districts?sunday=none")["districts"] if each["wholePeople"] is not None]
     under = [row[0] for row in chat_rows(page) if len(row) == 1]
     check("地区の一部だけが条件に合う行は、札の一覧と同じ、地区の全部の人の数も書く", len(some) > 0 and under == [f"地区の {whole[each['nameJa']]:,} 人のうち、条件に合う路線の来る所の人だけ" for each in some] and spilling(page) == [], str(under))
+    last_answer(page).get_by_role("button", name="印刷").click()
+    wait_until(page, lambda: page.locator(".transit-print tbody tr").count() > 0)
+    paper = page.locator(".transit-print").text_content() or ""
+    check("印刷した紙にも、条件・地区の数と、地区の全部の人の数", "条件：日曜に 1 本も来ない" in paper and "地区・" in paper and all(f"{whole[each['nameJa']]:,} 人のうち" in paper for each in some), paper[:60])
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
     for code, example, questions in ((SHINJUKU, "島田市で、日曜に来ない地区は？", [ASK_LIST, ASK_METHOD, ASK_NATION]), (TOTSUKAWA, "75 歳以上が半分以上の地区だけで、候補の一覧を作って", [ASK_LIST, ASK_DRAFT, ASK_FUTURE])):
         name = open_town(page, code)["nameJa"]
         page.get_by_role("button", name=CHAT).click()

@@ -265,6 +265,8 @@ describe('ビューごとの答え', () => {
     expect(textOf(one)).toContain('高知県土佐清水市の中浜で、')
     expect(textOf(one)).toContain('2025 年の 369 人から、2050 年には 145 人になる推計です')
     expect(one.effect).toMatchObject({ districtJa: '中浜', panel: { type: 'busDistricts' } })
+    const top = await answerBus(ask({ view: 'outlook', query: { limit: 2 } }), OPEN)
+    expect(textOf(top)).toContain('人の多い順に 2 地区に住む人は')
     const narrowed = ask({ view: 'outlook', year: 2040, query: { maxTrips: 5 } })
     expect(textOf(await answerBus(narrowed, OPEN))).toContain(
       '地区ごとの推計があるのは 2050 年だけなので、2050 年の数です。',
@@ -534,9 +536,11 @@ describe('決まった質問（AI を使わない）', () => {
     expect(await presetAnswer('東町は、2050 年にはどうなる？', NATION)).toBeNull()
   })
 
-  it('同じ名前のまちがいくつもあるときは、AI を使わずに聞き返す', async () => {
-    const answer = await presetAnswer(busQuestionJa('outlook', '府中市'), NATION)
-    expect(answer && textOf(answer)).toContain('どちらのことですか？')
+  it('同じ名前のまちがいくつもあるときと、政令指定都市は、AI を使わずに、聞き返すか合計を言う', async () => {
+    const which = await presetAnswer(busQuestionJa('outlook', '府中市'), NATION)
+    expect(which && textOf(which)).toContain('どちらのことですか？')
+    const city = await presetAnswer(busQuestionJa('districts', '横浜市'), NATION)
+    expect(city && textOf(city)).toContain('横浜市の全体では')
   })
 
   it('まちの一覧を読めなければ、決まった質問とは数えない（AI の回数の上限で守る）', async () => {

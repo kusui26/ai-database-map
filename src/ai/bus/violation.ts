@@ -14,6 +14,8 @@ export type CheckInput = {
   readonly language: AnswerLanguage
   /** 答えの下に、表か図を出すか（分からなければ省く）。 */
   readonly hasPanel?: boolean
+  /** 地図で選んでいる場所の名前（「ここ」が指す所。その場所の値には、この名前が付いている）。 */
+  readonly hereJa?: string | undefined
 }
 
 /** 合わなかったこと。`kind` は記録に、`detail` は何が合わなかったかに使う。 */

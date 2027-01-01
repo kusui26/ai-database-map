@@ -97,13 +97,13 @@ function fromServer(
 
 /** 道具が作った答えがあればそれ、無ければ質問の言葉から作った答え。 */
 async function serverAnswers(
-  { turn, asker }: Scene,
+  { turn, asker, context }: Scene,
   answers: readonly BusAnswer[],
   busy: boolean,
 ): Promise<Served> {
-  return answers.length > 0
-    ? { answers, origin: 'read' }
-    : { answers: [await fallbackAnswer(turn.question, asker, busy)], origin: 'data' }
+  if (answers.length > 0) return { answers, origin: 'read' }
+  const places = [...(context.here === null ? [] : [context.here]), ...context.stations]
+  return { answers: [await fallbackAnswer(turn.question, asker, busy, places)], origin: 'data' }
 }
 
 /** AI が見た値の全部（答えの照合に使う）。 */
@@ -231,7 +231,10 @@ async function checkedAnswer(
   const facts = factsSeen(context, answers)
   const hasPanel = answers.some(({ effect }) => effect.panel !== null)
   const check = (answer: string) =>
-    checkAnswer({ answer, question: turn.question, facts, language, hasPanel })
+    checkAnswer({
+      ...{ answer, question: turn.question, facts, language, hasPanel },
+      hereJa: turn.spot?.nameJa,
+    })
   const violations = check(spoken.text)
   if (violations.length === 0) {
     return { text: spoken.text, origin: 'ai', answers, how: 'ai', violations }

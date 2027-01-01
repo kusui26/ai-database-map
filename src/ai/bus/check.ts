@@ -10,7 +10,7 @@ import { claimViolations } from './check-claims'
 import { methodViolations } from './check-method'
 import { numberViolations } from './check-numbers'
 import { withLineNames } from './line-numbers'
-import { givenNames, mentionsIn, withoutNames } from './names'
+import { givenNames, listedNames, mentionsIn, withoutNames } from './names'
 import { plainText } from './text-numbers'
 import { type CheckInput, type Violation } from './violation'
 import { bannedWordsIn } from './words'
@@ -40,17 +40,24 @@ function nameViolations({ answer, question, facts }: CheckInput): Violation[] {
 
 /** 文の中に並べてよい地区の数の上限（多いと読まれず、一部だけを全部のように見せる。全部は表とコピーと CSV にある）。 */
 const DISTRICTS_IN_TEXT = 6
+/** 路線の数の上限。「ここに来るバスは？」には、路線を並べるのが答えなので、地区より多くてよい。 */
+const LINES_IN_TEXT = 15
 
 /** 「・」でつないだ長い列挙（データに無いものの一覧を、丸ごと写した答えがあった）。 */
 const LONG_LIST = /(?:[^。・\n]{1,20}・){7,}/
 
-/** 地区を並べすぎていないか・長い列挙になっていないか。 */
+/** 地区か路線を並べすぎていないか・長い列挙になっていないか（路線の名前を「・」でつないだものは、路線の数で見る）。 */
 function lengthViolations({ answer, facts }: CheckInput): Violation[] {
   const text = plainText(answer)
+  const lines = new Set(listedNames(facts, 'lines'))
   const names = facts.flatMap(({ subjectJa }) => (subjectJa === null ? [] : [plainText(subjectJa)]))
-  const listed = new Set(mentionsIn(text, names).map(({ nameJa }) => nameJa)).size
-  return listed > DISTRICTS_IN_TEXT || LONG_LIST.test(text)
-    ? [{ kind: 'long', detail: String(listed) }]
+  const listed = [...new Set(mentionsIn(text, names).map(({ nameJa }) => nameJa))]
+  const lineCount = listed.filter((name) => lines.has(name)).length
+  const rest = listed.reduce((left, name) => left.replaceAll(name, ''), text)
+  return lineCount > LINES_IN_TEXT ||
+    listed.length - lineCount > DISTRICTS_IN_TEXT ||
+    LONG_LIST.test(rest)
+    ? [{ kind: 'long', detail: String(listed.length) }]
     : []
 }
 
@@ -103,10 +110,25 @@ function languageViolations({ answer, language }: CheckInput): Violation[] {
   return isJapanese === (language === 'ja') ? [] : [{ kind: 'language', detail: language }]
 }
 
+/** 選んでいる場所を指す言葉。 */
+const HERE = /ここ|この(?:駅|場所|地点|近く|辺り?|あたり|へん)/g
+
+/** 照らす前に読み替える：番号や呼び名で言った路線を、渡した名前に。「ここ」を、選んでいる場所の名前に。 */
+function readable(given: CheckInput): CheckInput {
+  const { hereJa } = given
+  const named = (text: string): string =>
+    hereJa === undefined ? text : text.replaceAll(HERE, hereJa)
+  return {
+    ...given,
+    answer: named(withLineNames(given.answer, given.facts)),
+    question: named(given.question),
+  }
+}
+
 /** 答えを照らす。合わないことが無ければ空。 */
 export function checkAnswer(given: CheckInput): Violation[] {
   if (given.answer.trim() === '') return [{ kind: 'empty', detail: '' }]
-  const input = { ...given, answer: withLineNames(given.answer, given.facts) }
+  const input = readable(given)
   return [
     ...numberViolations(input),
     ...claimViolations(input),

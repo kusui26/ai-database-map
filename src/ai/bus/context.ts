@@ -76,7 +76,7 @@ async function townContext(code: string | null): Promise<TownContext> {
   }
 }
 
-/** 選んでいる場所の値と、その場所のあるまち。 */
+/** 場所の値（まちの値や、ほかの駅の値と取り違えないように、どこの値かを付ける）と、その場所のあるまち。 */
 async function spotPlace(
   spot: BusSpot | null,
 ): Promise<{ readonly place: BusPlace; readonly code: string | null } | null> {
@@ -85,20 +85,15 @@ async function spotPlace(
   if (point === null) return null
   const where = point.place === null ? '' : `（${point.place.labelJa}）`
   return {
-    place: { nameJa: `${spot.nameJa}${where}`, facts: pointFacts(point) },
+    place: { nameJa: `${spot.nameJa}${where}`, facts: ofTown(spot.nameJa, pointFacts(point)) },
     code: point.place?.code ?? null,
   }
 }
 
-/** 質問に名前の出てくる駅の値（駅を比べるとき取り違えないように、どの駅の値かを付ける）。読めない駅は、無いものとして答える。 */
+/** 質問に名前の出てくる駅の値。読めない駅は、無いものとして答える。 */
 async function stationPlaces(stations: readonly BusSpot[]): Promise<BusPlace[]> {
   const places = await Promise.all(stations.map((each) => spotPlace(each).catch(() => null)))
-  return places.flatMap((found, index) => {
-    const name = stations[index]?.nameJa
-    return found === null || name === undefined
-      ? []
-      : [{ ...found.place, facts: ofTown(name, found.place.facts) }]
-  })
+  return places.flatMap((found) => found?.place ?? [])
 }
 
 /** その回の値を集める。`named` は、質問に名前の出てくる駅。バスのデータがまだ入っていなければ投げる。 */

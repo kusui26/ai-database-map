@@ -97,6 +97,36 @@ describe('駅から歩いて行けるバス停の値', () => {
     expect(prompt).not.toContain('25番線路20')
   })
 
+  it('選んでいる駅と、そのまちの数を取り違えたら、止める。「ここ」は、選んでいる駅のこと', async () => {
+    db.transitPoint.mockResolvedValue(pointOf(12))
+    const { here, town, knowledge } = await busContext(null, {
+      ...{ nameJa: '島田駅', lon: 138.17, lat: 34.83 },
+    })
+    // まちに来るのは 2 路線・1,303 人、駅に来るのは 12 路線
+    const facts = [...knowledge, ...(town?.facts ?? []), ...(here?.facts ?? [])]
+    const kinds = (answer: string, question = 'ここに来るバスは？'): readonly string[] =>
+      checkAnswer({ answer, question, facts, language: 'ja', hereJa: '島田駅' }).map(
+        ({ kind }) => kind,
+      )
+    expect(kinds('ここに来るバスは、平日に 12 路線です。')).toEqual([])
+    expect(kinds('平日に 12 路線が来ます。')).toEqual([])
+    expect(kinds('島田駅には、平日に 12 路線が来ます。')).toEqual([])
+    expect(kinds('12 路線です。', '何路線ある？')).toEqual([])
+    expect(kinds('土佐清水市には 12 路線が来ます。')).toEqual(['subject'])
+    expect(kinds('この駅には、バスが 1 路線だけの場所に 1,303 人が住んでいます。')).toEqual([
+      'subject',
+    ])
+    expect(
+      kinds('土佐清水市では、バスが 1 路線だけの場所に 1,303 人が住んでいます。', 'このまちは？'),
+    ).toEqual([])
+    // 「1 路線だけ」「2 路線以上」は分け方の名前なので、だれの数かは見ない
+    expect(kinds('この駅は、バスが 1 路線だけの場所ではありません。')).toEqual([])
+    // 12 路線を並べるのは、聞かれたことの答え
+    const lines = Array.from({ length: 12 }, (_, index) => `12番線路${index}`)
+    expect(kinds(`ここに来るバスは、${lines.join('・')}です。`)).toEqual([])
+    expect(kinds('12番線路3は、日曜には来ません。')).toEqual(['service'])
+  })
+
   it('駅どうしの数を取り違えたら、止める', async () => {
     const { stations, knowledge } = await both()
     const facts = [...knowledge, ...stations.flatMap((each) => each.facts)]

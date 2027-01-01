@@ -17,6 +17,7 @@ import { namesOfTown } from './facts'
 import { hintsFor } from './hints'
 import { namedAmong } from './names'
 import { plainAnswer } from './place-answer'
+import { type BusPlace } from './prompt'
 import { spokenQueryOf } from './spoken-query'
 import { askedOfPlaceJa, nationFollowUpsJa } from './suggestions'
 
@@ -44,11 +45,12 @@ async function topicAnswer(
   question: string,
   lead: Lead,
   asker: BusAsker,
+  hasSpot: boolean,
 ): Promise<BusAnswer | null> {
   const nation = await loadTransitNation()
   if (nation === null) return null
   const open = asker.openCode === null ? null : await townAt(asker.openCode)
-  const values = { town: open?.municipality ?? null, nation, hasSpot: false }
+  const values = { town: open?.municipality ?? null, nation, hasSpot }
   const { linesJa } = await hintsFor(question, values)
   if (linesJa.length === 0) return null
   const answer = plainAnswer(
@@ -57,6 +59,39 @@ async function topicAnswer(
     open === null ? nationEn(nation) : townEn(open.municipality),
   )
   return withLead(`${lead.ja}代わりに、分かることをお答えします。`, lead.en, answer)
+}
+
+/** 選んでいる場所や、名前の出てくる駅に来るバスを聞いているか（まちの地区や候補の話ではない）。 */
+const ABOUT_PLACE =
+  /ここ|この(?:駅|場所|近|辺|へん|あたり)|駅|来る|通る|何本|本数|路線|バスは|here|station/i
+const ABOUT_TOWN = /地区|候補|一覧|20\d\d|まち|町/
+/** 文に並べる路線の数の上限。 */
+const PLACE_LINES_MAX = 6
+
+/** 場所 1 つの答え：分け方と路線の数、来る路線（本数の多いものから）。 */
+function placeSentences({ nameJa, facts }: BusPlace): string[] {
+  const [firstJa = ''] = facts.map(({ textJa }) => textJa)
+  const lines = facts.flatMap(({ subjectJa, textJa }) =>
+    subjectJa === null ? [] : [textJa.split('：')[0] ?? subjectJa],
+  )
+  const rest = lines.length > PLACE_LINES_MAX ? 'など' : ''
+  return [
+    `${nameJa}：${firstJa}`,
+    ...(lines.length === 0
+      ? []
+      : [`来るのは、${lines.slice(0, PLACE_LINES_MAX).join('・')}${rest}です。`]),
+  ]
+}
+
+/** 場所のことを聞かれたときの答え（場所の話でなければ null）。 */
+function placeAnswer(question: string, lead: Lead, places: readonly BusPlace[]): BusAnswer | null {
+  const text = question.normalize('NFKC')
+  if (places.length === 0 || !ABOUT_PLACE.test(text) || ABOUT_TOWN.test(text)) return null
+  return withLead(
+    `${lead.ja}代わりに、データから分かることをお答えします。`,
+    lead.en,
+    plainAnswer(places.flatMap(placeSentences), []),
+  )
 }
 
 /** 読めた条件と、何をお見せするかの文。 */
@@ -123,15 +158,18 @@ function oneByOne(lead: Lead, names: readonly string[], view: BusView): BusAnswe
   )
 }
 
-/** `busy` は、AI が止まっているとき（書いた文が合わなかったのではなく）。 */
+/** `busy` は、AI が止まっているとき（書いた文が合わなかったのではなく）。`places` は、選んでいる場所と、名前の出てくる駅。 */
 export async function fallbackAnswer(
   question: string,
   asker: BusAsker,
   busy: boolean,
+  places: readonly BusPlace[] = [],
 ): Promise<BusAnswer> {
   const [lead, text] = [busy ? BUSY : UNSURE, question.normalize('NFKC')]
-  const topic = await topicAnswer(question, lead, asker)
-  if (topic !== null) return topic
+  const ready =
+    (await topicAnswer(question, lead, asker, places.length > 0)) ??
+    placeAnswer(question, lead, places)
+  if (ready !== null) return ready
   const names = placeNamesIn(text, await municipalityRows())
   const [placeJa = null, ...others] = names
   if (others.length > 0) return oneByOne(lead, names, viewOf(text))

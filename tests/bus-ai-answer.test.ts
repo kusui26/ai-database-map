@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { answerBus, type BusAnswer, type BusAsk, type BusAsker, isSettledBy } from '@/ai/bus/answer'
 import { checkAnswer } from '@/ai/bus/check'
-import { nationFacts } from '@/ai/bus/facts'
+import { nationFacts, pointFacts } from '@/ai/bus/facts'
 import { fallbackAnswer } from '@/ai/bus/fallback'
 import { knowledgeFacts, METHOD_ANSWER_JA } from '@/ai/bus/knowledge'
 import { answerBusLine } from '@/ai/bus/line-answer'
@@ -20,12 +20,15 @@ import { spokenQueryOf } from '@/ai/bus/spoken-query'
 import { askOf } from '@/ai/bus/tools'
 import { suggestionsFor } from '@/ai/assemble'
 import { nationOf } from '@/domain/transit/nation'
+import { pointOf } from '@/domain/transit/point'
 import { BUS_PRESET_IDS, busQuestionJa } from '@/shared/bus-questions'
 import { MAX_ANSWER_SUGGESTIONS } from '@/shared/suggestions'
 import {
   KUBOTSU,
   lineRow,
   overviewRow,
+  pointLine,
+  pointRow,
   townDistrict,
   townLine,
   townRow,
@@ -703,6 +706,27 @@ describe('AI が止まっているとき', () => {
       const answer = await fallbackAnswer(question, OPEN, false)
       expect(textOf(answer), question).not.toContain('分かることをお答えします')
     }
+  })
+
+  it('選んでいる場所に来るバスを聞かれたら、まち全体ではなく、その場所のことを答える', async () => {
+    const lines = Array.from({ length: 8 }, (_, index) =>
+      pointLine({ id: `h${index}`, name: `${index}線` }),
+    )
+    const cell = { kind: 'rail' as const, lines: 8, booked: false, inhabited: true }
+    const facts = pointFacts(pointOf(138.17, 34.83, pointRow({ cell, lines })))
+    const here = [{ nameJa: '島田駅（静岡県島田市）', facts }]
+    for (const question of ['ここに来るバスは？', 'この駅は何路線？', '平日は何本来る？']) {
+      const answer = await fallbackAnswer(question, NATION, true, here)
+      expect(answer.sentencesJa.slice(1), question).toEqual([
+        '島田駅（静岡県島田市）：駅の近くです。歩いて行けるバス停には、平日に 8 路線が来ます。',
+        '来るのは、高知西南交通「0線」・高知西南交通「1線」・高知西南交通「2線」・高知西南交通「3線」・高知西南交通「4線」・高知西南交通「5線」などです。',
+      ])
+    }
+    // まちの地区や、よく聞かれることの話なら、場所の答えにしない
+    const town = await fallbackAnswer('島田市の候補の一覧を作って', NATION, true, here)
+    expect(town.effect.panel).toMatchObject({ type: 'busDistricts', draft: true })
+    const plan = await fallbackAnswer('このバスは廃止されるの？', NATION, true, here)
+    expect(textOf(plan)).toContain('廃止や減便の予定は、このデータでは分かりません。')
   })
 
   it('画面の例のような、決まった言い方の条件は読んで絞る', async () => {

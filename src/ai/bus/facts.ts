@@ -438,6 +438,7 @@ export function pointFacts(point: TransitPoint): FactLine[] {
     ...lines.map((line) => ({
       ...general(`${namedLineJa(line)}：${line.trips.textJa}`),
       subjectJa: line.nameJa,
+      service: serviceOf('line', [line]),
     })),
     ...stations
       .filter(({ distM }) => distM > SAME_PLACE_M)

@@ -59,6 +59,12 @@ const OWNED_UNITS: ReadonlySet<NumberToken['unit']> = new Set([
   'km2',
 ])
 
+/** 「1 路線だけ」「2 路線以上」は、分け方の名前で、だれかの路線の数ではない。 */
+const CLASS_WORDS = /^ ?(?:だけ|しか|以上)/
+function isOwned({ token, after }: AskedNumber): boolean {
+  return OWNED_UNITS.has(token.unit) && !(token.unit === 'lines' && CLASS_WORDS.test(after))
+}
+
 /** 値の行の境の数（「10 人以上が住む地区」「5 本以下」）を、ふつうの数のように言っている。 */
 const BOUND_UNITS: ReadonlySet<NumberToken['unit']> = new Set(['people', 'trips', 'percent'])
 function isBoundOnly(asked: NumberToken, known: NumberToken): boolean {
@@ -327,7 +333,7 @@ function numberViolation(asked: AskedNumber, known: readonly KnownNumber[]): Vio
   const detail = `${asked.before.slice(-12)}${asked.token.raw}`
   const same = known.filter(({ token }) => sameNumber(asked.token, token))
   if (same.length === 0) return { kind: 'number', detail }
-  const failed = OWNED_UNITS.has(asked.token.unit) ? failedAt(asked, same) : null
+  const failed = isOwned(asked) ? failedAt(asked, same) : null
   return failed === null ? null : { kind: failed, detail }
 }
 
@@ -411,7 +417,7 @@ function askedNumber(token: NumberToken, reading: Reading): AskedNumber {
   }
 }
 
-function readingOf({ answer, question, facts, language }: CheckInput): Reading {
+function readingOf({ answer, question, facts, language, hereJa }: CheckInput): Reading {
   const text = plainText(answer)
   const asked = plainText(question)
   const subjects = facts.flatMap(({ subjectJa }) =>
@@ -428,7 +434,11 @@ function readingOf({ answer, question, facts, language }: CheckInput): Reading {
     mentions: named.filter(({ nameJa }) => owners.has(nameJa)),
     others: named.filter(({ nameJa }) => !owners.has(nameJa)),
     ownTown: towns.length > 0 ? null : (allTowns(facts)[0] ?? null),
-    askedNames: mentionsIn(withoutOwnTown(asked, facts), names).map(({ nameJa }) => nameJa),
+    // 場所を選んでいるときは、名前を言わない数を、その場所の値とみる
+    askedNames: [
+      ...mentionsIn(withoutOwnTown(asked, facts), names).map(({ nameJa }) => nameJa),
+      ...(hereJa === undefined ? [] : [hereJa]),
+    ],
   }
 }
 

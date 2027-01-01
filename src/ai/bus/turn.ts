@@ -183,20 +183,25 @@ function shownTo(question: string, context: BusContext): BusContext {
   return isOnlyTown ? { ...context, nation: [] } : context
 }
 
-/** AI への頼み方。道具が作った答えは `answers` に足し、表は、できたところで画面に出す。 */
+/** この回の道具。作った答えは `answers` に足し、表は、できたところで画面に出す。 */
+function toolsFor({ writer, asker, language }: Scene, answers: BusAnswer[]): SpeakInput['tools'] {
+  return createBusTools(asker, language, (answer) => {
+    if (answers.some((each) => isSameAnswer(each, answer))) return
+    answers.push(answer)
+    writeMap(writer, effectsOf(answers), '')
+  })
+}
+
+/** AI への頼み方。 */
 async function speakInputOf(scene: Scene, answers: BusAnswer[]): Promise<SpeakInput> {
-  const { writer, turn, context, asker, language, startedAt } = scene
+  const { writer, turn, context, language, startedAt } = scene
   const places = await placesAsked(turn.question)
   const hasSpot = turn.spot !== null || context.stations.length > 0
   const hints = await hintsFor(turn.question, { ...context.values, hasSpot })
   return {
     system: busSystemPrompt({ ...shownTo(turn.question, context), language, hints }),
     messages: turn.messages,
-    tools: createBusTools(asker, language, (answer) => {
-      if (answers.some((each) => isSameAnswer(each, answer))) return
-      answers.push(answer)
-      writeMap(writer, effectsOf(answers), '')
-    }),
+    tools: toolsFor(scene, answers),
     mode: await modeOf(scene, hints),
     until: startedAt + TURN_MS,
     // 英語の質問と、文章を頼まれたときは、サーバの文で終わらせず、AI に書いてもらう

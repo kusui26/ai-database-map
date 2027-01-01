@@ -428,6 +428,13 @@ const SAME_PLACE_M = 50
 /** 場所 1 つについて渡す、来る路線の数の上限（横浜駅には 62 路線が来る。本数の多いものから）。 */
 const POINT_LINES_MAX = 20
 
+/** その場所が、どのまちの、どの地区か（分からなければ空）。 */
+function pointPlaceFacts(place: TransitPoint['place']): FactLine[] {
+  if (place === null) return []
+  const subject = place.here ? 'この場所' : 'いちばん近い、人の住む所'
+  return [general(`${subject}は、${place.labelJa}の${place.districtJa}`)]
+}
+
 /** 場所 1 つ（分け方・来る路線・近い駅・地区）。 */
 export function pointFacts(point: TransitPoint): FactLine[] {
   const { stations, place, class: kind, lineCountJa } = point
@@ -443,13 +450,7 @@ export function pointFacts(point: TransitPoint): FactLine[] {
     ...stations
       .filter(({ distM }) => distM > SAME_PLACE_M)
       .map(({ stationName, distanceJa }) => general(`${stationName}駅まで直線で ${distanceJa}`)),
-    ...(place === null
-      ? []
-      : [
-          general(
-            `${place.here ? 'この場所' : 'いちばん近い、人の住む所'}は、${place.labelJa}の${place.districtJa}`,
-          ),
-        ]),
+    ...pointPlaceFacts(place),
   ])
 }
 

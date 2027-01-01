@@ -150,6 +150,11 @@ function knownDays(line: string, token: NumberToken, tokens: readonly NumberToke
   return near.length > 0 ? near : daysIn(clauseBefore(line, token.start))
 }
 
+/** 値の行の中の、数字の全部（名前の中の数と、値ではない数は除く）。 */
+function tokensOf(text: string, numbered: readonly string[]): readonly NumberToken[] {
+  return numbersIn(withoutNames(text, numbered)).filter((token) => !isNotValue(token, text, []))
+}
+
 /** 値の行 1 つの中の数字（どのまちか・全国か・組は、まとめるときに決める）。 */
 function numbersOfFact(
   fact: FactLine,
@@ -159,9 +164,7 @@ function numbersOfFact(
   const { subjectJa, group } = fact
   const text = plainText(fact.textJa)
   const line = hideTown(text)
-  const tokens = numbersIn(withoutNames(text, numbered)).filter(
-    (token) => !isNotValue(token, text, []),
-  )
+  const tokens = tokensOf(text, numbered)
   const named = subjectJa === null ? namedInLine(text, line, fact) : NO_NAMES
   return tokens.map((token) => {
     const before = clauseBefore(text, token.start)

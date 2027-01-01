@@ -417,9 +417,17 @@ function askedNumber(token: NumberToken, reading: Reading): AskedNumber {
   }
 }
 
-function readingOf({ answer, question, facts, language, hereJa }: CheckInput): Reading {
-  const text = plainText(answer)
-  const asked = plainText(question)
+/** 質問に出てくる名前。場所を選んでいるときは、名前を言わない数を、その場所の値とみるので、その名前も。 */
+function namesAsked({ question, facts, hereJa }: CheckInput, names: readonly string[]): string[] {
+  return [
+    ...mentionsIn(withoutOwnTown(plainText(question), facts), names).map(({ nameJa }) => nameJa),
+    ...(hereJa === undefined ? [] : [hereJa]),
+  ]
+}
+
+function readingOf(input: CheckInput): Reading {
+  const { facts, language } = input
+  const text = plainText(input.answer)
   const subjects = facts.flatMap(({ subjectJa }) =>
     subjectJa === null ? [] : [plainText(subjectJa)],
   )
@@ -429,16 +437,12 @@ function readingOf({ answer, question, facts, language, hereJa }: CheckInput): R
   const names = [...owners, ...listedNames(facts, 'lines'), ...listedNames(facts, 'operators')]
   const named = mentionsIn(withoutOwnTown(text, facts), names)
   return {
-    ...{ language, text, towns, question: asked },
+    ...{ language, text, towns, question: plainText(input.question) },
     tokens: numbersIn(withoutNames(text, numberedNames(facts))),
     mentions: named.filter(({ nameJa }) => owners.has(nameJa)),
     others: named.filter(({ nameJa }) => !owners.has(nameJa)),
     ownTown: towns.length > 0 ? null : (allTowns(facts)[0] ?? null),
-    // 場所を選んでいるときは、名前を言わない数を、その場所の値とみる
-    askedNames: [
-      ...mentionsIn(withoutOwnTown(asked, facts), names).map(({ nameJa }) => nameJa),
-      ...(hereJa === undefined ? [] : [hereJa]),
-    ],
+    askedNames: namesAsked(input, names),
   }
 }
 

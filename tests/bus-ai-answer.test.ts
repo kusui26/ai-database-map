@@ -712,6 +712,16 @@ describe('AI が止まっているとき', () => {
     expect(textOf(ogawa)).toContain('代わりに、「小川町」について、データから答えます。')
   })
 
+  it('市や県のときも、条件を黙って落とさない', async () => {
+    const sunday = await fallbackAnswer('静岡市で、日曜に来ない地区は？', NATION, true)
+    expect(textOf(sunday)).toContain('条件（日曜に 1 本も来ない）に合う地区は、区ごとに')
+    expect(sunday.effect.suggestionsJa[0]).toBe(busQuestionJa('noSunday', '静岡市葵区'))
+    const steep = await fallbackAnswer('静岡市で、坂の多い地区は？', NATION, true)
+    expect(textOf(steep)).toContain('質問の条件では絞らずに、全体のことをお見せします。')
+    const plain = await fallbackAnswer('静岡市の地区の一覧を見せて', NATION, true)
+    expect(textOf(plain)).not.toContain('絞らずに')
+  })
+
   it('まちを 2 つ聞かれたら、1 つだけを黙って答えず、1 つずつ聞いてもらう', async () => {
     const answer = await fallbackAnswer('島田市と藤枝市の候補をくらべて', NATION, true)
     expect(textOf(answer)).toContain('まちを 1 つずつなら')

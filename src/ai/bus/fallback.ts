@@ -49,8 +49,18 @@ function districtsSaid(text: string, place: AskedPlace, names: readonly string[]
   return [...new Set(said.flatMap(({ kind, nameJa }) => (kind === 'district' ? [nameJa] : [])))]
 }
 
+/** 1 つのまちに決まらなかったとき（合計・聞き返し）。条件は、区を選び直してもらう候補と、「絞る前の数です」という断りに使う。 */
+function understoodOfWhole(text: string, place: AskedPlace, names: readonly string[]): Understood {
+  const query = spokenQueryOf(text, names)
+  const isDropped = query === null && place.kind === 'area'
+  return {
+    query: query ?? {},
+    nextJa: isDropped ? '代わりに、質問の条件では絞らずに、全体のことをお見せします。' : '',
+  }
+}
+
 function understoodOf(text: string, place: AskedPlace, names: readonly string[]): Understood {
-  if (place.kind !== 'town') return { query: {}, nextJa: '' }
+  if (place.kind !== 'town') return understoodOfWhole(text, place, names)
   // よそのまちと同じ名前の地区（福山市の「田尻町」）は、まちの名前を探すときに見つかっている
   const districts =
     place.districtJa === null ? districtsSaid(text, place, names) : [place.districtJa]

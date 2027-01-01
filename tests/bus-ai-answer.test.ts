@@ -447,6 +447,13 @@ describe('サーバの文は、自分の照合を通る', () => {
     }
   })
 
+  it('数え方の知識も（AI は、この文を写して答える）', () => {
+    for (const { textJa } of always) {
+      const found = checkAnswer({ answer: textJa, question: '', facts: always, language: 'ja' })
+      expect(found, textJa).toEqual([])
+    }
+  })
+
   it('路線や地区の名前に、使わない言葉・書き損じに見える字・数字が入っていても', async () => {
     const lines = ['廃止代替路線', 'しののめ号', '利用者連絡バス', '王４０甲'].map((name, index) =>
       townLine({ id: `odd${index}`, operator: '大台町', name }),

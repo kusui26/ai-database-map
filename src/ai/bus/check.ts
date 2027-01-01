@@ -46,9 +46,9 @@ function lengthViolations({ answer, facts }: CheckInput): Violation[] {
   return listed > DISTRICTS_IN_TEXT ? [{ kind: 'long', detail: String(listed) }] : []
 }
 
-/** 助詞が 2 つ続く書き損じ（「国勢調査をのもとに」「並べたときにがいちばん」）。軽いモデルが、ときどき書く。 */
+/** 書き損じ：助詞が 2 つ続く（「国勢調査をのもとに」「並べたときにがいちばん」）・「5 つに分かりました」。軽いモデルが、ときどき書く。 */
 const GLITCH =
-  /をの(?!り)|をが|がを|[きりいた]にが(?=[いも一-龠])|はを(?!り)|のの|をを|がが(?=[一-龠])/
+  /をの(?!り)|をが|がを|[きりいた]にが(?=[いも一-龠])|はを(?!り)|のの|をを|がが(?=[一-龠])|つに分か(?:り|っ)/
 
 /** 書き損じと、使わない言葉。名前の中の言葉（「しののめ号」「廃止代替路線」）は、渡した名前なので見ない。 */
 function wordingViolations({ answer, facts, language }: CheckInput): Violation[] {

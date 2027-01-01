@@ -129,6 +129,9 @@ async function placesAsked(question: string): Promise<number> {
 /** まちの中の、場所や路線を聞いているか（「どのへん？」「足ずり線がなくなったら」）。 */
 const ABOUT_DETAIL = /どのへん|どのあたり|どの地区|どこの地区|[^路沿幹直支電]線|系統/
 
+/** 先の年を聞いているか（調べさせると、2025 年との比べと、年ごとの図が付く）。 */
+const ABOUT_FUTURE = /20[345]\d|将来|この先|これから|今後|何年後|年後/
+
 /** 地区か路線の名前のはじめ（「川根町笹間上」の「川根」・「大字」は外す）が、質問に出てくるか。 */
 const NAME_HEAD_CHARS = 2
 function namesDetail(question: string, names: readonly string[]): boolean {
@@ -146,7 +149,9 @@ async function modeOf({ turn, context }: Scene): Promise<SpeakInput['mode']> {
   const named = namedPlaceIn(question, await municipalityRows())
   if (named !== null && town?.nameJa.endsWith(named) !== true) return 'lookUp'
   if (WRITING.test(question) && town !== null) return 'write'
-  const detailed = ABOUT_DETAIL.test(question) || namesDetail(question, townNames)
+  const detailed =
+    [ABOUT_DETAIL, ABOUT_FUTURE].some((words) => words.test(question)) ||
+    namesDetail(question, townNames)
   return town !== null && detailed ? 'lookUp' : 'auto'
 }
 

@@ -417,6 +417,7 @@ describe('AI が答える質問', () => {
     expect(await choice('島田市はどう？')).toBe('required')
     expect(await choice('中浜はどうなの？')).toBe('required')
     expect(await choice('足摺線が無くなったら？')).toBe('required')
+    expect(await choice('2050 年はどうなってるの？')).toBe('required')
     expect(await choice('75 歳以上はどのくらい？')).toBe('auto')
   })
 
@@ -437,7 +438,7 @@ describe('AI が答える質問', () => {
     expect(origin).toBe('ai')
     expect(received().messages).toHaveLength(6)
     expect(received().system).toContain('高知県土佐清水市')
-    expect(received().system).toContain('直線なので、坂・川・橋・実際の道のりは見ていない')
+    expect(received().system).toContain('坂・川・橋・実際の道のりは見ていません')
     expect(received().toolNames).toEqual(['getBusMunicipality', 'getBusLine'])
   })
 })

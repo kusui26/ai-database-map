@@ -25,6 +25,7 @@ import {
   reasonJa,
 } from './district-sentences'
 import { districtsOf } from './districts'
+import { shortLineNameJa } from './lines'
 import { municipalityNotes, municipalitySources } from './municipality'
 import { peopleOf } from './numbers'
 import { yearRowOf } from './one-line'
@@ -96,13 +97,29 @@ function namesOnly({ districts, line }: DistrictQuery): DistrictQuery {
   return districts === undefined ? { line } : { districts }
 }
 
+/** 行に出てくる路線の、文に書く短い名前。 */
+function lineNamesOf({ lines }: TransitMunicipalityRow, rows: Rows): string[] {
+  const ids = new Set(rows.map(({ lineId }) => lineId))
+  return lines.filter(({ id }) => ids.has(id)).map(({ name }) => shortLineNameJa(name))
+}
+
 /** 名前のほかの条件で 1 つも残らなかったとき、名前だけで引き直したもの。名前のほかに条件が無ければ null。 */
 function byNameOf(row: TransitMunicipalityRow, query: DistrictQuery): NamedOnly | null {
   const only = namesOnly(query)
   const words = conditionsJa(only)
   if (words === null || words === conditionsJa(query)) return null
   const facts = factsOf(row, only)
-  return { total: facts.total, matched: facts.matched, sentencesJa: listSentences(row, facts) }
+  const names = new Set(facts.districts.map(({ nameJa }) => nameJa))
+  const rows = row.districts.filter(({ district }) => names.has(district))
+  const linesWhere = (match: boolean | null): string[] =>
+    lineNamesOf(
+      row,
+      rows.filter((each) => tripsMatch(each, query) === match),
+    )
+  return {
+    ...{ total: facts.total, matched: facts.matched, sentencesJa: listSentences(row, facts) },
+    ...{ unmatchedLinesJa: linesWhere(false), unknownLinesJa: linesWhere(null) },
+  }
 }
 
 /** 地区に住む人（四捨五入する前・条件に合う行だけを足す）。 */

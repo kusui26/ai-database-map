@@ -104,7 +104,7 @@ describe('絞る', () => {
 
   it('本数の分からない地区は、ほかの条件にも合うものだけを数える', () => {
     expect(listOf({ maxTrips: 5, minPeople: 100 }).unknownTrips).toBe(0)
-    expect(listOf({ sunday: 'none', districts: ['西'] }).unknownTrips).toBe(1)
+    expect(listOf({ sunday: 'none', districts: ['西町'] }).unknownTrips).toBe(1)
     // 本数を見ない条件では、時刻表が無くても外さない
     expect(listOf({ minPeople: 1 })).toMatchObject({ total: 6, unknownTrips: 0 })
   })
@@ -125,6 +125,8 @@ describe('絞る', () => {
     expect(names({ districts: ['川根'] })).toEqual(['川根町上', '川根町下'])
     expect(names({ districts: ['中浜', '西町'] })).toEqual(['中浜', '西町'])
     expect(names({ districts: ['東町'] })).toEqual([])
+    // 1 字の言葉は、その名前の地区だけ（「浜のほう」を、中浜のことにしない）
+    expect(names({ districts: ['浜'] })).toEqual([])
   })
 
   it('地区の名前は、丁目の数字の書き方・「大字」の有る無しの違いを見ない', () => {
@@ -383,8 +385,28 @@ describe('一覧の文', () => {
       '「西町」に来るバスの本数は分からないので、条件（日曜に 1 本も来ない）に合うかどうかも分かりません。',
     )
     expect(listOf({ districts: ['西町', '中浜'], maxTrips: 1 }).summaryJa[0]).toBe(
-      '「西町」か「中浜」に、条件（平日の本数が片道 1 本以下）に合う地区は見つかりませんでした（1 地区は、本数が分からないので比べられません）。',
+      '「西町」か「中浜」に、条件（平日の本数が片道 1 本以下）に合う地区は見つかりませんでした（1 地区には、本数が分からず、比べられない所があります）。',
     )
+  })
+
+  it('本数の分かる路線と分からない路線の来る地区は、分けて言う（分かるほうまで「分からない」と言わない）', () => {
+    const mixed = rowOf({
+      districts: [
+        district('船木', KUBOTSU, { people: 42 }),
+        district('船木', UNTIMED, { people: 654 }),
+      ],
+    })
+    const [first] = districtListOf(mixed, { districts: ['船木'], maxTrips: 3 }).summaryJa
+    expect(first).toBe(
+      '「船木」の、「窪津線」が来る所は、条件（平日の本数が片道 3 本以下）には合いません。「西回り」が来る所は、本数が分からないので比べられません。',
+    )
+  })
+
+  it('「5 本以下」に「週 2 日・8 本」の路線が入るときは、平均で比べたと言う', () => {
+    const average = '週に何日かだけ来る路線は、平日 1 日の平均の本数で比べました。'
+    expect(listOf({ maxTrips: 5 }).summaryJa).toContain(average)
+    expect(listOf({ maxTrips: 5, districts: ['グリーン'] }).summaryJa).not.toContain(average)
+    expect(listOf({ sunday: 'none' }).summaryJa).not.toContain(average)
   })
 
   it('その路線だけが来る地区はあるが、条件に合わないとき：数と、路線の本数を言う', () => {

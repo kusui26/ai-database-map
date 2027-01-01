@@ -22,13 +22,17 @@ const PRESET_OF_VIEW: Readonly<Record<BusView, BusPresetId>> = {
   official: 'districts',
 }
 
-/** まちを聞き返すときの候補：同じ質問を、まちの名前を入れて聞く。 */
-export function askedOfPlaceJa(view: BusView, placeJa: string): string {
-  return busQuestionJa(PRESET_OF_VIEW[view], placeJa)
+/** 聞かれたことの形（まちは決まっていない）。 */
+export type AskedShape = Pick<BusAsk, 'view' | 'query'>
+
+/** まちを聞き返すときの候補：同じ質問（並べ方・日曜の条件も）を、まちの名前を入れて聞く。 */
+export function askedOfPlaceJa(ask: AskedShape, placeJa: string): string {
+  const [id = 'districts'] = answeredBy(ask)
+  return busQuestionJa(id, placeJa)
 }
 
 /** いま答えたものに当たる質問（並べ方・日曜の条件つきの一覧も見分ける）。下書きは、同じ地区の一覧でもある。 */
-export function answeredBy({ view, query }: BusAsk): readonly BusPresetId[] {
+export function answeredBy({ view, query }: AskedShape): readonly BusPresetId[] {
   if (view === 'draft') return ['draft', 'districts']
   if (view !== 'districts') return [PRESET_OF_VIEW[view]]
   if (query.sunday === 'none') return ['noSunday']

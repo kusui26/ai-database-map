@@ -24,17 +24,29 @@ function unlistedDistrict(row: TransitMunicipalityRow, asked: readonly string[])
   ]
 }
 
-/** 地区はあるが、ほかの条件に合わない。時刻表が無くて比べられない地区があれば、そう言う。 */
+/** 路線の名前を並べる（「「湯日線」」「「a」か「b」」）。多ければ、数で言う。 */
+const NAMED_LINES_MAX = 3
+function linesSaidJa(names: readonly string[]): string {
+  return names.length > NAMED_LINES_MAX ? `${names.length} 路線` : eitherJa(names)
+}
+
+/** 条件に合わないことの言い方。時刻表が無くて比べられない所があれば、そこは分けて言う。 */
+function verdictJa(asked: string, words: string, unknownTrips: number, found: NamedOnly): string {
+  const { total, unmatchedLinesJa, unknownLinesJa } = found
+  if (unknownTrips === 0) return `${asked}は、${words}には合いません。`
+  if (total > 1) {
+    return `${asked}に、${words}に合う地区は見つかりませんでした（${unknownTrips} 地区には、本数が分からず、比べられない所があります）。`
+  }
+  return unmatchedLinesJa.length === 0
+    ? `${asked}に来るバスの本数は分からないので、${words}に合うかどうかも分かりません。`
+    : `${asked}の、${linesSaidJa(unmatchedLinesJa)}が来る所は、${words}には合いません。${linesSaidJa(unknownLinesJa)}が来る所は、本数が分からないので比べられません。`
+}
+
+/** 地区はあるが、ほかの条件に合わない。 */
 function unmatchedDistrict({ query, unknownTrips }: ListFacts, found: NamedOnly): string[] {
   const { districts = [], ...rest } = query
-  const [asked, words] = [eitherJa(districts), `条件（${conditionsJa(rest) ?? ''}）`]
-  const verdict =
-    unknownTrips === 0
-      ? `${asked}は、${words}には合いません。`
-      : unknownTrips === found.total
-        ? `${asked}に来るバスの本数は分からないので、${words}に合うかどうかも分かりません。`
-        : `${asked}に、${words}に合う地区は見つかりませんでした（${unknownTrips} 地区は、本数が分からないので比べられません）。`
-  return [verdict, ...found.sentencesJa]
+  const words = `条件（${conditionsJa(rest) ?? ''}）`
+  return [verdictJa(eitherJa(districts), words, unknownTrips, found), ...found.sentencesJa]
 }
 
 /** 路線だけが来る地区が無い（路線が来ないのか、来るが 1 路線だけの所が無いのか）。言えるのは、このまちの中のことだけ。 */

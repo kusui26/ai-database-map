@@ -69,6 +69,9 @@ export type ListFacts = {
 /** 名前だけで引いた地区の、数・住む人・その文。 */
 export type NamedOnly = Pick<ListFacts, 'total' | 'matched'> & {
   readonly sentencesJa: readonly string[]
+  /** そこに来る路線のうち、条件に合わないものと、本数が分からず比べられないもの（文に書く短い名前）。 */
+  readonly unmatchedLinesJa: readonly string[]
+  readonly unknownLinesJa: readonly string[]
 }
 
 /** 住む人の言い方。地区の一部だけを数えていれば「5,562 人のうち 448 人」。 */
@@ -170,9 +173,17 @@ function unknownSentences({ unknownTrips }: ListFacts): string[] {
       ]
 }
 
-/** 何を数えたかの断り（地区の一部だけを数えた地区・本数が分からずに外した地区）。 */
+/** 本数で絞った一覧に、週に何日かだけ来る路線の地区があるときの断り（「5 本以下」に「週 2 日・7 本」が入る）。 */
+function averageSentences({ query, districts }: ListFacts): string[] {
+  const someDays = districts.some(({ weekdayTripsJa }) => /(?:^|／)週/.test(weekdayTripsJa))
+  return query.maxTrips !== undefined && someDays
+    ? ['週に何日かだけ来る路線は、平日 1 日の平均の本数で比べました。']
+    : []
+}
+
+/** 何を数えたかの断り（地区の一部だけを数えた地区・平均で比べた本数・本数が分からずに外した地区）。 */
 export function scopeSentences(facts: ListFacts): string[] {
-  return [...partlySentences(facts), ...unknownSentences(facts)]
+  return [...partlySentences(facts), ...averageSentences(facts), ...unknownSentences(facts)]
 }
 
 /** 地区の数と、そこに住む人（割合の分母は、絞っていなければ人口、絞っていれば 1 路線だけの場所の人）。 */

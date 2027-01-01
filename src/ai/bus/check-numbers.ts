@@ -142,6 +142,8 @@ type AskedNumber = {
   readonly isOwnedByTown: boolean
   /** 同じ文で、まちの名前を言っている。 */
   readonly namesTown: boolean
+  /** 答えの全文。 */
+  readonly answer: string
 }
 
 /** 数のある文と、1 つ前の文の範囲。 */
@@ -201,7 +203,8 @@ const MEASURE_WORDS: Readonly<Record<NonNullable<Measure>, RegExp>> = {
   over75:
     /75 ?歳|高齢|お年寄り|年配|\b75 (?:or|and|years)|(?:aged|over) 75|75\+|elder|senior|older/i,
   flood: /洪水|浸水|水害|flood/i,
-  population: /人口|全体|全員|全部|住民|市民|町民|村民|区民|total|population|altogether/i,
+  population:
+    /人口|全体|全員|全部|住民|(?:市|町|村|区|まち)(?:に住む|に住んでいる|の人)|市民|町民|村民|区民|total|population|altogether/i,
 }
 
 /** 何の数か。言っていなければ、ふつうの人の数（人口に占める割合は、「17,047 人（18%）」のように、言わなくても分かる）。 */
@@ -228,6 +231,15 @@ function saysWholeTown(asked: AskedNumber): boolean {
     (WHOLE_TOWN.test(before) && !PLACE_WORDS.test(before)) ||
     (namesTown && !PLACE_WORDS.test(nearby))
   )
+}
+
+/** 地区の一部の人だけの数を言うときに、答えのどこかに要る言葉。 */
+const PARTLY_WORDS = /人のうち|所の人だけ|一部/
+
+/** 地区の一部だけの数は、そう言っているか。割合は、何に占める割合かを言っているか（日曜の割合は、時刻表のある所の中のもの）。 */
+function basisFits({ answer, nearby }: AskedNumber, { isPartly, baseWords }: KnownNumber): boolean {
+  if (isPartly && !PARTLY_WORDS.test(answer)) return false
+  return baseWords === null || baseWords.test(nearby)
 }
 
 /** まち全体の数のように言っていいのは、人口と、1 路線だけのほかの分け方の数（駅の近くなど・その言葉は `groupFits` が見る）だけ。 */
@@ -285,6 +297,7 @@ const NARROWS: readonly (readonly [Violation['kind'], Narrow])[] = [
   ['year', onlyIf(yearFits)],
   ['measure', onlyIf(measureFits)],
   ['set', onlyIf(setFits)],
+  ['set', onlyIf(basisFits)],
   ['day', keptByDay],
   ['condition', onlyIf(conditionFits)],
   ['group', onlyIf(groupFits)],
@@ -386,6 +399,7 @@ function askedNumber(token: NumberToken, reading: Reading): AskedNumber {
     owner,
     isOwnedByTown: owner !== null && towns.includes(owner),
     namesTown: townNames.some((name) => sentence.includes(name)),
+    answer: text,
     bounds: boundsIn(text, token.start, token.start, tokens),
   }
 }

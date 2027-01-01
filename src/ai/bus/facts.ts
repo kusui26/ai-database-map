@@ -6,7 +6,7 @@
  */
 
 import { districtsInOrder, fewestTripsOf } from '@/domain/transit/district-order'
-import { leaderJa } from '@/domain/transit/district-sentences'
+import { leaderJa, type ToldDistrict } from '@/domain/transit/district-sentences'
 import { onlyLinesJa } from '@/domain/transit/districts'
 import { namedLineJa, shortLineNameJa } from '@/domain/transit/lines'
 import { OFFICIAL_NOTE_JA } from '@/domain/transit/notes'
@@ -28,9 +28,11 @@ export type TownNames = {
   readonly operators: readonly string[]
 }
 
-/** 地区に来る路線の名前と、日曜に来るか（`mixed` は路線によって違う・`unknown` は時刻表が無い）。 */
-export type DistrictService = {
+/** だれの、来る路線の名前と数と、日曜に来るか（`mixed` は路線によって違う・`unknown` は時刻表が無い）。 */
+export type Service = {
+  readonly of: 'district' | 'line' | 'town'
   readonly linesJa: readonly string[]
+  readonly lineCount: number
   readonly sunday: 'comes' | 'none' | 'mixed' | 'unknown'
 }
 
@@ -46,8 +48,13 @@ export type FactLine = {
   readonly group: PeopleGroup | null
   /** 文に出てくるかもしれない、まちの名前の全部（照合が、名前の中の数字や言葉を、値や使わない言葉と取り違えないため）。 */
   readonly names: TownNames | null
-  /** 地区の行なら、来る路線と、日曜に来るか（「その地区に来ない路線」を言っていないかを見る）。まちの本数の行なら、まちの全体で。 */
-  readonly service: DistrictService | null
+  /**
+   * 地区の行なら、来る路線と、日曜に来るか（「その地区に来ない路線」を言っていないかを見る）。路線の行なら、その路線が日曜に来るか。まちの
+   * 本数の行なら、まちの全体で。
+   */
+  readonly service: Service | null
+  /** 地区の一部の人だけを数えた行なら、地区の全部の人（「5,562 人」）。その数は、「5,562 人のうち」と言わせる。 */
+  readonly wholeJa: string | null
   readonly textJa: string
 }
 
@@ -56,7 +63,7 @@ export type PeopleGroup = TransitClassId | 'far' | 'covered'
 
 const general = (textJa: string): FactLine => ({
   ...{ subjectJa: null, townJa: null, nationwide: false, group: null, names: null, service: null },
-  textJa,
+  ...{ wholeJa: null, textJa },
 })
 
 const ofGroup = (group: PeopleGroup, textJa: string): FactLine => ({ ...general(textJa), group })
@@ -118,18 +125,20 @@ function arrivalsJa({ lines }: TransitDistrict): string {
 }
 
 /** 日曜に来るか（路線ごとの日曜の本数から）。 */
-function sundayOf(trips: readonly (number | null)[]): DistrictService['sunday'] {
+function sundayOf(trips: readonly (number | null)[]): Service['sunday'] {
   const known = trips.flatMap((each) => (each === null ? [] : [each > 0]))
   if (known.length < trips.length) return known.includes(true) ? 'mixed' : 'unknown'
   if (known.every((comes) => comes)) return 'comes'
   return known.includes(true) ? 'mixed' : 'none'
 }
 
-/** 地区に来る路線と、日曜に来るか。 */
+/** 地区か路線 1 つの、来る路線と、日曜に来るか。 */
 function serviceOf(
+  of: Service['of'],
   lines: readonly (NamedLine & { readonly trips: { readonly sunday: number | null } })[],
-): DistrictService {
-  return { linesJa: lineNames(lines), sunday: sundayOf(lines.map(({ trips }) => trips.sunday)) }
+): Service {
+  const sunday = sundayOf(lines.map(({ trips }) => trips.sunday))
+  return { of, linesJa: lineNames(lines), lineCount: lines.length, sunday }
 }
 
 function districtFact(district: TransitDistrict): FactLine {
@@ -141,14 +150,42 @@ function districtFact(district: TransitDistrict): FactLine {
     `面積 ${areaKm2} km²`,
     arrivalsJa(district),
   ]
-  return { ...general(parts.join('。')), subjectJa: nameJa, service: serviceOf(lines) }
+  return { ...general(parts.join('。')), subjectJa: nameJa, service: serviceOf('district', lines) }
 }
 
-/** 地区の一覧の、はじめのほうの地区。多ければ途中までだと書く（AI が、一部を全部のように並べないように）。 */
-export function districtFacts(districts: readonly TransitDistrict[]): FactLine[] {
+/**
+ * 条件に合う路線の来る所の人だけを数えた地区（`whole` は、同じ地区の全部）。**地区の全部の行も一緒に渡す**——一部だけを渡すと、AI が
+ * 「中津川に住む人は 448 人」「中津川には日曜に来ない」と、地区の全部のことのように言う。
+ */
+function partlyFacts(district: ToldDistrict, whole: TransitDistrict): FactLine[] {
+  const { nameJa, people, over75, people2050 } = district
+  const wholeJa = peopleJa(whole.people)
+  const parts = [
+    `条件に合う路線の来る所の人は、${wholeJa}のうち ${peopleJa(people)}（75 歳以上 ${over75.peopleJa}・${over75.shareJa}）`,
+    `2050 年の推計 ${peopleJa(people2050)}`,
+    arrivalsJa(district),
+  ]
+  const partly = { ...general(parts.join('。')), subjectJa: nameJa, wholeJa }
+  return [partly, districtFact(whole)]
+}
+
+function factsOfDistrict(district: ToldDistrict, all: readonly TransitDistrict[]): FactLine[] {
+  const whole = all.find(({ nameJa }) => nameJa === district.nameJa)
+  return (district.wholePeople ?? null) === null || whole === undefined
+    ? [districtFact(district)]
+    : partlyFacts(district, whole)
+}
+
+/**
+ * 地区の一覧の、はじめのほうの地区（`all` は、まちの地区の全部）。多ければ途中までだと書く（AI が、一部を全部のように並べないように）。
+ */
+export function districtFacts(
+  districts: readonly ToldDistrict[],
+  all: readonly TransitDistrict[] = districts,
+): FactLine[] {
   const rest = districts.length - FACT_DISTRICTS_MAX
   return [
-    ...districts.slice(0, FACT_DISTRICTS_MAX).map(districtFact),
+    ...districts.slice(0, FACT_DISTRICTS_MAX).flatMap((each) => factsOfDistrict(each, all)),
     ...(rest <= 0
       ? []
       : [
@@ -220,7 +257,8 @@ function tripFacts({ oneLine, zeroReason }: TransitMunicipality): FactLine[] {
   const { timed, noSunday } = trips
   const sunday =
     noSunday.people === 0 ? 'comes' : noSunday.people >= timed.people ? 'none' : 'mixed'
-  return [general(trips.textJa), { ...general(trips.shortJa), service: { linesJa: [], sunday } }]
+  const service: Service = { of: 'town', linesJa: [], lineCount: 0, sunday }
+  return [general(trips.textJa), { ...general(trips.shortJa), service }]
 }
 
 /** まちの内訳・交通カバー率・洪水・本数・来る路線の数。 */
@@ -258,6 +296,7 @@ export function townLineFacts(lines: readonly TransitMunicipality['lines'][numbe
       `${namedLineJa(line)}：この路線だけが来る場所に住む人 ${peopleJa(line.oneLinePeople)}。${line.trips.textJa}`,
     ),
     subjectJa: line.nameJa,
+    service: serviceOf('line', [line]),
   }))
 }
 
@@ -295,7 +334,7 @@ export function lineFacts(line: TransitLine): FactLine[] {
   const name = namedLineJa(line)
   return [
     ...generalFacts(line.summaryJa),
-    general(`${name}の本数：${trips.textJa}`),
+    { ...general(`${name}の本数：${trips.textJa}`), service: serviceOf('line', [line]) },
     ...(hoursJa === null ? [] : [general(`${name}の、始発から終発まで：${hoursJa}`)]),
     general(`${name}の根拠：${basisJa}${noteJa === null ? '' : `（${noteJa}）`}`),
     general(`${name}が通るまち：${municipalities.map(({ labelJa }) => labelJa).join('・')}`),
@@ -305,8 +344,8 @@ export function lineFacts(line: TransitLine): FactLine[] {
         `この路線だけが来る場所に住む人 ${peopleJa(people)}（うち 75 歳以上 ${over75.shareJa}）`,
       ),
       subjectJa: nameJa,
-      // 日曜に来るかは、路線の全体ではなく、この地区のことなので言えない
-      service: { linesJa: lineNames([line]), sunday: 'unknown' as const },
+      // 日曜に来るかは、路線の全体ではなく、この地区のことなので言えない。ほかの路線が来る所もあるかもしれない（路線の数は 1 と言えない）
+      service: { ...serviceOf('district', [line]), lineCount: 0, sunday: 'unknown' as const },
     })),
   ]
 }

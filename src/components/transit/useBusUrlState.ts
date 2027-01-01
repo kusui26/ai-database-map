@@ -21,6 +21,18 @@ const municipalityParser = createParser({
   serialize: (value: string) => value,
 }).withOptions({ history: 'push' })
 
+const MUNICIPALITY_PARAM = 'm'
+
+/**
+ * いまの URL で開いているまち（全国なら null・バスの画面でなければ undefined）。**部品の持つ値ではなく、URL を読む**——携帯でチャットを閉じた
+ * あとに届いた答えは、もう描き直されない部品の古い値と比べて、移った先から引き戻した。
+ */
+export function openTownInUrl(): string | null | undefined {
+  if (window.location.pathname !== BUS_PATH) return undefined
+  const code = new URLSearchParams(window.location.search).get(MUNICIPALITY_PARAM)
+  return code !== null && MUNICIPALITY_CODE_PATTERN.test(code) ? code : null
+}
+
 export type BusUrlState = {
   /** バスの画面を開いているか。 */
   readonly active: boolean
@@ -33,7 +45,7 @@ export type BusUrlState = {
 
 export function useBusUrlState(): BusUrlState {
   const active = usePathname() === BUS_PATH
-  const [code, setCode] = useQueryState('m', municipalityParser)
+  const [code, setCode] = useQueryState(MUNICIPALITY_PARAM, municipalityParser)
   // 開いているまちをもう一度選んでも、何も書かない（同じ URL の履歴を積まない・`map/selection.ts` と同じ考え）。
   const openMunicipality = useCallback(
     (next: string, history: HistoryOptions = 'push') => {

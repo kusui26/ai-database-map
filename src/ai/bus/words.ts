@@ -24,12 +24,23 @@ function isDisclaimed(sentence: string): boolean {
 
 type Rule = {
   readonly pattern: RegExp
-  /** 使ってよい文か（断りの文など）。いつも使わない言葉なら、いつも false。 */
-  readonly isAllowed: (sentence: string) => boolean
+  /** 使ってよい文か（断りの文など）。いつも使わない言葉なら、いつも false。`question` は、答えている質問。 */
+  readonly isAllowed: (sentence: string, question: string) => boolean
 }
 
 const always = (pattern: RegExp): Rule => ({ pattern, isAllowed: () => false })
 const claimed = (pattern: RegExp): Rule => ({ pattern, isAllowed: isDisclaimed })
+
+/** 廃止の話（1 本も来なくなった人の値〔「来なくなった」〕は違う）。 */
+const ABOLISHED = /廃止|減便|廃線|打ち切|無くな|(?<!来)なくな|消滅/
+/** 「無くなったら」「廃止になった場合」という仮定。 */
+const IF_ABOLISHED =
+  /(?:(?:無|な)くな|(?:廃止|減便)(?:に|と)?(?:な|され)?)(?:った場合|ったら|ったとき|ったとしたら|っても|ると|れば|た場合|たら|の場合)/g
+
+/** 「足摺線が無くなったら何人？」と聞かれて、「無くなった場合、…」と答えている（予定の話ではない）。 */
+function isHypothetical(sentence: string, question: string): boolean {
+  return ABOLISHED.test(question) && !ABOLISHED.test(sentence.replace(IF_ABOLISHED, ''))
+}
 
 /** 国の「交通空白」に入る・入らないは、どちらも言えない（国の一覧表に、地区の名前が無い）。 */
 const GAP_UNKNOWN = /(?:分か|わか)(?:りません|らない)|とは(?:限りません|違|ちが|別)/
@@ -58,7 +69,10 @@ const RULES: readonly Rule[] = [
   always(
     /(?:廃止|減便|廃線|打ち切|運休|無くな|なくな)[^。]{0,14}(?:予定|計画|見込み|見通し|話|動き|心配|おそれ|恐れ|可能性|こと)(?:は|も|が)(?:、|いまのところ|今のところ|当面)*(?:ありません|無い|ない|低い)/,
   ),
-  claimed(/廃止|減便|廃線|打ち切|無くな|(?<!来)なくな|消滅/),
+  {
+    pattern: ABOLISHED,
+    isAllowed: (sentence, question) => isDisclaimed(sentence) || isHypothetical(sentence, question),
+  },
   claimed(/\b(?:abolish|discontinu|cancel(?:l?ed)?|cut back|shut down)\w*/i),
   always(/(?:残す|やめる|減らす|増やす|見直す|統合する)べき|(?:廃止|減便)した(?:ほう|方)が/),
   // ある地区が国の「交通空白」だ・ではない、と言う
@@ -91,12 +105,12 @@ export function sentencesOf(text: string): string[] {
     .filter((sentence) => sentence !== '')
 }
 
-/** 使わない言葉（出てくる順）。無ければ空。 */
-export function bannedWordsIn(text: string): string[] {
+/** 使わない言葉（出てくる順）。無ければ空。`question` は、答えている質問（聞かれた仮定は、答えでも言ってよい）。 */
+export function bannedWordsIn(text: string, question = ''): string[] {
   return sentencesOf(text).flatMap((sentence) =>
     RULES.flatMap(({ pattern, isAllowed }) => {
       const found = pattern.exec(sentence)
-      return found === null || isAllowed(sentence) ? [] : [found[0]]
+      return found === null || isAllowed(sentence, question) ? [] : [found[0]]
     }),
   )
 }

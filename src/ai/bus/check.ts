@@ -51,11 +51,14 @@ const GLITCH =
   /をの(?!り)|をが|がを|[きりいた]にが(?=[いも一-龠])|はを(?!り)|のの|をを|がが(?=[一-龠])|つに分か(?:り|っ)/
 
 /** 書き損じと、使わない言葉。名前の中の言葉（「しののめ号」「廃止代替路線」）は、渡した名前なので見ない。 */
-function wordingViolations({ answer, facts, language }: CheckInput): Violation[] {
+function wordingViolations({ answer, question, facts, language }: CheckInput): Violation[] {
   const text = withoutNames(plainText(answer), givenNames(facts))
   const glitch = language === 'ja' ? GLITCH.exec(text) : null
   return [
-    ...bannedWordsIn(text).map((detail): Violation => ({ kind: 'word', detail })),
+    ...bannedWordsIn(text, plainText(question)).map((detail): Violation => ({
+      kind: 'word',
+      detail,
+    })),
     ...(glitch === null ? [] : [{ kind: 'glitch', detail: glitch[0] } as const]),
   ]
 }

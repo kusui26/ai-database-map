@@ -105,28 +105,28 @@ function focusedDistrict(list: TransitDistrictList, { districts }: DistrictQuery
   return districts?.length === 1 && only !== undefined && others.length === 0 ? only.nameJa : null
 }
 
-function listFacts(list: TransitDistrictList): FactLine[] {
+function listFacts(list: TransitDistrictList, { municipality }: Town): FactLine[] {
   const { order, districts } = list
   return [
     ...generalFacts(list.summaryJa),
     // 絞った地区の中での「いちばん」（名前で聞かれた地区の文には入っていないが、AI が言うことがある）
     ...generalFacts(districts.length > 1 ? [leaderJa(order, districts)] : []),
-    ...districtFacts(list.districts),
+    ...districtFacts(list.districts, municipality.districts),
   ]
 }
 
 /** 地区の一覧の見せ方。`sentencesJa` は、一覧に付いた文のうち、聞かれたことに合うもの。 */
 function listShown(
-  { row }: Town,
+  town: Town,
   query: DistrictQuery,
   sentencesOf: (list: TransitDistrictList) => readonly string[],
   draft = false,
 ): Shown {
-  const list = districtListOf(row, query)
+  const list = districtListOf(town.row, query)
   const sentencesJa = sentencesOf(list)
   return {
     sentencesJa,
-    facts: [...listFacts(list), ...generalFacts(sentencesJa)],
+    facts: [...listFacts(list, town), ...generalFacts(sentencesJa)],
     panel: list.districts.length === 0 ? null : districtsPanel(list, query, draft),
     districtJa: focusedDistrict(list, query),
   }
@@ -262,13 +262,13 @@ export async function answerAt(
     case 'town':
       return answerForTown(place.town, withDistrict(ask, place.town, place.districtJa), asker)
     case 'area':
-      return areaAnswer(place.area, ask.view, await municipalityRows())
+      return areaAnswer(place.area, ask, await municipalityRows())
     case 'many':
-      return manyAnswer(askedJa, place.rows, ask.view)
+      return manyAnswer(askedJa, place.rows, ask)
     case 'several':
-      return severalAnswer(place.rows, ask.view)
+      return severalAnswer(place.rows, ask)
     case 'near':
-      return nearAnswer(askedJa, place.rows, ask.view)
+      return nearAnswer(askedJa, place.rows, ask)
     case 'nation':
       return nationAnswer(ask.view, asker)
     case 'none':

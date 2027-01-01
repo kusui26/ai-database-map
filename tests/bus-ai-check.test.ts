@@ -149,6 +149,10 @@ describe('正しい答えは通す', () => {
     ['地区の本数', '中浜では、平日は片道 9 本、日曜は 8 本のバスが来ます。'],
     ['まち全体と地区', 'グリーンハイツなど 3 地区に、合わせて 1,303 人が住んでいます。'],
     ['年を先に言う', '2050 年には 652 人になる推計です。'],
+    [
+      'まちの人口と並べる',
+      '土佐清水市に住む 10,962 人のうち、1,303 人が、バスが 1 路線だけの場所に住んでいます。',
+    ],
     ['ほかの年', '2040 年の推計は 912 人です。'],
     ['75 歳以上', '75 歳以上は 400 人（31%）です。'],
     ['丸めた数（約）', '約 1,300 人が住んでいます。'],
@@ -421,6 +425,21 @@ describe('使わない言葉', () => {
     'Routes are counted differently depending on the company.',
   ])('通す：%s', (sentence) => {
     expect(bannedWordsIn(sentence)).toEqual([])
+  })
+
+  it('「無くなったら？」と聞かれたら、「無くなった場合」と答えてよい。予定のように言えば止める', () => {
+    const question = '足摺線が無くなったら何人？'
+    for (const answer of [
+      '足摺線が無くなった場合、1,052 人が住む場所に、歩いて行けるバスが来なくなります。',
+      '足摺線が無くなると、歩いて行けるバスが来なくなる場所です。',
+      '足摺線が廃止になった場合の数です。',
+    ]) {
+      expect(bannedWordsIn(answer, question), answer).toEqual([])
+      // 聞かれていないのに、廃止の話を始めない
+      expect(bannedWordsIn(answer), answer).not.toEqual([])
+    }
+    expect(bannedWordsIn('足摺線は無くなります。', question)).toEqual(['無くな'])
+    expect(bannedWordsIn('足摺線が無くなる予定はありません。', question)).not.toEqual([])
   })
 
   it('断りは、同じ文の中だけに効く', () => {

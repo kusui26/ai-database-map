@@ -54,6 +54,10 @@ export type KnownNumber = {
   readonly bounds: readonly string[]
   /** 同じものの、年ごとの値の組（同じ行か、続いた「2030 年：…」の行）。 */
   readonly series: number
+  /** 地区の一部の人だけの数（「地区の 5,562 人のうち 448 人」の 448）。 */
+  readonly isPartly: boolean
+  /** 曜日の割合なら、何に占める割合かを言うのに要る言葉（「日曜に来ない所に住む人は 34%」は、時刻表のある所の中の割合）。 */
+  readonly baseWords: RegExp | null
 }
 
 const MEASURES: Readonly<Record<string, Measure>> = { 洪水: 'flood', 人口: 'population' }
@@ -116,6 +120,23 @@ function ownerInLine(
     : ownerOf(token, line, districts)
 }
 
+/** 地区の一部の人だけの数か：一部だけの行の数（地区の全部の人の数を除く）か、「5,562 人のうち 448 人」の 448。 */
+function isPartlyIn({ wholeJa }: FactLine, { raw }: NumberToken, before: string): boolean {
+  if (/人のうち\s*$/.test(before)) return true
+  return wholeJa !== null && plainText(wholeJa) !== raw.trim()
+}
+
+/** 「日曜に 1 本も来ない所に住む人は 34%」の、分母の言葉（ほかの数なら null）。 */
+function baseWordsOf(
+  line: string,
+  token: NumberToken,
+  tokens: readonly NumberToken[],
+): RegExp | null {
+  const isOfWeekend = daysIn(phraseBefore(line, token, tokens)).some((day) => day !== 'weekday')
+  if (token.unit !== 'percent' || !isOfWeekend) return null
+  return line.includes('時刻表のある') ? /時刻表/ : /1 ?路線|一路線|時刻表/
+}
+
 /** 値の行の数の曜日：すぐ前の言葉に無ければ、その文のはじめから見る（「条件（日曜に来ない）に合う地区に 5,022 人」）。 */
 function knownDays(line: string, token: NumberToken, tokens: readonly NumberToken[]): Day[] {
   const near = daysIn(phraseBefore(line, token, tokens))
@@ -145,6 +166,8 @@ function numbersOfFact(
       measure: measureBefore(before),
       days: knownDays(text, token, tokens),
       bounds: boundsIn(text, token.start, sentenceEnd(text, token.start), tokens),
+      isPartly: isPartlyIn(fact, token, before),
+      baseWords: fact.nationwide ? null : baseWordsOf(text, token, tokens),
     }
   })
 }

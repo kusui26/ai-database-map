@@ -1024,9 +1024,35 @@ def leave_while_waiting(browser: Browser) -> None:
         context.close()
 
 
+def close_while_waiting(browser: Browser) -> None:
+    """携帯で、答えを待つあいだにチャットを閉じ、別のまちへ移る（閉じたチャットに届いた答えが、移った先から引き戻さない）。"""
+    done = stream({"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "横浜市港北区では…"}, {"type": "text-end", "id": "a"}, opening(KOHOKU), {"type": "data-origin", "id": "origin", "data": "ai"})
+    for name, moves, goal in (("携帯：チャットを閉じて別のまちへ移ったら、あとから届いた答えで引き戻さない", True, TOSA), ("携帯：チャットを閉じただけなら、聞いたまちが開く", False, KOHOKU)):
+        context, page, errors = open_context(browser, PHONE, phone=True)
+        open_town(page, SHIMADA)
+        page.get_by_role("button", name=CHAT).click()
+        chat_of(page).locator(BUS_FIRST).wait_for(timeout=WAIT_MS)
+        page.evaluate(SLOW_ANSWER, ['data: {"type": "start"}\n\n', done.replace('data: {"type": "start"}\n\n', ""), 6_000])
+        box = chat_of(page).get_by_label("チャット入力")
+        box.fill("横浜市港北区はどう？")
+        box.press("Enter")
+        chat_of(page).get_by_role("button", name="チャットを閉じる").click()
+        wait_until(page, lambda: page.get_by_label("チャット入力").count() == 0, 3)
+        if moves:
+            header = page.get_by_placeholder(HEADER_SEARCH)
+            header.fill("土佐清水市")
+            page.get_by_role("option").filter(has_text="土佐清水市").first.click()
+            wait_until(page, lambda: params(page) == {"m": TOSA}, 3)
+        page.wait_for_timeout(7_000)
+        check(name, params(page) == {"m": goal}, page.url)
+        check("画面のエラーなし", errors == [], str(errors[:3]))
+        context.close()
+
+
 def chat_slowly(browser: Browser) -> None:
     print("== チャット（答えが少しずつ届くとき）")
     leave_while_waiting(browser)
+    close_while_waiting(browser)
     for name, back in (("2 つのまちを比べる答えは、あとのまちを開き、積む履歴は 1 つ", False), ("答えの途中で「戻る」を押したら、そのあと届いた操作で、戻った先を上書きしない", True)):
         context, page, errors = open_context(browser, WIDE)
         page.goto(f"{BASE}/bus")

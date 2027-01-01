@@ -27,20 +27,20 @@ export function lineNamed(line: Pick<Line, 'operator' | 'name'>, part: string): 
   return named(`${line.operator}${line.name}`, part)
 }
 
-/**
- * 地区の名前の一部が当たるか。住所を探すときと同じそろえ方をする——データの名前は「豊島五丁目」「大字中浜」で、聞く人は「豊島５丁目」
- * 「中浜」と書く。
- */
-export function districtNamed(nameJa: string, part: string): boolean {
-  const key = townKey(part)
-  return key !== '' && townKey(nameJa).includes(key)
-}
-
 /** 地区の名前そのものか（丁目は省いてもよい：「豊島」と「豊島五丁目」）。 */
 const BLOCK_ENDING = /[一二三四五六七八九十]+丁目$/
 export function isDistrictName(nameJa: string, asked: string): boolean {
   const [name, key] = [townKey(nameJa), townKey(asked)]
   return name === key || name.replace(BLOCK_ENDING, '') === key
+}
+
+/**
+ * 地区の名前の一部が当たるか。住所を探すときと同じそろえ方をする——データの名前は「豊島五丁目」「大字中浜」で、聞く人は「豊島５丁目」
+ * 「中浜」と書く。**1 字の言葉は、その名前の地区だけ**（「山のほう」を、切山のことにしない）。
+ */
+export function districtNamed(nameJa: string, part: string): boolean {
+  const key = townKey(part)
+  return key.length > 1 ? townKey(nameJa).includes(key) : isDistrictName(nameJa, part)
 }
 
 /** 本数か日曜で絞っているか（時刻表が要る）。 */

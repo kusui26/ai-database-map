@@ -14,6 +14,7 @@ import { askedPlaceOf, type Town, townAt } from './asked-place'
 import { townEn } from './english'
 import { lineFacts, namesOfTown, townLineFacts, withNames } from './facts'
 import {
+  LIST_SHAPE,
   manyAnswer,
   nearAnswer,
   notFoundAnswer,
@@ -192,11 +193,11 @@ export async function answerBusLine(
     case 'area':
       return lineInArea(lineJa, place.area, asker)
     case 'many':
-      return manyAnswer(placeJa ?? '', place.rows, 'districts')
+      return manyAnswer(placeJa ?? '', place.rows, LIST_SHAPE)
     case 'several':
-      return severalAnswer(place.rows, 'districts')
+      return severalAnswer(place.rows, LIST_SHAPE)
     case 'near':
-      return nearAnswer(placeJa ?? '', place.rows, 'districts')
+      return nearAnswer(placeJa ?? '', place.rows, LIST_SHAPE)
     case 'none':
       return notFoundAnswer(placeJa ?? '')
     case 'nation':

@@ -385,6 +385,16 @@ describe('だれの・何の数か（数は合っていても、言っている�
     expect(kinds(answer, { facts, question: '平日 5 本以下の地区は？' })).toEqual([])
   })
 
+  it('日曜に来ない所の割合は、何に占める割合かと一緒に言う（時刻表のある所の中の割合を、まちの割合にしない）', () => {
+    const facts = ofTown(
+      '島田市',
+      generalFacts(['日曜に 1 本も来ない所に住む人が 34%（時刻表のある所）。']),
+    )
+    const said = (text: string) => kinds(text, { facts })
+    expect(said('島田市では、日曜に 1 本も来ない所に住む人が 34% います。')).toEqual(['set'])
+    expect(said('時刻表のある所では、日曜に 1 本も来ない所に住む人が 34% です。')).toEqual([])
+  })
+
   it('会社ごとに分けた人の数は、その会社の名前と一緒に言う', () => {
     const facts = ofTown(
       TOWN.nameJa,
@@ -576,6 +586,27 @@ describe('日曜に来るか', () => {
     expect(kinds(comes, { facts: partly })).toEqual(['service'])
     expect(kinds(none, { facts: partly })).toEqual(['service'])
     expect(kinds('日曜も来ますが、来ない所もあります。', { facts: partly })).toEqual([])
+  })
+
+  it('場所によって日曜の来方が違う地区では、どちらも言い切れない', () => {
+    expect(kinds('足摺岬には、日曜にバスが来ません。')).toEqual(['service'])
+    expect(kinds('足摺岬は、日曜も来ます。')).toEqual(['service'])
+  })
+
+  it('路線を主語にした文も見る（土日は来ない路線を「日曜も来ます」と言わない）', () => {
+    expect(kinds('山手循環は、日曜も来ます。')).toEqual(['service'])
+    expect(kinds('山手循環は、日曜には来ません。')).toEqual([])
+    expect(kinds('足摺線は、日曜に来ません。')).toEqual(['service'])
+    expect(kinds('足摺線は、日曜も来ます。')).toEqual([])
+    // 時刻表の無い路線は、どちらとも言えないので止めない（数は無いので、言えば別の照合で止まる）
+    expect(kinds('西回りは、日曜も来ます。')).toEqual([])
+  })
+
+  it('場所によって違う路線が来る地区を、1 つの路線だけが来ると言わない', () => {
+    expect(kinds('足摺岬に来るのは、足摺線だけです。')).toEqual(['line'])
+    expect(kinds('足摺岬に来るのは、場所によって、足摺線か山手循環だけです。')).toEqual([])
+    expect(kinds('足摺岬に来るのは、足摺線と山手循環だけです。')).toEqual([])
+    expect(kinds('中浜に来るのは、足摺線だけです。')).toEqual([])
   })
 
   it('場所によって違う地区・時刻表の無い地区・一部の所の話は、止めない', () => {

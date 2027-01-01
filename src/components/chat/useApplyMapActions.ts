@@ -32,7 +32,7 @@ import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useHazardUrlState } from '@/components/map/useHazardUrlState'
 import { useColoringUrlState } from '@/components/map/useColoringUrlState'
 import { useMapUrlState } from '@/components/map/useMapUrlState'
-import { useBusUrlState } from '@/components/transit/useBusUrlState'
+import { openTownInUrl, useBusUrlState } from '@/components/transit/useBusUrlState'
 import { useChatStore } from '@/stores/chatStore'
 import { useMapStore } from '@/stores/mapStore'
 import { type AnswerHistory } from './answerHistory'
@@ -81,7 +81,7 @@ export function useApplyMapActions(): MapActionsApplier {
   const setMarkedPoint = useMapStore((state) => state.setMarkedPoint)
   const setHighlightedPoints = useMapStore((state) => state.setHighlightedPoints)
   const requestFlyTo = useMapStore((state) => state.requestFlyTo)
-  const { active: busOpen, code: busCode, openMunicipality } = useBusUrlState()
+  const { openMunicipality } = useBusUrlState()
   const requestTransitFocus = useMapStore((state) => state.requestTransitFocus)
 
   return useCallback(
@@ -116,14 +116,16 @@ export function useApplyMapActions(): MapActionsApplier {
           case 'highlightPoints':
             setHighlightedPoints(action.points)
             break
-          case 'showMunicipality':
-            if (history === null || !busOpen) break
-            if (!answerTown.mayOpen(busCode, action.code)) break
+          case 'showMunicipality': {
+            const openTown = openTownInUrl()
+            if (history === null || openTown === undefined) break
+            if (!answerTown.mayOpen(openTown, action.code)) break
             openMunicipality(action.code, history)
             if (action.districtJa !== null) {
               requestTransitFocus({ code: action.code, districtJa: action.districtJa })
             }
             break
+          }
           case 'colorStations':
             if (history === null) break
             setColoring(coloringOfAction(action), history)
@@ -155,8 +157,6 @@ export function useApplyMapActions(): MapActionsApplier {
       setMarkedPoint,
       setHighlightedPoints,
       requestFlyTo,
-      busOpen,
-      busCode,
       openMunicipality,
       requestTransitFocus,
     ],

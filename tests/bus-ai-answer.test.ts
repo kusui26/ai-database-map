@@ -165,6 +165,24 @@ describe('どのまちのことか', () => {
     expect(textOf(answer)).toContain('まちどうしの順位は')
   })
 
+  it('市や県で、条件や並べ方をつけて聞かれたら、合計だけを答えない（絞る前の数だと言い、同じ質問で区を選ばせる）', async () => {
+    const sunday = await presetAnswer(busQuestionJa('noSunday', '静岡市'), NATION)
+    expect(sunday?.sentencesJa).toEqual([
+      '条件（日曜に 1 本も来ない）に合う地区は、区ごとに見られます（3 の区）。どの区を見ますか？',
+      '静岡市の全体では、駅まで 1km より遠く、歩いて行けるバスが 1 路線だけの場所に 300 人が住んでいます（人口の 1% 未満）。これは、条件で絞る前の数です。',
+    ])
+    expect(sunday?.effect.suggestionsJa[0]).toBe('静岡市葵区で、日曜に 1 本も来ない地区は？')
+    const older = await presetAnswer(busQuestionJa('over75', '静岡市'), NATION)
+    expect(older?.sentencesJa[0]).toContain('地区の一覧（75 歳以上の割合の高い順）は、区ごとに')
+    expect(older && textOf(older)).not.toContain('絞る前の数')
+    expect(older?.effect.suggestionsJa[0]).toBe(busQuestionJa('over75', '静岡市葵区'))
+    // 何もつけずに聞かれたら、合計が先
+    const plain = await presetAnswer(busQuestionJa('districts', '静岡市'), NATION)
+    expect(plain?.sentencesJa[0]).toContain('静岡市の全体では、')
+    const draft = await presetAnswer(busQuestionJa('draft', '静岡市'), NATION)
+    expect(draft && textOf(draft)).toContain('候補の一覧は、区ごとに見られます')
+  })
+
   it('政令指定都市のある都道府県では、「58 の市区町村」のように、区まで数えた数を市区町村の数と言わない', async () => {
     const shizuoka = textOf(await answerBus(ask({ placeJa: '静岡県' }), NATION))
     expect(shizuoka).toContain('（政令指定都市は区ごとで、5 に分けています）')
@@ -193,6 +211,12 @@ describe('どのまちのことか', () => {
       const answer = await answerBus(ask({ query: { districts: [name] } }), OPEN)
       expect(answer.effect.districtJa, name).toBe('中浜')
     }
+    // 「浜のほう」の「浜」は、地区の名前ではない（中浜のことにしない）
+    const shore = await answerBus(ask({ query: { districts: ['浜のほう'] } }), OPEN)
+    expect(shore.effect.districtJa).toBeNull()
+    expect(
+      await presetAnswer('土佐清水市の浜のほうで、バスが 1 路線だけの地区は？', OPEN),
+    ).toBeNull()
     const missing = await answerBus(ask({ query: { districts: ['大浜のほう'] } }), OPEN)
     expect(textOf(missing)).toContain('「大浜のほう」は、')
   })
@@ -682,9 +706,10 @@ describe('AI が止まっているとき', () => {
     expect(textOf(answer)).toContain('代わりに、「東町」について、データから答えます。')
     expect(textOf(answer)).toContain('東町では、')
     expect(answer.effect).toMatchObject({ code: '22209', districtJa: '東町' })
-    // よその同じ名前のまち（埼玉県小川町）へ行かない
+    // よその同じ名前のまち（埼玉県小川町）へ行かない。まち全体のこととも言わない
     const ogawa = await fallbackAnswer('小川町のバスは少ない？', SHIMADA, true)
     expect(ogawa.effect).toMatchObject({ code: '22209', districtJa: '小川町' })
+    expect(textOf(ogawa)).toContain('代わりに、「小川町」について、データから答えます。')
   })
 
   it('まちを 2 つ聞かれたら、1 つだけを黙って答えず、1 つずつ聞いてもらう', async () => {
@@ -709,6 +734,47 @@ describe('AI に渡す値', () => {
       checkAnswer({ answer, question: '', facts, language: 'ja' }).map(({ kind }) => kind)
     expect(said('この中でいちばん多い地区は、中浜の 369 人です。')).toEqual([])
     expect(said('この中でいちばん多い地区は、松尾の 232 人です。')).toEqual(['leader'])
+  })
+})
+
+describe('地区の一部の人だけを数えた地区', () => {
+  const mixed = { code: '39212', name: '大月町', label: '高知県大月町' }
+  const open = { openCode: '39212', onBusScreen: true }
+
+  beforeEach(() => {
+    TOWNS.set(
+      '39212',
+      townRow({
+        ...mixed,
+        districts: [
+          townDistrict({ district: '中津川', lineId: KUBOTSU.id, people: 448, sunday: 0 }),
+          townDistrict({ district: '中津川', people: 5_114 }),
+          townDistrict({ district: '中浜', lineId: KUBOTSU.id, people: 100, sunday: 0 }),
+        ],
+      }),
+    )
+  })
+
+  it('AI には、一部の人の数と、地区の全部の両方を渡す', async () => {
+    const { facts } = await answerBus(ask({ query: { sunday: 'none' } }), open)
+    const rows = facts.filter(({ subjectJa }) => subjectJa === '中津川')
+    expect(rows.map(({ textJa }) => textJa.split('（')[0])).toEqual([
+      '条件に合う路線の来る所の人は、5,562 人のうち 448 人',
+      '住んでいる人 5,562 人',
+    ])
+  })
+
+  it('一部の人の数を、地区の全部の人のように言えば止める', async () => {
+    const question = '日曜に 1 本も来ない地区は？'
+    const { facts } = await answerBus(ask({ query: { sunday: 'none' } }), open)
+    const said = (answer: string) =>
+      checkAnswer({ answer, question, facts, language: 'ja' }).map(({ kind }) => kind)
+    expect(said('中津川に住んでいる人は 448 人です。')).toEqual(['set'])
+    expect(said('中津川には、日曜にバスが来ません。')).toEqual(['service'])
+    expect(said('中津川に来るのは、窪津線だけです。')).toEqual(['line'])
+    expect(said('中津川では、5,562 人のうち 448 人の所に、日曜のバスが来ません。')).toEqual([])
+    expect(said('中津川に住んでいる人は 5,562 人です。')).toEqual([])
+    expect(said('中浜に住んでいる人は 100 人です。')).toEqual([])
   })
 })
 

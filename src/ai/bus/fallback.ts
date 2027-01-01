@@ -51,7 +51,9 @@ function districtsSaid(text: string, place: AskedPlace, names: readonly string[]
 
 function understoodOf(text: string, place: AskedPlace, names: readonly string[]): Understood {
   if (place.kind !== 'town') return { query: {}, nextJa: '' }
-  const districts = districtsSaid(text, place, names)
+  // よそのまちと同じ名前の地区（福山市の「田尻町」）は、まちの名前を探すときに見つかっている
+  const districts =
+    place.districtJa === null ? districtsSaid(text, place, names) : [place.districtJa]
   if (districts.length > 0) {
     const named = districts.map((each) => `「${each}」`).join('と')
     return { query: { districts }, nextJa: `代わりに、${named}について、データから答えます。` }
@@ -85,7 +87,7 @@ async function withoutPlace(lead: Lead): Promise<BusAnswer> {
 function oneByOne(lead: Lead, names: readonly string[], view: BusView): BusAnswer {
   return plainAnswer(
     [lead.ja, 'まちを 1 つずつなら、AI を使わずにすぐ出せます。'],
-    names.map((name) => askedOfPlaceJa(view, name)),
+    names.map((name) => askedOfPlaceJa({ view, query: {} }, name)),
     `${lead.en} ${WHICH_PLACE_EN}`,
   )
 }

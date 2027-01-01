@@ -210,6 +210,11 @@ describe('まちを開いているとき', () => {
     expect(asked('中河', SHIMADA)).toBe('1 つ：静岡県島田市＋中河')
   })
 
+  it('1 字の言葉（山・東）は、その名前の地区があるときだけ、地区のこと', () => {
+    expect(asked('東', SHIMADA)).not.toContain('島田市＋東')
+    expect(asked('上', openTown('静岡県島田市', ['上', '上町']))).toBe('1 つ：静岡県島田市＋上')
+  })
+
   it('そのまち自身の名前・「このまち」は、そのまちの全体', () => {
     const fuchu = openTown('広島県府中市', ['府中町'])
     for (const name of ['府中市', '府中', '広島県府中市', 'このまち', 'この市', 'ここ']) {

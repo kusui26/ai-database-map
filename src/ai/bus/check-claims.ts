@@ -4,16 +4,16 @@
  * 数字がすべて合っていても、言っていることが誤りのことがある：
  *
  * - **増える・減るの向き**：「3,073 人から 1,416 人に増える」・「2050 年には 1,416 人に増える」
- * - **その地区に来ない路線**：「中浜に来るのは窪津線」（来るのは足摺線）
  * - **いちばんの地区**：いちばん人の多いグリーンハイツを差し置いて、「いちばん多いのは中浜」
- * - **日曜に来る・来ない**：日曜に 8 本来る中浜を「日曜に来ません」
+ * - どの路線が来るか・日曜に来るかは、`check-service.ts`
  *
  * 日本語の文だけを見る（英語の答えは、向きだけ）。言い方が決まらず、はっきり逆だと言えないものは止めない。
  */
 
-import { type DistrictService, type FactLine } from './facts'
+import { serviceViolations } from './check-service'
+import { type FactLine } from './facts'
 import { type KnownNumber, knownNumbers } from './known-numbers'
-import { type Named, namedIn, numberedNames, townsIn, withoutNames, withoutOwnTown } from './names'
+import { namedIn, numberedNames, withoutNames, withoutOwnTown } from './names'
 import { yearBefore } from './number-words'
 import { numbersIn, type NumberToken, plainText } from './text-numbers'
 import { type CheckInput, type Violation } from './violation'
@@ -136,115 +136,6 @@ function singleTrendViolations(
   })
 }
 
-// --- 地区と路線の組 ----------------------------------------------------------------------------
-
-/** 地区 → 来る路線と、日曜に来るか（値の行から）。同じ地区の行が 2 つ以上あれば、路線は合わせる。 */
-type Services = ReadonlyMap<string, DistrictService>
-
-function servicesIn(facts: readonly FactLine[]): Services {
-  return facts.reduce<Map<string, DistrictService>>((found, { subjectJa, service }) => {
-    if (subjectJa === null || service === null) return found
-    const name = plainText(subjectJa)
-    const before = found.get(name)
-    const linesJa = [...(before?.linesJa ?? []), ...service.linesJa.map(plainText)]
-    return found.set(name, { linesJa, sunday: before?.sunday ?? service.sunday })
-  }, new Map())
-}
-
-/** 路線の名前のあとで、その路線のことを打ち消している（「足摺線は来ません」「窪津線以外」）。 */
-const DENIED =
-  /^[」』]?(?:は|が|も)?[^。、]{0,6}(?:来ない|来ません|通らない|通りません|ではな|以外)/
-
-type Pair = { readonly district: string; readonly line: string }
-
-/**
- * 文の中で、地区と一緒に言っている路線：地区のあと、次の地区までに出てくる路線。どの地区のあとにも無ければ、文のはじめの 1 路線を、全部の
- * 地区に付ける（「足摺線だけが来るのは、中浜と松尾です」）。
- */
-function pairsIn(named: readonly Named[]): Pair[] {
-  const following = named.flatMap(({ kind, nameJa }, index) => {
-    const district = named.slice(0, index).findLast((each) => each.kind === 'district')
-    return kind === 'line' && district !== undefined
-      ? [{ district: district.nameJa, line: nameJa }]
-      : []
-  })
-  if (following.length > 0) return following
-  const [line, ...others] = new Set(
-    named.filter((each) => each.kind === 'line').map((each) => each.nameJa),
-  )
-  if (line === undefined || others.length > 0) return []
-  return named
-    .filter(({ kind }) => kind === 'district')
-    .map(({ nameJa }) => ({ district: nameJa, line }))
-}
-
-function lineViolations(
-  sentence: string,
-  facts: readonly FactLine[],
-  services: Services,
-): Violation[] {
-  const named = namedIn(sentence, facts).filter(
-    ({ kind, end }) => kind === 'district' || !DENIED.test(sentence.slice(end)),
-  )
-  return pairsIn(named)
-    .filter(({ district, line }) => services.get(district)?.linesJa.includes(line) === false)
-    .map(({ district, line }) => ({ kind: 'line', detail: `${district}に来る「${line}」` }))
-}
-
-// --- 日曜に来る・来ない --------------------------------------------------------------------------
-
-const NO_SUNDAY =
-  /日曜日?(?:に|は|には|にも)?[^。、]{0,10}(?:来ない|来ません|走らない|走りません|運休)/
-/** 日曜も来る、という言い方（「毎日 5 本来ます」も）。 */
-const SUNDAY_COMES =
-  /(?:日曜日?(?:に|は|には|も|にも)|毎日)[^。、]{0,12}(?:来ます|走ります|来ている|走っている)/
-
-/** 節の中の地区。無ければ、その前の節の地区（「中浜は、日曜も来ます」）。 */
-function districtsBefore(
-  clauses: readonly (readonly string[])[],
-  index: number,
-): readonly string[] {
-  return clauses.slice(0, index + 1).findLast((each) => each.length > 0) ?? []
-}
-
-function serviceViolations(
-  sentence: string,
-  facts: readonly FactLine[],
-  services: Services,
-): Violation[] {
-  const clauses = sentence.split('、')
-  const districts = clauses.map((clause) =>
-    namedIn(clause, facts).flatMap(({ kind, nameJa }) => (kind === 'district' ? [nameJa] : [])),
-  )
-  return clauses.flatMap((clause, index) => {
-    const wrong = NO_SUNDAY.test(clause) ? 'comes' : SUNDAY_COMES.test(clause) ? 'none' : null
-    return districtsBefore(districts, index)
-      .filter((name) => wrong !== null && services.get(name)?.sunday === wrong)
-      .map((name): Violation => ({ kind: 'service', detail: `${name}：${clause}` }))
-  })
-}
-
-/** まち全体のこととして、日曜に来ない・来ると言い切っている文（「来ない所があります」は言い切りではない）。 */
-const TOWN_NO_SUNDAY = /日曜日?(?:に|は|には|にも)?\s*(?:バスが|バスは|1 ?本も)?\s*来ません/
-const TOWN_SUNDAY = /(?:日曜日?(?:に|は|には|も|にも)|毎日)[^。、]{0,8}来ます/
-/** 一部の所のことだと分かる言葉。 */
-const PARTLY = /所(?:が|も|に|は)|場所によ|割合|人(?:が|は|も)|%/
-
-/** まちの値の行の、日曜に来るか（まちが 2 つ以上なら、どのまちの話か決められないので見ない）。 */
-function townSunday(facts: readonly FactLine[]): DistrictService['sunday'] | null {
-  const own = facts.find(({ subjectJa, service }) => subjectJa === null && service !== null)
-  return townsIn(facts).length > 0 ? null : (own?.service?.sunday ?? null)
-}
-
-/** まち全体のことを、日曜に来る・来ないと言い切って、値と違うもの（所によって違うまちでは、どちらも言い切れない）。 */
-function townServiceViolations(sentence: string, facts: readonly FactLine[]): Violation[] {
-  const sunday = townSunday(facts)
-  if (PARTLY.test(sentence) || namedIn(sentence, facts).length > 0) return []
-  const denied = TOWN_NO_SUNDAY.test(sentence) && ['comes', 'mixed'].includes(sunday ?? '')
-  const claimed = TOWN_SUNDAY.test(sentence) && ['none', 'mixed'].includes(sunday ?? '')
-  return denied || claimed ? [{ kind: 'service', detail: sentence }] : []
-}
-
 // --- いちばんの地区 ----------------------------------------------------------------------------
 
 /** 「いちばん多い」「最も高く」。何がいちばんか（多・高・少・低）まで読む。 */
@@ -290,7 +181,6 @@ function leaderViolations(
 
 /** 渡した値と逆の主張。 */
 export function claimViolations({ answer, facts, language }: CheckInput): Violation[] {
-  const services = servicesIn(facts)
   const leaders = leadersIn(facts)
   const numbered = numberedNames(facts)
   const known = knownNumbers(facts)
@@ -298,12 +188,7 @@ export function claimViolations({ answer, facts, language }: CheckInput): Violat
     ...trendViolations(sentence, numbered, language),
     ...singleTrendViolations(sentence, numbered, known, language),
     ...(language === 'ja'
-      ? [
-          ...leaderViolations(sentence, facts, leaders),
-          ...lineViolations(sentence, facts, services),
-          ...serviceViolations(sentence, facts, services),
-          ...townServiceViolations(sentence, facts),
-        ]
+      ? [...leaderViolations(sentence, facts, leaders), ...serviceViolations(sentence, facts)]
       : []),
   ])
 }

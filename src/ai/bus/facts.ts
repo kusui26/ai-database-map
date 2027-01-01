@@ -10,7 +10,7 @@ import { leaderJa, type ToldDistrict } from '@/domain/transit/district-sentences
 import { onlyLinesJa } from '@/domain/transit/districts'
 import { namedLineJa, shortLineNameJa } from '@/domain/transit/lines'
 import { OFFICIAL_NOTE_JA } from '@/domain/transit/notes'
-import { aboutPeopleJa, afterWordJa, peopleJa, shareJa } from '@/domain/transit/numbers'
+import { aboutPeopleJa, afterShare, afterWordJa, peopleJa, shareJa } from '@/domain/transit/numbers'
 import {
   type DistrictOrder,
   type TransitClassId,
@@ -315,7 +315,7 @@ function tripFacts({ oneLine, zeroReason }: TransitMunicipality): FactLine[] {
     general(trips.textJa),
     { ...general(trips.shortJa), service },
     general(
-      `${weekendScopeJa(oneLine)}土曜に 1 本も来ない所に住む人は ${noSaturday.shareJa} です。`,
+      `${weekendScopeJa(oneLine)}土曜に 1 本も来ない所に住む人は ${afterShare(noSaturday.shareJa, 'です。')}`,
     ),
   ]
 }
@@ -425,9 +425,13 @@ export function lineFacts(line: TransitLine): FactLine[] {
 /** これより近い駅は、その場所そのもの（駅を選んでいるとき。「赤羽駅まで 0m」とは言わせない）。 */
 const SAME_PLACE_M = 50
 
+/** 場所 1 つについて渡す、来る路線の数の上限（横浜駅には 62 路線が来る。本数の多いものから）。 */
+const POINT_LINES_MAX = 20
+
 /** 場所 1 つ（分け方・来る路線・近い駅・地区）。 */
 export function pointFacts(point: TransitPoint): FactLine[] {
-  const { lines, stations, place, class: kind, lineCountJa } = point
+  const { stations, place, class: kind, lineCountJa } = point
+  const lines = point.lines.slice(0, POINT_LINES_MAX)
   return withNames(namesOfTown({ districts: [], lines }), [
     ...generalFacts(point.summaryJa.filter((each) => !each.startsWith('いちばん近い駅は'))),
     general(`この場所の分け方は「${kind.labelJa}」。平日に来る路線の数：${lineCountJa}`),

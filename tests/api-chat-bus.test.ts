@@ -70,11 +70,11 @@ const USAGE = {
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 }
 
-function step(unified: 'stop' | 'tool-calls', parts: StreamPart[]): StepAnswer {
+function step(unified: 'stop' | 'tool-calls' | 'other', parts: StreamPart[]): StepAnswer {
   const start: StreamPart = { type: 'stream-start', warnings: [] }
   const finish: StreamPart = {
     type: 'finish',
-    finishReason: { unified, raw: 'STOP' },
+    finishReason: { unified, raw: unified === 'other' ? undefined : 'STOP' },
     usage: USAGE,
   }
   return { stream: simulateReadableStream({ chunks: [start, ...parts, finish] }) }
@@ -82,6 +82,15 @@ function step(unified: 'stop' | 'tool-calls', parts: StreamPart[]): StepAnswer {
 
 function says(text: string): StepAnswer {
   return step('stop', [
+    { type: 'text-start', id: 't1' },
+    { type: 'text-delta', id: 't1', delta: text },
+    { type: 'text-end', id: 't1' },
+  ])
+}
+
+/** 書き終わりの合図が来ないまま、途中で切れた文（本物の AI で、1 割ほど起きた）。 */
+function cutOff(text: string): StepAnswer {
+  return step('other', [
     { type: 'text-start', id: 't1' },
     { type: 'text-delta', id: 't1', delta: text },
     { type: 'text-end', id: 't1' },
@@ -414,6 +423,28 @@ describe('AI が答える質問', () => {
     expect(received().system).not.toContain('# この質問への答え')
   })
 
+  it('まちを開いていて、全国の話でなければ、全国の値は見せない（まちのことに、全国の数で答えた）', async () => {
+    const title = '# わかっていること（全国）'
+    for (const [question, shown] of [
+      ['お年寄りは何人？', false],
+      ['生徒にわかりやすく説明して', false],
+      ['全国と比べて多いほう？', true],
+      ['1100万人って本当？', true],
+    ] as const) {
+      useModel(says('75 歳以上は 400 人です。'))
+      await ask(question)
+      expect(received().system.includes(title), question).toBe(shown)
+    }
+  })
+
+  it('「分かりません」だけの答えは、書き直させる', async () => {
+    const better = 'バスの色は、このデータには入っていません。'
+    const model = useModel(says('このデータでは分かりません。'), says(better))
+    expect((await ask('バスは何色？')).text).toBe(better)
+    expect(model.doStreamCalls).toHaveLength(2)
+    expect(JSON.stringify(received(1).messages.at(-1))).toContain('「分かりません」だけの答えです')
+  })
+
   it('先の年の推計も、サーバの文で終わり（AI が言い直すと、いまの路線のままの数だという断りが落ちた）', async () => {
     const model = useModel(looksUp({ show: 'outlook', year: 2050 }))
     const { text, origin, map } = await ask('2050 年はどうなってるの？')
@@ -591,6 +622,28 @@ describe('AI が止まっているとき', () => {
     expect(text).toContain('いま、AI が答えられません')
     expect(origin).toBe('data')
     expect(map?.panels[0]?.type).toBe('busDistricts')
+  })
+
+  it('文が途中で切れたら、切れた文は出さずに、1 回だけ聞き直す。また切れたら、データの答え', async () => {
+    const whole = '乗り換えや行き方は、このデータには入っていません。'
+    const model = useModel(cutOff('乗り換えや行き'), says(whole))
+    expect(await ask('乗り換えは分かる？')).toMatchObject({ text: whole, origin: 'ai' })
+    expect(model.doStreamCalls).toHaveLength(2)
+    useModel(cutOff('乗り換えや行き'), cutOff('乗り換え'))
+    const { text, chunks } = await ask('乗り換えは分かる？')
+    expect(text).toContain('いま、AI が答えられません')
+    expect(text).toContain('行き方・停留所の場所は、このデータには入っていません')
+    expect(JSON.stringify(chunks)).not.toContain('乗り換えや行き"')
+  })
+
+  it('道具で調べたあとに切れても、聞き直す（同じ表を 2 つ出さない）', async () => {
+    useModel(
+      ...[looksUp({ show: 'districts' }), cutOff('高知県土佐清水市では、バスが')],
+      ...[looksUp({ show: 'districts' }), says(LIST_TEXT)],
+    )
+    const { text, map } = await ask('どのへんがバス 1 本だけなの？')
+    expect(text).toBe(LIST_TEXT)
+    expect(map?.panels).toHaveLength(1)
   })
 
   it('一時的な不調（503）なら、1 回だけ聞き直す', async () => {

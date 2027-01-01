@@ -10,18 +10,25 @@ import { companiesJa, leaderLineJa } from './facts'
 import { creditJa, METHOD_ANSWER_JA } from './knowledge'
 import {
   adviceJa,
+  againstNationJa,
   ASK_THERE_JA,
+  carlessJa,
   colorsOfTownJa,
   COLORS_JA,
   COLORS_OF_NATION_JA,
   daysOffJa,
   islandJa,
   livingHereJa,
+  MERGED_JA,
+  noStopJa,
+  oneInJa,
+  rankingJa,
   sharesJa,
   sinceJa,
   staleJa,
   type TopicScene,
   tripsHereJa,
+  UNLISTED_JA,
 } from './topic-sentences'
 
 /** よく聞かれること 1 つ。上にあるものほど、先に見る。 */
@@ -57,6 +64,11 @@ const TOPICS: readonly Topic[] = [
             '見たいまちの名前を言うと、そのまちの数をお答えします。',
           ]
         : [],
+  },
+  {
+    asks: /(?:一番|いちばん|最も|もっとも|ワースト|トップ|順位|ランキング|多い|少ない|すくない|ひどい|高い|低い)[^。]{0,12}(?:市|町|村|まち|県|自治体|会社)|(?:市|町|村|まち|県|自治体|会社)(?!の)[^。]{0,14}(?:一番|いちばん|ワースト|トップ|順位|ランキング)|(?:which|what) (?:prefecture|city|town|municipality|company)/i,
+    unless: /地区|エリア|駅|路線は/,
+    linesJa: rankingJa,
   },
   {
     asks: /数え方|基準|定義|直線距離|何 ?(?:km|キロ|m(?![a-z])|メートル)|(?:どうやって|どのように|どう)(?:数え|計|測|調べ|集計)|how (?:did|do|was|were|is) .{0,20}(?:count|calculat|measur)/i,
@@ -102,6 +114,34 @@ const TOPICS: readonly Topic[] = [
     linesJa: sinceJa,
   },
   {
+    asks: /何人に ?(?:1|一) ?人|one (?:in|out of) (?:how many|every)/i,
+    isWhole: true,
+    linesJa: oneInJa,
+  },
+  {
+    asks: /全国(?:と|平均|に比べ|より|の中)|日本(?:全体|平均)|平均(?:と|より|に比べ)|national average|rest of (?:japan|the country)/i,
+    linesJa: againstNationJa,
+  },
+  {
+    asks: /合併|旧(?:町|村|市)|昔の(?:町|村)/,
+    linesJa: () => MERGED_JA,
+  },
+  {
+    asks: /(?:地区|うち|町内|集落|近所|ここ)[^。]{0,16}(?:出て|載って|のって|見つから|見当たら|入って)[^。]{0,3}(?:な|ませ|へん|ん(?:$|[？?、。]))/,
+    linesJa: () => UNLISTED_JA,
+  },
+  {
+    asks: /バス(?:停)?(?:に|が|は|も|の)?(?:乗れない|来ない|こない|無い|ない|見つからない)(?:所|ところ|とこ|場所|地域|地区|人|エリア)|(?:500 ?m|500メートル) ?(?:以上|より)|no bus stop/i,
+    unless: /日曜|土曜|土日|交通空白/,
+    linesJa: noStopJa,
+  },
+  {
+    asks: /(?:車|免許)[^。]{0,8}(?:な(?:く|し|い)|無(?:く|し|い)|返)[^。]{0,14}(?:暮らせ|住め|生活|平気|無理|大丈夫|困)|without (?:a |having a )?car|no car\b/i,
+    unless: /候補|一覧|以上|以下/,
+    isUnknown: true,
+    linesJa: carlessJa,
+  },
+  {
     asks: /オレンジ|(?<!景|々)色(?!々)|塗|水色|グレー|(?:青|赤)(?:い|く|の|っぽ)|orange|colou?r|\bblue\b|\bgr[ae]y\b/i,
     linesJa: ({ town }) => [
       ...COLORS_JA,
@@ -127,9 +167,19 @@ const TOPICS: readonly Topic[] = [
     linesJa: ({ town }) => (town === null ? [] : adviceJa(town)),
   },
   {
-    asks: /船|フェリー|島(?:は|に|の|で|も|って|だけ)|\bisland|ferry|\bboat/i,
+    asks: /デマンド|予約制|乗合タクシー|船|フェリー|島(?:は|に|の|で|も|って|だけ)|on-?demand|\bisland|ferry|\bboat/i,
+    unless: /入れるなら|離島は/,
     wholeTown: true,
     linesJa: islandJa,
+  },
+  {
+    asks: /バリアフリー|リフト|ノンステップ|車(?:い|椅)す|車椅子|障害|wheelchair|accessib/i,
+    isWhole: true,
+    isUnknown: true,
+    linesJa: (scene) => [
+      'バスの車両のこと（リフトやノンステップ・車いすで乗れるか）は、このデータには入っていません。バス会社に確かめてください。',
+      ...companiesOf(scene),
+    ],
   },
   {
     asks: /スクールバス|通学バス|送迎|school bus/i,
@@ -140,7 +190,7 @@ const TOPICS: readonly Topic[] = [
     ],
   },
   {
-    asks: /(?:載せ|使い)(?:たい|ても|るとき|るには|ていい)|使って(?:も)?(?:いい|よい|良い)|掲載|引用|転載|出典|クレジット|\bcredit|\bcite|publish/i,
+    asks: /載せ(?:たい|ても|るとき|るには|ていい)|使って(?:も)?(?:いい|よい|良い)|掲載|引用|転載|出典|クレジット|\bcredit|\bcite|publish/i,
     isWhole: true,
     linesJa: ({ nation }) => [
       creditJa(nation),

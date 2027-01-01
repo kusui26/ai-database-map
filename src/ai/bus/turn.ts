@@ -23,6 +23,7 @@ import { type BusContext, busContext, type BusSpot } from './context'
 import { type FactLine } from './facts'
 import { fallbackAnswer } from './fallback'
 import { ABOUT_DETAIL, hintsFor, namesDetail, WRITING } from './hints'
+import { stationsIn } from './named-stations'
 import { presetAnswer } from './presets'
 import { busSystemPrompt } from './prompt'
 import { rewriteRequest, speak, type SpeakInput, type Spoken } from './speak'
@@ -107,7 +108,9 @@ async function serverAnswers(
 
 /** AI が見た値の全部（答えの照合に使う）。 */
 function factsSeen(context: BusContext, answers: readonly BusAnswer[]): FactLine[] {
-  const places = [context.town, context.here].flatMap((place) => place?.facts ?? [])
+  const places = [context.town, context.here, ...context.stations].flatMap(
+    (place) => place?.facts ?? [],
+  )
   return [
     ...context.knowledge,
     ...context.nation,
@@ -157,13 +160,24 @@ function isUnaskedDraft(question: string, answers: readonly BusAnswer[]): boolea
   return isList && !ASKS_DRAFT.test(question.normalize('NFKC'))
 }
 
+/** 全国のことか、ほかとくらべる話。 */
+const ABOUT_NATION =
+  /全国|日本|国(?:の|全体|内)|平均|ほかの|他の|比べ|くらべ|万人|\d ?万|年前|昔|japan|nation|country|average|million/i
+
+/** 見せる値。まちを開いていて、全国の話でなければ、全国の値は見せない（まちのことを聞かれて、全国の数で答えることがあった）。 */
+function shownTo(question: string, context: BusContext): BusContext {
+  const isOnlyTown = context.town !== null && !ABOUT_NATION.test(question.normalize('NFKC'))
+  return isOnlyTown ? { ...context, nation: [] } : context
+}
+
 /** AI への頼み方。道具が作った答えは `answers` に足し、表は、できたところで画面に出す。 */
 async function speakInputOf(scene: Scene, answers: BusAnswer[]): Promise<SpeakInput> {
   const { writer, turn, context, asker, language, startedAt } = scene
   const places = await placesAsked(turn.question)
-  const hints = await hintsFor(turn.question, { ...context.values, hasSpot: turn.spot !== null })
+  const hasSpot = turn.spot !== null || context.stations.length > 0
+  const hints = await hintsFor(turn.question, { ...context.values, hasSpot })
   return {
-    system: busSystemPrompt({ ...context, language, hints }),
+    system: busSystemPrompt({ ...shownTo(turn.question, context), language, hints }),
     messages: turn.messages,
     tools: createBusTools(asker, language, (answer) => {
       if (answers.some((each) => isSameAnswer(each, answer))) return
@@ -189,7 +203,7 @@ async function askModel(scene: Scene): Promise<Settled> {
   const spoken = await speak(input)
   record(scene, spoken)
   if (input.isSettled()) return fromServer('final', { answers, origin: 'read' }, scene)
-  if (spoken.text === '' && (spoken.aborted || spoken.failures.length > 0)) {
+  if (spoken.text === '' && (spoken.aborted || spoken.isCut || spoken.failures.length > 0)) {
     return fromServer('fallback', await serverAnswers(scene, answers, true), scene)
   }
   return checkedAnswer(scene, input, spoken, answers)
@@ -246,7 +260,7 @@ export async function runBusTurn(
   turn: BusTurn,
   startedAt: number,
 ): Promise<void> {
-  const context = await busContext(turn.openCode, turn.spot)
+  const context = await busContext(turn.openCode, turn.spot, await stationsIn(turn.question))
   const asker = { openCode: context.openCode, onBusScreen: turn.onBusScreen }
   const language = languageOf(turn.question)
   const scene: Scene = { writer, turn, context, asker, language, startedAt }

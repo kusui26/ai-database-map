@@ -4,7 +4,13 @@
  * 書いた文は、ここでは画面に流さない（`turn.ts` が照らしてから送る）。画面には、道具を使ったことだけを流す。
  */
 
-import { type InferUIMessageChunk, type ModelMessage, stepCountIs, streamText } from 'ai'
+import {
+  type FinishReason,
+  type InferUIMessageChunk,
+  type ModelMessage,
+  stepCountIs,
+  streamText,
+} from 'ai'
 import {
   classifyChatFailure,
   TOOL_FAILURE_JA,
@@ -47,7 +53,12 @@ export type Spoken = {
   readonly failures: readonly unknown[]
   readonly toolFailures: readonly ToolFailure[]
   readonly aborted: boolean
+  /** 書き終わりの合図が来ないまま、提供元が通信を閉じた（文が途中で切れている）。 */
+  readonly isCut: boolean
 }
+
+/** 書き終わった、か、道具を呼んだ、という合図。 */
+const FINISHED: ReadonlySet<FinishReason> = new Set(['stop', 'tool-calls'])
 
 /** 画面へ流してよいもの（本文と、失敗の知らせは流さない）。 */
 function isShown({ type }: ChatChunk): boolean {
@@ -96,17 +107,22 @@ async function showSteps(stream: AnswerStream, show: SpeakInput['show']): Promis
   }
 }
 
-/** 書いた文と、道具とのやりとり。途中で止まっていれば、どちらも空。 */
+/** 書いた文と、道具とのやりとり。途中で止まっていれば、どちらも空。切れた文は、答えにしない（「乗り換えや行き」で終わっていた）。 */
 async function writtenBy(
   stream: AnswerStream,
   troubles: Troubles,
-): Promise<Pick<Spoken, 'text' | 'exchange'>> {
+): Promise<Pick<Spoken, 'text' | 'exchange' | 'isCut'>> {
   try {
-    const [text, { messages }] = await Promise.all([stream.text, stream.response])
-    return { text: text.trim(), exchange: messages }
+    const [text, { messages }, reason] = await Promise.all([
+      stream.text,
+      stream.response,
+      stream.finishReason,
+    ])
+    const isCut = !FINISHED.has(reason)
+    return { text: isCut ? '' : text.trim(), exchange: messages, isCut }
   } catch (error) {
     troubles.failures.push(error)
-    return { text: '', exchange: [] }
+    return { text: '', exchange: [], isCut: false }
   }
 }
 
@@ -120,16 +136,14 @@ async function speakOnce(input: SpeakInput): Promise<Spoken> {
   return { ...written, ...troubles, aborted: abortSignal.aborted }
 }
 
-/** AI に聞く。提供元の一時的な不調で、まだ何も書けていなければ、1 回だけ聞き直す。 */
+/** AI に聞く。提供元の一時的な不調で、まだ何も書けていないか、文が途中で切れたら、1 回だけ聞き直す。 */
 export async function speak(input: SpeakInput): Promise<Spoken> {
   const startedAt = Date.now()
   const first = await speakOnce(input)
   const [failure] = first.failures
+  const isPassing = failure !== undefined && classifyChatFailure(failure).kind === 'unavailable'
   const retryable =
-    failure !== undefined &&
-    !input.isSettled() &&
-    Date.now() - startedAt < RETRY_WITHIN_MS &&
-    classifyChatFailure(failure).kind === 'unavailable'
+    (first.isCut || isPassing) && !input.isSettled() && Date.now() - startedAt < RETRY_WITHIN_MS
   return retryable ? speakOnce(input) : first
 }
 
@@ -153,6 +167,8 @@ const FIX_JA: Readonly<Record<Violation['kind'], (detail: string) => string>> = 
   service: (detail) => `「${detail}」は誤りです。日曜に来るかどうかが、渡した値と逆です`,
   method: (detail) =>
     `「${detail}」は、数え方の説明と違います。「わかっていること（数え方と画面）」の文を、言い換えずに写してください`,
+  bare: () =>
+    '「分かりません」だけの答えです。何が分からないのかを言い、「わかっていること」か道具の返り値に、聞かれたことに近いことがあれば、それも 1 つ言ってください',
   word: (detail) => `「${detail}」は使わない言葉です（予定や良し悪しは、分からないと言う）`,
   official: () => '「交通空白」地区と要モニタリング地区の、片方しか言っていません',
   name: (detail) => `「${detail}」は、渡した値に無い路線の名前です`,

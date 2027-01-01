@@ -23,7 +23,7 @@ import { type TopicScene } from '@/ai/bus/topic-sentences'
 import { municipalityOf } from '@/domain/transit/municipality'
 import { nationOf } from '@/domain/transit/nation'
 import { clearMunicipalityCache } from '@/domain/transit/search'
-import { overviewRow, townDistrict, townLine, townRow } from './fixtures/transit'
+import { overviewRow, townDistrict, townLine, townRow, years } from './fixtures/transit'
 
 const TOWN = municipalityOf(townRow())
 const NATION = nationOf(overviewRow())
@@ -61,6 +61,18 @@ describe('質問の言葉から、手本を選ぶ', () => {
     ['島は船だけ？', '予約制の乗り物か定期船'],
     ['5 年前より増えてる？', '前より増えたか減ったかは、数えていません'],
     ['駅に来るバスは何本？', '地図でその駅を選んでから'],
+    ['歩いて行けるバス停が無い所は何人？', '歩いて行けるバス停が見つからない場所に住む人は'],
+    ['バス停から500m以上離れてる人数は？', '地区ごとの数と、75 歳以上の数は'],
+    ['これ県内で一番ひどい市ってここなん？', 'まちどうし・会社どうしの順位は出していません'],
+    ['人口の多い市区町村トップ10', 'まちどうし・会社どうしの順位は出していません'],
+    ['割合って、何人に1人？', '人口の 12%、およそ 8 人に 1 人です。'],
+    ['うちの町は全国と比べてどう？', '土佐清水市では人口の 12%、全国では人口の 9% です。'],
+    ['合併前の旧町村ごとに分けられる？', 'その名前で聞くと、まとめて見られます'],
+    ['うちの地区が出てこないんやけど', '地区の一覧に載っているのは'],
+    ['車なしで暮らせる地区ある？', 'この数だけでは決められません。'],
+    ['車いすで乗れるバスはある？', 'バスの車両のこと'],
+    ['デマンド運行も入ってる？', '予約制の乗り物か定期船'],
+    ['日曜もバスは来る？', '「窪津線は日曜も来る？」のように、路線の名前で聞くと'],
     ['How many people ride this bus every day?', '乗っている人の数は'],
     ['Why is it so orange?', 'オレンジは、'],
   ])('「%s」', (question, wanted) => expect(text(question)).toContain(wanted))
@@ -74,11 +86,13 @@ describe('質問の言葉から、手本を選ぶ', () => {
     '平日 5 本以下で、病院に近い地区だけの候補',
     '平日の本数が少ない順に並べて',
     'この数え方は国が言う「交通空白」の定義と同じですか？',
-    '歩いて行けるバス停が無い所は何人？',
     'バスが1本しか来ないのはどの地区？',
     '景色のいい所は？',
     '2050 年には減っている？',
     '何名くらい住んでる？',
+    '総合学習で使いたい！生徒にわかりやすく説明して',
+    '免許ないんだけどさ、駅から遠くてバス1本の所に住んでる人ってどのくらいいる？割合で',
+    '人の多い地区はどこ？',
   ])('「%s」には、手本を付けない', (question) => expect(hints(question).linesJa).toEqual([]))
 
   it('地区・路線・選んだ場所のことなら、まち全体の手本は付けない（調べて答える）', () => {
@@ -183,6 +197,29 @@ describe('まちの様子に合わせる', () => {
     const noRail = sceneOf({ byClass: { ...townRow().byClass, rail: 0 } })
     expect(text('円グラフにして', noRail)).not.toContain('駅の近くが')
     expect(text('円グラフにして', noRail)).toContain('バスが 1 路線だけの所が')
+  })
+
+  it('「◯ 人に 1 人」は、近い数のときだけ言う（「1 人に 1 人」「471 人に 1 人」とは言わない）', () => {
+    const { people, byClass } = townRow()
+    const shareOf = (one: number): string =>
+      text('何人に1人？', sceneOf({ byClass: { ...byClass, one }, oneByYear: years(one, one / 3) }))
+    expect(shareOf(people * 0.25)).toContain('人口の 25%、およそ 4 人に 1 人です。')
+    expect(shareOf(people * 0.95)).toContain('土佐清水市では人口の 95% です。')
+    expect(shareOf(people * 0.55)).toContain('土佐清水市では人口の 55% です。')
+    expect(shareOf(people * 0.002)).toContain('土佐清水市では人口の 1% 未満です。')
+  })
+
+  it('路線の名前の例には、番号ではなく名前のある路線を出す', () => {
+    const numbered = [townLine({ id: 'n', name: '７３' }), townLine({ id: 'm', name: '山手線' })]
+    const districts = [townDistrict({ lineId: 'm' })]
+    expect(text('日曜も来る？', sceneOf({ lines: numbered, districts }))).toContain(
+      '「山手線は日曜も来る？」',
+    )
+    const only = sceneOf({
+      lines: numbered.slice(0, 1),
+      districts: [townDistrict({ lineId: 'n' })],
+    })
+    expect(text('日曜も来る？', only)).not.toContain('のように、路線の名前で聞くと')
   })
 
   it('港のデータが無いまちでは、「0 人」ではなく、見つかっていないと言う', () => {

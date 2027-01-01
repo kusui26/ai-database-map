@@ -3,7 +3,8 @@
  * ます」の文**で書く。
  */
 
-import { dateJa } from '@/domain/transit/numbers'
+import { shortLineNameJa } from '@/domain/transit/lines'
+import { afterShare, dateJa } from '@/domain/transit/numbers'
 import { type TransitClassId, type TransitMunicipality, type TransitNation } from '@/shared/transit'
 import { leaderLineJa, weekendLinesJa, weekendScopeJa } from './facts'
 
@@ -84,7 +85,19 @@ export function daysOffJa({ town, nation }: TopicScene): readonly string[] {
       `${nameJa}に来るバスは、時刻表のオープンデータが見つからないので、土曜や日曜に来るかどうかは分かりません。`,
     ]
   }
-  return [...lines, ...weekendSharesJa(town)]
+  return [...lines, ...weekendSharesJa(town), ...askByLineJa(town)]
+}
+
+/** 路線ごとの曜日の本数は、路線の名前で聞ける（例には、番号ではなく名前のある路線を出す）。 */
+function askByLineJa({ lines }: TransitMunicipality): readonly string[] {
+  const first = lines.find(
+    ({ nameJa, trips }) => trips.sunday !== null && !/\d/.test(nameJa.normalize('NFKC')),
+  )
+  return first === undefined
+    ? []
+    : [
+        `路線ごとの平日・土曜・日曜の本数は、「${shortLineNameJa(first.nameJa)}は日曜も来る？」のように、路線の名前で聞くと分かります。`,
+      ]
 }
 
 /** 1 路線だけの場所のうち、土曜・日曜に 1 本も来ない所に住む人の割合。 */
@@ -92,7 +105,7 @@ function weekendSharesJa({ oneLine }: TransitMunicipality): readonly string[] {
   const { trips } = oneLine
   if (trips === null) return []
   return [
-    `${weekendScopeJa(oneLine)}日曜に 1 本も来ない所に住む人は ${trips.noSunday.shareJa}、土曜に 1 本も来ない所に住む人は ${trips.noSaturday.shareJa} です。`,
+    `${weekendScopeJa(oneLine)}日曜に 1 本も来ない所に住む人は ${trips.noSunday.shareJa}、土曜に 1 本も来ない所に住む人は ${afterShare(trips.noSaturday.shareJa, 'です。')}`,
   ]
 }
 
@@ -127,5 +140,75 @@ export function sinceJa({ nation }: TopicScene): readonly string[] {
   return [
     'バスが 1 路線だけの場所に住む人が、前より増えたか減ったかは、数えていません（いまの時刻表で数えた数だけです）。',
     `前とくらべて分かるのは、全国の、日曜に来ない所の割合です。全国の${nation.changes.since2010.noSunday.textJa}`,
+  ]
+}
+
+/** まちどうしの順位。 */
+export function rankingJa({ town }: TopicScene): readonly string[] {
+  return [
+    'まちどうし・会社どうしの順位は出していません。路線の分け方が会社によって違い、順位にすると誤りになるためです。',
+    ...(town === null
+      ? ['見たいまちの名前を言うと、そのまちの数をお答えします。']
+      : town.summaryJa.slice(0, 1)),
+  ]
+}
+
+/** 「◯ 人に 1 人」と言ってよい範囲（「1 人に 1 人」「471 人に 1 人」とは言わない）と、割合とのずれの許し。 */
+const ONE_IN = { min: 2, max: 50, slack: 0.04 } as const
+
+/** 1 路線だけの場所に住む人の、人口に占める割合（「人口の 9%、およそ 11 人に 1 人」）。 */
+function oneInHowMany({ population, oneLine }: TransitMunicipality | TransitNation): string {
+  const { share, shareJa } = oneLine
+  const people = Math.round(population / oneLine.people)
+  const isClose = Math.abs(1 / people - share) <= ONE_IN.slack
+  return people >= ONE_IN.min && people <= ONE_IN.max && isClose
+    ? `人口の ${shareJa}、およそ ${people} 人に 1 人です。`
+    : `人口の ${afterShare(shareJa, 'です。')}`
+}
+
+/** 何人に 1 人か。 */
+export function oneInJa({ town, nation }: TopicScene): readonly string[] {
+  const nationJa = `バスが 1 路線だけの場所に住む人は、全国では${oneInHowMany(nation)}`
+  return town === null || town.oneLine.people === 0
+    ? [nationJa]
+    : [`バスが 1 路線だけの場所に住む人は、${town.nameJa}では${oneInHowMany(town)}`, nationJa]
+}
+
+/** 全国とくらべて。 */
+export function againstNationJa({ town, nation }: TopicScene): readonly string[] {
+  return town === null
+    ? []
+    : [
+        `バスが 1 路線だけの場所に住む人は、${town.nameJa}では人口の ${town.oneLine.shareJa}、全国では人口の ${afterShare(nation.oneLine.shareJa, 'です。')}`,
+      ]
+}
+
+/** 合併する前の町や村。 */
+export const MERGED_JA: readonly string[] = [
+  '合併する前の町や村の名前が、地区の名前の頭に付いていれば（釧路市の「阿寒町」など）、その名前で聞くと、まとめて見られます。',
+  'それ以外では、合併する前のまちごとの合計は出していません。',
+]
+
+/** 一覧に無い地区。 */
+export const UNLISTED_JA: readonly string[] = [
+  '地区の一覧に載っているのは、バスが 1 路線だけの場所のある地区だけです。',
+  '駅の近く・2 路線以上のバスが来る所・予約制の乗り物か定期船のある所・バス停の見つからない所だけの地区は、載っていません（まちの地図の色で分かります）。',
+]
+
+/** 歩いて行けるバス停の見つからない場所。地区ごとの数は出していない。 */
+export function noStopJa({ town }: TopicScene): readonly string[] {
+  const found = town?.classes.find(({ id }) => id === 'none')
+  if (town === null || found === undefined) return []
+  return [
+    `${town.nameJa}で、歩いて行けるバス停が見つからない場所に住む人は ${found.peopleJa}（人口の ${found.shareJa}）です。まちの地図の灰色の所です。`,
+    '地区ごとの数と、75 歳以上の数は、バスが 1 路線だけの場所についてだけ出しています。',
+  ]
+}
+
+/** 車なしで暮らせるか。 */
+export function carlessJa({ town }: TopicScene): readonly string[] {
+  return [
+    '車なしで暮らせるかは、この数だけでは決められません。',
+    ...(town === null ? [] : [...sharesJa(town), ...leaderLineJa('mostTrips', town.districts)]),
   ]
 }

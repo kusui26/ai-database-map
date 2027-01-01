@@ -311,6 +311,27 @@ describe('書き方', () => {
   })
 })
 
+describe('「分かりません」だけの答え', () => {
+  it.each([
+    'このデータでは分かりません。',
+    '分かりません。',
+    '申し訳ありませんが、このデータでは分かりません。',
+    'それについては、このデータには入っていません。',
+  ])('「%s」は書き直させる（聞いた人に、何も渡さない）', (answer) =>
+    expect(kinds(answer)).toEqual(['bare']),
+  )
+
+  it('何が分からないのかを言うか、分かることも言っていれば通す', () => {
+    expect(kinds('運賃は、このデータには入っていません。')).toEqual([])
+    expect(
+      kinds('このデータでは分かりません。バスが 1 路線だけの場所に 1,303 人が住んでいます。'),
+    ).toEqual([])
+    const en = { language: 'en' as const, question: 'Is it cheap?' }
+    expect(kinds('This is not available in the data.', en)).toEqual(['bare'])
+    expect(kinds('Fares are not available in the data.', en)).toEqual([])
+  })
+})
+
 describe('まちどうしを比べる答え', () => {
   const other = municipalityOf(
     townRow({

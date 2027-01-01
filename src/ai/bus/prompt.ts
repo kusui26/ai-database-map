@@ -26,6 +26,8 @@ export type BusPromptInput = {
   readonly town: BusPlace | null
   /** 地図で選んでいる駅か地点。 */
   readonly here: BusPlace | null
+  /** 質問に名前の出てくる駅。 */
+  readonly stations: readonly BusPlace[]
   /** `town` が、選んでいる場所のあるまちか。 */
   readonly isTownOfHere: boolean
   /** この質問への、答えの手本（`topics.ts`）。 */
@@ -65,7 +67,7 @@ const WORDS_JA = [
   '- 数は「住んでいる人」の数。利用者・乗客・頼っている人・困っている人とは言わない。',
   '- 「バスが無い」「足が無い」と言い切らない。「歩いて行けるバス停が見つからない」と言う。',
   '- 廃止・減便の予定は、データに無い。聞かれたら、分からないと言う。どの路線を残す・減らす・増やすのがよいかは言わず、決めるのは市区町村と会社だと伝える。',
-  '- **まちどうし・会社どうし**の順位や「いちばん」を聞かれたら、順位は出していないこととそのわけを言い、見たいまちの名前を聞く。2 つのまちを比べてと言われたら、それぞれの人数と割合を並べるだけにする。',
+  '- **まちどうし・会社どうし**の順位や「いちばん」は言わない（「まちどうしの順位は出していません」と言う）。2 つのまちを比べてと言われたら、それぞれの人数と割合を並べるだけにする。',
   '- まちの中の**地区どうし**は、並べてよい（人の数・75 歳以上の割合・平日の本数）。「いちばん厳しい地区」「先に見る地区」を聞かれたら、見方で変わると言い、人の多い地区・75 歳以上の割合の高い地区・本数の少ない地区を 1 つずつ言う。',
   '- よいか悪いか・大丈夫か・問題ないかを聞かれたら、「この数だけでは決められません」と言って、数を 1〜2 つ言う。保証しない。',
   '- 国への届けを言うときは、「交通空白」地区と要モニタリング地区の両方を言う。',
@@ -86,7 +88,7 @@ function listed(titleJa: string, facts: readonly FactLine[]): string[] {
   return facts.length === 0 ? [] : [titleJa, ...facts.map((each) => `- ${factTextJa(each)}`)]
 }
 
-function placeLines({ town, here, isTownOfHere }: BusPromptInput): string[] {
+function placeLines({ town, here, stations, isTownOfHere }: BusPromptInput): string[] {
   const role = isTownOfHere ? 'この場所のあるまち' : '開いているまち'
   const open =
     town === null ? [] : listed(`# わかっていること（${role}：${town.nameJa}）`, town.facts)
@@ -94,7 +96,10 @@ function placeLines({ town, here, isTownOfHere }: BusPromptInput): string[] {
     here === null
       ? []
       : listed(`# わかっていること（地図で選んでいる場所：${here.nameJa}）`, here.facts)
-  return [...spot, ...open, '', ...subjectLines(town, here)]
+  const named = stations.flatMap(({ nameJa, facts }) =>
+    listed(`# わかっていること（${nameJa}から歩いて行けるバス停）`, facts),
+  )
+  return [...spot, ...open, ...named, '', ...subjectLines(town, here)]
 }
 
 /** この質問への、答えの手本（質問のいちばん近くに置く）。 */

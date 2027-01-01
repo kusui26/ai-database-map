@@ -65,6 +65,18 @@ function wordingViolations({ answer, question, facts, language }: CheckInput): V
   ]
 }
 
+/** 「このデータでは分かりません。」だけの答え。 */
+const BARE =
+  /^(?:申し訳(?:ありません|ございません)(?:が|。)?、?)?(?:(?:それ|その(?:こと|質問)|ご質問)(?:は|について(?:は)?)、?)?(?:(?:この|こちらの)?(?:データ|アプリ|数字|数)(?:だけ)?(?:では|には|からは)、?)?(?:分かりません|わかりません|お答えできません|ありません|入っていません)。?$/
+const BARE_EN =
+  /^(?:sorry,? )?(?:this|that|it)(?: information)? is(?: not|n't) (?:available|included|known)(?: (?:in|from) (?:the|this) data)?\.?$/i
+
+/** 「分かりません」だけの答え（聞いた人に、何も渡さない）。 */
+function bareViolations({ answer }: CheckInput): Violation[] {
+  const text = plainText(answer).trim()
+  return BARE.test(text) || BARE_EN.test(text) ? [{ kind: 'bare', detail: text }] : []
+}
+
 const KANA = /[ぁ-んァ-ヶ]/g
 const LATIN = /[A-Za-z]/g
 
@@ -87,6 +99,7 @@ export function checkAnswer(given: CheckInput): Violation[] {
     ...officialViolations(input.answer),
     ...nameViolations(input),
     ...lengthViolations(input),
+    ...bareViolations(input),
     ...languageViolations(input),
   ]
 }

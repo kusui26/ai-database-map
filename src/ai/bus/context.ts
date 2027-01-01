@@ -25,6 +25,8 @@ export type BusContext = {
   /** 「このまち」：選んでいる場所のあるまち。場所を選んでいなければ（あるまちが分からなければ）、開いているまち。 */
   readonly town: BusPlace | null
   readonly here: BusPlace | null
+  /** 質問に名前の出てくる駅（「横浜駅と大宮駅、どっちが…」）。 */
+  readonly stations: readonly BusPlace[]
   /** `town` が、選んでいる場所のあるまちか。 */
   readonly isTownOfHere: boolean
   /** そのまちの地区と路線の名前（質問に出てきたら、調べさせる）。 */
@@ -88,12 +90,28 @@ async function spotPlace(
   }
 }
 
-/** その回の値を集める。バスのデータがまだ入っていなければ投げる。 */
+/** 質問に名前の出てくる駅の値（駅を比べるとき取り違えないように、どの駅の値かを付ける）。 */
+async function stationPlaces(stations: readonly BusSpot[]): Promise<BusPlace[]> {
+  const places = await Promise.all(stations.map((each) => spotPlace(each)))
+  return places.flatMap((found, index) => {
+    const name = stations[index]?.nameJa
+    return found === null || name === undefined
+      ? []
+      : [{ ...found.place, facts: ofTown(name, found.place.facts) }]
+  })
+}
+
+/** その回の値を集める。`named` は、質問に名前の出てくる駅。バスのデータがまだ入っていなければ投げる。 */
 export async function busContext(
   openCode: string | null,
   spot: BusSpot | null,
+  named: readonly BusSpot[] = [],
 ): Promise<BusContext> {
-  const [nation, here] = await Promise.all([loadedNation(), spotPlace(spot)])
+  const [nation, here, stations] = await Promise.all([
+    loadedNation(),
+    spotPlace(spot),
+    stationPlaces(named),
+  ])
   const codeOfHere = here?.code ?? null
   // 島田市を開いて藤枝駅を選んでいれば、画面は「現在の対象：藤枝駅」なので、「このまち」は藤枝市。
   const code = codeOfHere ?? openCode
@@ -104,6 +122,7 @@ export async function busContext(
     ...town,
     values: { town: municipality, nation },
     here: here?.place ?? null,
+    stations,
     isTownOfHere: codeOfHere !== null,
     openCode: code,
   }

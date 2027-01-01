@@ -160,6 +160,12 @@ describe('駅を探す質問・まち全体の人口（バスの回の道具で�
     expect(mistaken(places, onBus, true)).toEqual([])
   })
 
+  it('バスの画面では、ほかの話（病院など）の言葉があっても、バスのことを聞いていれば、バスの質問', () => {
+    const buses = ['病院へ行くバスは、1 日に何本ある？', '学校の前に来るバスは何路線？']
+    expect(mistaken(buses, onBus, true)).toEqual([])
+    expect(mistaken(['近くに病院はある？'], onBus, false)).toEqual([])
+  })
+
   it('ふだんの地図では、バスと言わずにほかの値（地価・家賃…）を聞いていれば、いつもの質問', () => {
     const values = ['駅から離れた場所の地価は？', '交通の便がよくて、家賃の安い町は？']
     expect(mistaken(values, onUsual, false)).toEqual([])
@@ -176,6 +182,7 @@ describe('駅を探す質問・まち全体の人口（バスの回の道具で�
     expect(mistaken(whole, onBus, false)).toEqual([])
     const ofDistricts = [
       '1 路線だけの地区の人口は、2050 年にはどうなる？',
+      '1 路線だけの町の人口は、2050 年にはどうなる？',
       'この地区の人口は、2050 年にはどうなる？',
       'バスが 1 路線だけの所の人口は、将来どうなる？',
     ]
@@ -213,7 +220,8 @@ describe('会話の続き', () => {
   })
 
   it('長い発話（送られてくる会話は、長さを選べる）で、見分けに時間をかけない', async () => {
-    const long = user(`${'バス停が近くに'.repeat(12_000)}ある？`)
+    // 「駅から遠い…人」のように、あとの言葉を探して最後まで読む見分け方では、長い文ほど時間がかかる
+    const long = user('駅から遠い'.repeat(16_000))
     const many = Array.from({ length: 200 }, () => long)
     const startedAt = performance.now()
     await isBusQuestion([...many, user('この駅の人口は？')], USUAL)

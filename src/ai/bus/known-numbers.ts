@@ -11,13 +11,14 @@ import {
   numberedNames,
   townsIn,
   withoutNames,
-  allTowns,
+  withoutOwnTown,
 } from './names'
 import {
   boundsIn,
   clauseBefore,
   type Day,
   daysIn,
+  isNotValue,
   phraseBefore,
   sentenceEnd,
   sentenceStart,
@@ -86,14 +87,17 @@ type NamedInLine = {
 }
 const NO_NAMES: NamedInLine = { districts: [], operators: [] }
 
-/** どの種類の名前も一緒に当てる（「気比三原線」の中の「三原」を、地区の名前にしない）。 */
-function namedInLine(line: string, fact: FactLine): NamedInLine {
+/**
+ * どの種類の名前も一緒に当てる（「気比三原線」の中の「三原」を、地区の名前にしない）。地区は、まちの名前を伏せた文（`line`）から、会社は
+ * もとの文（`text`）から読む——コミュニティバスの会社の名前は、まちの名前（「矢巾町」）のことが多い。
+ */
+function namedInLine(text: string, line: string, fact: FactLine): NamedInLine {
   const districts = new Set(listedNames([fact], 'districts'))
-  const operators = new Set(listedNames([fact], 'operators'))
+  const operators = listedNames([fact], 'operators')
   const named = mentionsIn(line, [...districts, ...listedNames([fact], 'lines'), ...operators])
   return {
     districts: named.filter(({ nameJa }) => districts.has(nameJa)),
-    operators: named.filter(({ nameJa }) => operators.has(nameJa)),
+    operators: mentionsIn(text, operators),
   }
 }
 
@@ -122,13 +126,15 @@ function knownDays(line: string, token: NumberToken, tokens: readonly NumberToke
 function numbersOfFact(
   fact: FactLine,
   numbered: readonly string[],
-  ownTown: readonly string[],
+  hideTown: (text: string) => string,
 ): Omit<KnownNumber, 'townJa' | 'nationwide' | 'series'>[] {
   const { subjectJa, group } = fact
   const text = plainText(fact.textJa)
-  const line = withoutNames(text, ownTown)
-  const tokens = numbersIn(withoutNames(text, numbered))
-  const named = subjectJa === null ? namedInLine(line, fact) : NO_NAMES
+  const line = hideTown(text)
+  const tokens = numbersIn(withoutNames(text, numbered)).filter(
+    (token) => !isNotValue(token, text, []),
+  )
+  const named = subjectJa === null ? namedInLine(text, line, fact) : NO_NAMES
   return tokens.map((token) => {
     const before = clauseBefore(text, token.start)
     return {
@@ -160,10 +166,10 @@ export function knownNumbers(facts: readonly FactLine[]): KnownNumber[] {
   const manyTowns = townsIn(facts).length > 0
   const aboutTown = facts.some(({ townJa }) => townJa !== null)
   const numbered = numberedNames(facts)
-  const ownTown = manyTowns ? [] : allTowns(facts)
+  const hideTown = (text: string): string => withoutOwnTown(text, facts)
   const series = seriesOf(facts)
   return facts.flatMap((fact, index) =>
-    numbersOfFact(fact, numbered, ownTown).map((each) => ({
+    numbersOfFact(fact, numbered, hideTown).map((each) => ({
       ...each,
       townJa: manyTowns ? fact.townJa : null,
       nationwide: aboutTown && fact.nationwide,

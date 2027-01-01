@@ -64,17 +64,26 @@ type Searched = {
   readonly placeJa: string
   readonly towns: readonly Town[]
   readonly lines: readonly LineOfTown[]
+  /** 路線ごとの、この路線だけの場所に住む人（四捨五入する前）。 */
+  readonly people: ReadonlyMap<string, number>
 }
 
-/** まちごとの路線を 1 つにまとめる（いくつかの区を通る路線は、この路線だけの場所の人を足す）。 */
-function mergedLines(towns: readonly Town[]): LineOfTown[] {
-  const byId = towns
-    .flatMap(({ municipality }) => municipality.lines)
-    .reduce<Map<string, LineOfTown>>((found, line) => {
-      const before = found.get(line.id)?.oneLinePeople ?? 0
-      return found.set(line.id, { ...line, oneLinePeople: before + line.oneLinePeople })
-    }, new Map())
-  return [...byId.values()]
+/** まちごとの路線を 1 つにまとめる。いくつかの区を通る路線の人は、四捨五入する前の数を足す。 */
+function searchedIn(placeJa: string, towns: readonly Town[]): Searched {
+  const people = towns
+    .flatMap(({ row }) => row.lines)
+    .reduce<Map<string, number>>(
+      (sums, { id, onePeople }) => sums.set(id, (sums.get(id) ?? 0) + onePeople),
+      new Map(),
+    )
+  const byId = new Map(
+    towns.flatMap(({ municipality }) => municipality.lines).map((line) => [line.id, line]),
+  )
+  const lines = [...byId.values()].map((line) => ({
+    ...line,
+    oneLinePeople: Math.round(people.get(line.id) ?? 0),
+  }))
+  return { placeJa, towns, lines, people }
 }
 
 /** 路線の名前を並べる（多ければ途中まで）。 */
@@ -94,13 +103,13 @@ function missingSentences(askedJa: string, { placeJa, lines }: Searched): string
 /** 名前に当たる路線がいくつもあるときの文（系統の番号の枝分かれなど）。言えるのは、探した所の中のことだけ。 */
 function severalSentences(
   askedJa: string,
-  { placeJa }: Searched,
+  { placeJa, people: byLine }: Searched,
   found: readonly LineOfTown[],
 ): string[] {
-  const people = found.reduce((sum, { oneLinePeople }) => sum + oneLinePeople, 0)
+  const people = found.reduce((sum, { id }) => sum + (byLine.get(id) ?? 0), 0)
   return [
     `${placeJa}で「${askedJa}」に当たるのは ${found.length} 路線あります（${lineNamesJa(found)}）。`,
-    people === 0
+    Math.round(people) === 0
       ? `${placeJa}の中には、そのどれか 1 つだけが来る場所は見つかりません（沿線のどこにも、歩いて行ける駅か、ほかのバスか、予約制の交通があります）。`
       : `${placeJa}の中で、そのどれか 1 つだけが来る場所に住んでいる人は、合わせて ${peopleJa(people)}です。`,
   ]
@@ -149,8 +158,7 @@ async function lineAmong(askedJa: string, searched: Searched, asker: BusAsker): 
 
 /** まち 1 つの中から探す。 */
 function lineInTown(askedJa: string, town: Town, asker: BusAsker): Promise<BusAnswer> {
-  const { labelJa, lines } = town.municipality
-  return lineAmong(askedJa, { placeJa: labelJa, towns: [town], lines }, asker)
+  return lineAmong(askedJa, searchedIn(town.municipality.labelJa, [town]), asker)
 }
 
 /** 政令指定都市（と東京 23 区）の、全部の区から探す。都道府県は広いので、市区町村を聞く。 */
@@ -169,7 +177,7 @@ async function lineInArea(
   }
   const loaded = await Promise.all(municipalities.map(({ code }) => townAt(code)))
   const towns = loaded.flatMap((town) => town ?? [])
-  return lineAmong(askedJa, { placeJa: nameJa, towns, lines: mergedLines(towns) }, asker)
+  return lineAmong(askedJa, searchedIn(nameJa, towns), asker)
 }
 
 /** 路線の質問に答える。`placeJa` は、どのまちの路線か（言われていなければ、開いているまち）。 */

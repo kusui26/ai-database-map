@@ -91,7 +91,18 @@ describe('文の中の数字', () => {
     ])
   })
 
+  it('幅のはじめの数には、終わりの数の単位を付ける', () => {
+    expect(read('平日は片道 3〜6 本・10~30%')).toEqual([
+      [3, 'trips'],
+      [6, 'trips'],
+      [10, 'percent'],
+      [30, 'percent'],
+    ])
+  })
+
   it('「約」と、境の数（以上・以下）を見分ける', () => {
+    const [less] = numbersIn('less than 1% of the population')
+    expect(less).toMatchObject({ value: 1, bound: true })
     const [about, bound, plain] = numbersIn('約 3,000 人・5 本以下・9 本')
     expect(about).toMatchObject({ about: true, bound: false })
     expect(bound).toMatchObject({ about: false, bound: true })

@@ -54,16 +54,24 @@ export function townsIn(facts: readonly FactLine[]): string[] {
   return towns.length < 2 ? [] : towns
 }
 
-/** まちが 1 つなら、そのまちの名前を伏せる（「枝幸町」の中の「幸町」は、地区の名前ではない）。 */
-export function withoutOwnTown(text: string, facts: readonly FactLine[]): string {
-  return townsIn(facts).length === 0 ? withoutNames(text, allTowns(facts)) : text
-}
-
 /** 文の中に出てくる名前。 */
 export type Mention = { readonly nameJa: string; readonly start: number; readonly end: number }
 
+/**
+ * 1 字の名前（「上」「原」「椿」という地区）が、名前として書かれている所：前が文のはじめか「、」「は」などで、あとが「の」「では」「（」など。
+ * そうでない所は、ふつうの言葉の一部（「75 歳以上は」の「上」）。
+ */
+function shortNamePositions(text: string, name: string): number[] {
+  const asName = new RegExp(
+    String.raw`(?<=^|[、。「『・(はのがと\s])${name}(?=の|に|で|は|が|も|と|、|・|\(|」)`,
+    'g',
+  )
+  return [...text.matchAll(asName)].map(({ index }) => index)
+}
+
 /** ある言葉の出てくる位置。 */
 function positionsOf(text: string, word: string): number[] {
+  if (word.length === 1) return shortNamePositions(text, word)
   return text
     .split(word)
     .slice(0, -1)
@@ -86,6 +94,31 @@ export function mentionsIn(text: string, names: readonly string[]): Mention[] {
   return found.sort((a, b) => a.start - b.start)
 }
 
+/** 同じ長さの印に替える。 */
+function masked(text: string, mentions: readonly Mention[]): string {
+  return mentions.reduce(
+    (rest, { start, end }) => `${rest.slice(0, start)}${'□'.repeat(end - start)}${rest.slice(end)}`,
+    text,
+  )
+}
+
+/**
+ * まちが 1 つなら、そのまちの名前を伏せる（「枝幸町」の中の「幸町」は、地区の名前ではない）。まちの名前が入った地区の名前（神恵内村の
+ * 「大字神恵内村」）は、地区の名前なので伏せない。
+ */
+export function withoutOwnTown(text: string, facts: readonly FactLine[]): string {
+  if (townsIn(facts).length > 0) return text
+  const towns = allTowns(facts)
+  const longer = givenNames(facts).filter((name) =>
+    towns.some((town) => name.length > town.length && name.includes(town)),
+  )
+  const found = mentionsIn(text, [...longer, ...towns])
+  return masked(
+    text,
+    found.filter(({ nameJa }) => towns.includes(nameJa)),
+  )
+}
+
 /** 地区か路線の名前の出てくる所。 */
 export type Named = Mention & { readonly kind: 'district' | 'line' }
 
@@ -94,13 +127,12 @@ function readable(names: readonly string[]): Set<string> {
   return new Set(names.map(plainText).filter((name) => name.length > 1))
 }
 
-/** 値の行に付いている、地区・路線・会社の名前の全部（1 字の名前は、ふつうの言葉と見分けられないので入れない）。 */
+/** 値の行に付いている、地区・路線・会社の名前の全部。 */
 export function listedNames(
   facts: readonly Pick<FactLine, 'names'>[],
   kind: keyof TownNames,
 ): string[] {
-  const names = facts.flatMap((each) => each.names?.[kind] ?? [])
-  return [...readable(names)]
+  return [...new Set(facts.flatMap((each) => each.names?.[kind] ?? []).map(plainText))]
 }
 
 /**

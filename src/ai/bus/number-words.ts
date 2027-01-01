@@ -64,6 +64,16 @@ export function phraseBefore(
 /** 条件になる数の単位（「2 路線以上」「75 歳以上」は、分け方と年齢の名前で、条件ではない）。 */
 const CONDITION_UNITS: ReadonlySet<NumberToken['unit']> = new Set(['trips', 'percent', 'people'])
 
+/** 「1% 未満」「99% 以上」は、条件ではなく、割合の書き方（0% や 100% と書かないためのもの・`domain/transit/numbers.ts`）。 */
+function isWrittenShare({ unit, value }: NumberToken): boolean {
+  return unit === 'percent' && (value === 1 || value === 99)
+}
+
+/** 条件になる数か。 */
+function isCondition(token: NumberToken): boolean {
+  return token.bound && CONDITION_UNITS.has(token.unit) && !isWrittenShare(token)
+}
+
 /** 同じ文の中で、`until` より前に言っている条件（「平日 5 本以下」「50% 以上」）。 */
 export function boundsIn(
   text: string,
@@ -73,9 +83,7 @@ export function boundsIn(
 ): string[] {
   const from = sentenceStart(text, at)
   return tokens
-    .filter(({ bound, unit, start, end }) => {
-      return bound && CONDITION_UNITS.has(unit) && start >= from && end <= until
-    })
+    .filter((each) => isCondition(each) && each.start >= from && each.end <= until)
     .map(({ value, unit }) => `${value} ${unit}`)
 }
 
@@ -86,7 +94,7 @@ const COUNT_MAX = 10
 const SPAN_MAX_YEARS = 25
 const SPAN_STEP_YEARS = 5
 
-/** 値ではない数：数え上げ・「1 本も来ない」・「1 日に」・年どうしの間・質問に出てきた年。 */
+/** 値ではない数：数え上げ・「1 本も来ない」・「1 人ずつ」・「1 日に」・年どうしの間・質問に出てきた年。 */
 export function isNotValue(
   token: NumberToken,
   text: string,
@@ -94,7 +102,7 @@ export function isNotValue(
 ): boolean {
   const { unit, value } = token
   if (unit === 'count') return value <= COUNT_MAX
-  if (value === 1 && (unit === 'day' || text.slice(token.end).startsWith('も'))) return true
+  if (value === 1 && (unit === 'day' || /^(?:も|ずつ)/.test(text.slice(token.end)))) return true
   if (unit !== 'year') return false
   const isSpan = value <= SPAN_MAX_YEARS && value % SPAN_STEP_YEARS === 0
   return isSpan || asked.some((each) => each.value === value)

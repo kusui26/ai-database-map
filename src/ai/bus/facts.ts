@@ -282,7 +282,7 @@ export function nationFacts(nation: TransitNation): FactLine[] {
       changes.since2010.noSunday.textJa,
       changes.since2010.noWeekend.textJa,
       changes.since2023.textJa,
-      `数えた市区町村は ${counts.municipalities}（政令指定都市は区ごと）。使った時刻表は ${counts.timetables}`,
+      `数えたのは ${counts.municipalities} の市区町村（政令指定都市は区ごと）。使った時刻表は ${counts.timetables}`,
     ].map(general),
     ...groupFacts(nation, aboutPeopleJa),
   ]

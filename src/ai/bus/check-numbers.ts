@@ -48,13 +48,35 @@ function roundsTo(exact: number, rounded: number): boolean {
   return digits > 0 && Math.round(exact / step) * step === rounded
 }
 
+/** 単位が「だれの数か」を持つもの（年や距離には、持ち主が無い）。 */
+const OWNED_UNITS: ReadonlySet<NumberToken['unit']> = new Set([
+  'people',
+  'areas',
+  'percent',
+  'share',
+  'trips',
+  'km2',
+])
+
+/** 値の行の境の数（「10 人以上が住む地区」「5 本以下」）を、ふつうの数のように言っている。 */
+const BOUND_UNITS: ReadonlySet<NumberToken['unit']> = new Set(['people', 'trips', 'percent'])
+function isBoundOnly(asked: NumberToken, known: NumberToken): boolean {
+  return known.bound && !asked.bound && BOUND_UNITS.has(known.unit)
+}
+
+/** 単位が同じか。単位の無い数は、どの単位でもよい——ただし、値の行の単位の無い数を、人や本数とは読ませない（「1 路線か 0 で」と「0 人」）。 */
+function hasSameUnit(asked: NumberToken, known: NumberToken): boolean {
+  if (known.unit === 'bare') return !OWNED_UNITS.has(asked.unit)
+  return asked.unit === 'bare' || asked.unit === known.unit
+}
+
 function sameNumber(asked: NumberToken, known: NumberToken): boolean {
+  if (isBoundOnly(asked, known)) return false
   if (asked.unit === 'share') {
     const share = shareOf(known)
     return share !== null && Math.abs(share - asked.value) <= SHARE_SLACK
   }
-  const sameUnit = [asked.unit, known.unit].includes('bare') || asked.unit === known.unit
-  if (!sameUnit) return false
+  if (!hasSameUnit(asked, known)) return false
   return known.value === asked.value || (asked.about && roundsTo(known.value, asked.value))
 }
 
@@ -106,7 +128,7 @@ type AskedNumber = {
   readonly after: string
   /** 曜日を見る言葉（`dayPhrase`）。 */
   readonly phrase: string
-  /** 数のある文と、1 つ前の文と、質問（何の話かを見る）。 */
+  /** 数のある文と、1 つ前の文と、質問（何の話かを見る）。まちの名前は伏せてある（所沢市の「所」を、場所の話にしない）。 */
   readonly nearby: string
   /** 同じ文と、1 つ前の文と、質問に出てくる年。 */
   readonly years: readonly number[]
@@ -176,7 +198,8 @@ function saidMeasure(asked: AskedNumber): Measure | undefined {
 
 /** 何の数かを言わないとき、近くに要る言葉。 */
 const MEASURE_WORDS: Readonly<Record<NonNullable<Measure>, RegExp>> = {
-  over75: /75|高齢|お年寄り|年配|elder|senior|older/i,
+  over75:
+    /75 ?歳|高齢|お年寄り|年配|\b75 (?:or|and|years)|(?:aged|over) 75|75\+|elder|senior|older/i,
   flood: /洪水|浸水|水害|flood/i,
   population: /人口|全体|全員|全部|住民|市民|町民|村民|区民|total|population|altogether/i,
 }
@@ -248,16 +271,6 @@ function groupFits({ nearby }: AskedNumber, { group }: KnownNumber): boolean {
 function scopeFits({ nearby }: AskedNumber, { nationwide }: KnownNumber): boolean {
   return !nationwide || NATIONWIDE.test(nearby)
 }
-
-/** 単位が「だれの数か」を持つもの（年や距離には、持ち主が無い）。 */
-const OWNED_UNITS: ReadonlySet<NumberToken['unit']> = new Set([
-  'people',
-  'areas',
-  'percent',
-  'share',
-  'trips',
-  'km2',
-])
 
 /** 合う値だけにしぼる見方。 */
 type Narrow = (asked: AskedNumber, known: readonly KnownNumber[]) => readonly KnownNumber[]
@@ -347,26 +360,30 @@ function namesAround(reading: Reading, from: number, to: number): string[] {
   ]
 }
 
+/** まちの名前を伏せた形。終わりの「市」などは残す（「◯◯市の 75 歳以上は」を、まち全体の話と読むため）。 */
+const TOWN_MARK = (name: string): string => `${'□'.repeat(name.length - 1)}${name.slice(-1)}`
+
 /** 答えの中の数字 1 つに、まわりの言葉を添える。 */
 function askedNumber(token: NumberToken, reading: Reading): AskedNumber {
   const { text, tokens, mentions, question, towns, ownTown } = reading
   const { from, to } = nearbyRange(token.start, text)
   const sentence = text.slice(sentenceStart(text, token.start), to)
+  const ownTowns = [...towns, ...(ownTown === null ? [] : [ownTown])]
+  const hideTowns = (words: string): string =>
+    ownTowns.reduce((rest, name) => rest.replaceAll(name, TOWN_MARK(name)), words)
   const askedYears = yearsIn(numbersIn(question))
   const owner = ownerOf(token, text, mentions)
   return {
     token,
-    before: clauseBefore(text, token.start),
+    before: hideTowns(clauseBefore(text, token.start)),
     after: text.slice(token.end),
     phrase: dayPhrase(reading, token),
-    nearby: `${text.slice(from, to)}\n${question}`,
+    nearby: hideTowns(`${text.slice(from, to)}\n${question}`),
     years: [...yearsIn(numbersIn(text.slice(from, to))), ...askedYears],
     around: namesAround(reading, from, to),
     owner,
     isOwnedByTown: owner !== null && towns.includes(owner),
-    namesTown: [...towns, ...(ownTown === null ? [] : [ownTown])].some((name) =>
-      sentence.includes(name),
-    ),
+    namesTown: ownTowns.some((name) => sentence.includes(name)),
     bounds: boundsIn(text, token.start, token.start, tokens),
   }
 }

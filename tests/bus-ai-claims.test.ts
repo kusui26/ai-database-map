@@ -197,6 +197,7 @@ describe('だれの・何の数か（数は合っていても、言っている�
     '土佐清水市では、1,303 人が、1 路線だけの場所に住んでいます。',
     'グリーンハイツには 703 人が住んでいます。',
     '75 歳以上は 400 人です。',
+    '1 路線だけの場所の人口は 1,303 人です。',
   ])('正しく言えば通す：%s', (answer) => {
     expect(kinds(answer)).toEqual([])
   })
@@ -204,11 +205,124 @@ describe('だれの・何の数か（数は合っていても、言っている�
   it('質問で言っていれば、答えでは省いてよい。ただし、まち全体の話にすり替えてはいけない', () => {
     const people = { question: '1 路線だけの場所に住む人は何人？' }
     expect(kinds('土佐清水市には 1,303 人が住んでいます。', people)).toEqual([])
+    // 質問で言っていても、「◯◯市の 75 歳以上は」と言い切れば、まち全体の数に読める
+    const older = { question: '1 路線だけの場所に住む 75 歳以上は何人？' }
+    expect(kinds('75 歳以上は 400 人です。', older)).toEqual([])
+    expect(kinds('土佐清水市の 75 歳以上は 400 人です。', older)).toEqual(['set'])
     const green = { question: 'グリーンハイツは何人？' }
     expect(kinds('703 人が住んでいます。', green)).toEqual([])
     expect(kinds('土佐清水市の 1 路線だけの場所に、703 人が住んでいます。', green)).toEqual([
       'subject',
     ])
+  })
+
+  it('まちの名前の中の「所」「遠」を、場所の話と読まない（所沢市・遠賀町）', () => {
+    for (const name of ['所沢市', '遠賀町']) {
+      const town = municipalityOf(townRow({ name, label: `埼玉県${name}` }))
+      const facts = ofTown(
+        name,
+        withNames(namesOfTown(town), [
+          ...generalFacts(town.summaryJa),
+          ...overviewFacts(town),
+          ...yearFacts(town.oneLine.byYear),
+        ]),
+      )
+      expect(kinds(`${name}の 75 歳以上は 400 人です。`, { facts }), name).toEqual(['set'])
+      expect(kinds(`${name}には 1,303 人が住んでいます。`, { facts }), name).toEqual(['set'])
+      expect(kinds(`${name}の人口は 1,303 人です。`, { facts }), name).toEqual(['measure'])
+      expect(kinds(`${name}の人口は 10,962 人です。`, { facts }), name).toEqual([])
+    }
+  })
+
+  it('数の中の 75（「975 人」）を、75 歳以上の話と読まない', () => {
+    const facts = generalFacts(['うち 75 歳以上は 975 人（20%）です。'])
+    expect(kinds('そこに住む人は 975 人です。', { facts })).toEqual(['measure'])
+    expect(kinds('75 歳以上は 975 人です。', { facts })).toEqual([])
+    expect(kinds('975 people are 75 or older.', { facts, language: 'en' })).toEqual([])
+  })
+
+  it('1 字の地区の名前（「上」「椿」）は、名前として書かれているときだけ（「75 歳以上は」の「上」は違う）', () => {
+    const town = municipalityOf(
+      townRow({
+        districts: [
+          townDistrict({ district: '椿', people: 1_560 }),
+          townDistrict({ district: '上', people: 79 }),
+        ],
+      }),
+    )
+    const facts = ofTown(
+      town.nameJa,
+      withNames(namesOfTown(town), [
+        ...generalFacts(town.summaryJa),
+        ...overviewFacts(town),
+        ...districtFacts(town.districts),
+      ]),
+    )
+    expect(kinds('土佐清水市の 75 歳以上は 400 人です。', { facts })).toEqual(['set'])
+    expect(kinds('1 路線だけの場所に 1,560 人が住んでいます。', { facts })).toEqual(['subject'])
+    expect(kinds('いちばん多い地区は、椿の 1,560 人です。', { facts })).toEqual([])
+    expect(kinds('上には 79 人が住んでいます。', { facts })).toEqual([])
+    expect(kinds('上には 1,560 人が住んでいます。', { facts })).toEqual(['subject'])
+  })
+
+  it('まちの名前が入った地区の名前（神恵内村の「大字神恵内村」）は、地区の名前', () => {
+    const district = '大字神恵内村'
+    const town = municipalityOf(
+      townRow({ name: '神恵内村', districts: [townDistrict({ district, people: 485 })] }),
+    )
+    const facts = ofTown(
+      town.nameJa,
+      withNames(namesOfTown(town), [
+        ...generalFacts(town.summaryJa),
+        ...districtFacts(town.districts),
+      ]),
+    )
+    expect(kinds(`${district}には 485 人が住んでいます。`, { facts })).toEqual([])
+    expect(kinds('この場所に 485 人が住んでいます。', { facts })).toEqual(['subject'])
+  })
+
+  it('会社の名前がまちの名前でも（コミュニティバス）、会社の数を、まちの数と取り違えない', () => {
+    const names = { districts: [], lines: [], operators: ['矢巾町', '岩手県交通'] }
+    const facts = ofTown(
+      '矢巾町',
+      withNames(names, generalFacts(['会社で分けると、矢巾町 775 人・岩手県交通 37 人'])),
+    )
+    expect(kinds('この場所に 775 人が住んでいます。', { facts })).toEqual(['subject'])
+  })
+
+  it('値の行の、境の数・幅のはじめの数・1 人ずつの 1 を、ふつうの数と読まない', () => {
+    const facts = generalFacts([
+      '10 人以上が住む地区の中で、割合がいちばん高い地区です。',
+      '色は、割合（30〜60%）です。',
+      '1 人ずつの情報は入っていません。',
+      '定時のバスは 1 路線か 0 です。',
+    ])
+    for (const people of [10, 30, 1, 0]) {
+      expect(kinds(`そこに住む人は ${people} 人です。`, { facts }), String(people)).toEqual([
+        'number',
+      ])
+    }
+    expect(kinds('10 人以上が住む地区です。', { facts })).toEqual([])
+    expect(kinds('割合は 30〜60% です。', { facts })).toEqual([])
+    expect(kinds('1 人ずつの情報は入っていません。', { facts })).toEqual([])
+  })
+
+  it('1 つの文に地区が 2 つあっても、どちらの数かを見る', () => {
+    const names = { districts: ['中浜', '松尾'], lines: [], operators: [] }
+    const facts = ofTown(
+      '土佐清水市',
+      withNames(names, generalFacts(['多いのは中浜の 369 人で、次が松尾の 232 人です。'])),
+    )
+    expect(kinds('松尾には 232 人が住んでいます。', { facts })).toEqual([])
+    expect(kinds('松尾には 369 人が住んでいます。', { facts })).toEqual(['subject'])
+  })
+
+  it('別の分け方の人を言う文の数を、1 路線だけの場所の人にしない', () => {
+    const facts = generalFacts([
+      '歩いて行けるバス停が見つからない場所に、2,046 人が住んでいます（人口の 19%）。',
+    ])
+    expect(kinds('そこに住む人は 2,046 人です。', { facts })).toEqual(['group'])
+    expect(kinds('バス停が見つからない場所に 2,046 人が住んでいます。', { facts })).toEqual([])
   })
 
   it('路線の名前の中の地区の名前（「気比三原線」の三原）を、数の持ち主にしない', () => {
@@ -231,6 +345,25 @@ describe('だれの・何の数か（数は合っていても、言っている�
       `気比には 674 人が住んでいて、来るのは豊岡市「気比三原線」だけで、平日は片道 ${trips} 本です。`
     expect(kinds(said(5), { facts })).toEqual([])
     expect(kinds(said(3), { facts })).toEqual(['subject'])
+    // 値の行の側でも（まちの文の「気比（…「気比三原線」だけ・平日は片道 5 本）」の 5 本は、気比の数）
+    const only = ofTown(
+      town.nameJa,
+      withNames(
+        namesOfTown(town),
+        generalFacts(['その地区は、気比（豊岡市「気比三原線」だけ・平日は片道 5 本）です。']),
+      ),
+    )
+    expect(kinds('気比では、平日は片道 5 本です。', { facts: only })).toEqual([])
+  })
+
+  it('条件を言った文でも、名前のある地区の数は、その地区の値', () => {
+    const names = { districts: ['中浜'], lines: [], operators: [] }
+    const facts = ofTown(
+      '土佐清水市',
+      withNames(names, generalFacts(['いちばん多い地区は、中浜の 369 人です。'])),
+    )
+    const answer = '平日 5 本以下の地区は、369 人が住む中浜です。'
+    expect(kinds(answer, { facts, question: '平日 5 本以下の地区は？' })).toEqual([])
   })
 
   it('会社ごとに分けた人の数は、その会社の名前と一緒に言う', () => {
@@ -261,6 +394,8 @@ describe('増える・減るの向き', () => {
     expect(kinds('75 歳以上は、2050 年には 300 人に増える推計です。')).toEqual(['trend'])
     expect(kinds('グリーンハイツは、2050 年には 415 人に増えます。')).toEqual(['trend'])
     expect(kinds('グリーンハイツは、2050 年には 415 人に減ります。')).toEqual([])
+    // いまの数を 2050 年の数として言うのは、向きではなく、年の誤り
+    expect(kinds('2050 年には 1,303 人に増える推計です。')).toEqual(['year'])
     // 別のもの（割合）の向きは、その数の向きではない
     expect(kinds('2050 年には 652 人になり、75 歳以上の割合は増えます。')).toEqual([])
     const english = (words: string) => `By 2050, the number will ${words} to 652 people.`

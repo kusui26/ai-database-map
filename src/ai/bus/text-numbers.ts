@@ -57,6 +57,9 @@ const ABOUT = /(?:約|およそ|ほぼ|about|around|approximately|nearly|roughly
 const BOUND =
   /^\s*(?:以上|以下|未満|以内|より|を超え|を下回|を上回|超|or (?:more|less|fewer)|and (?:over|above|older|under|below))/i
 
+/** 英語は、境の言葉が数の前にある（「less than 1%」）。 */
+const BOUND_BEFORE = /(?:(?:less|more|fewer) than|at (?:least|most)|under|over)\s*$/i
+
 /** 数のあとの言葉 → 単位（上から順に見る）。 */
 const UNITS: readonly (readonly [RegExp, NumberUnit])[] = [
   [/^\s*(?:%|パーセント|percent)/i, 'percent'],
@@ -108,7 +111,7 @@ function spanOf(text: string, start: number, end: number): Omit<NumberToken, 'va
     raw: text.slice(start, end),
     ...{ start, end },
     about: ABOUT.test(text.slice(0, start)),
-    bound: BOUND.test(text.slice(end)),
+    bound: BOUND.test(text.slice(end)) || BOUND_BEFORE.test(text.slice(0, start)),
   }
 }
 
@@ -169,13 +172,26 @@ export function plainText(text: string): string {
   return text.normalize('NFKC').replaceAll('**', '').replaceAll('km2', '平方キロ')
 }
 
+/** 幅（「3〜6 本」「10〜30%」）のはじめの数には単位が無いので、終わりの数の単位を付ける。 */
+const RANGE = /^\s*[〜~–]\s*$/
+function withRangeUnit(
+  token: NumberToken,
+  next: NumberToken | undefined,
+  text: string,
+): NumberToken {
+  const isRange =
+    token.unit === 'bare' && next !== undefined && RANGE.test(text.slice(token.end, next.start))
+  return isRange ? { ...token, unit: next.unit } : token
+}
+
 /** 文（`plainText` を通したもの）の中の数字（出てくる順）。 */
 export function numbersIn(text: string): NumberToken[] {
   const specials = specialNumbers(text)
   const inSpecial = ({ start, end }: NumberToken): boolean =>
     specials.some((each) => start < each.end && end > each.start)
   const plain = plainNumbers(text).filter((token) => !inSpecial(token))
-  return [...specials, ...plain].sort((a, b) => a.start - b.start)
+  const all = [...specials, ...plain].sort((a, b) => a.start - b.start)
+  return all.map((token, index) => withRangeUnit(token, all[index + 1], text))
 }
 
 /** 割合の値を 0〜1 にそろえる（% と、割・分数）。割合でなければ null。 */

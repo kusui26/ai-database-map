@@ -81,6 +81,11 @@ function futureYearOf(
   return year !== null && year >= FIRST_FUTURE_YEAR ? year : null
 }
 
+/** 先の年の、人の数（「2050 年：40 人（うち 75 歳以上 16 人・40%）」の 40% は、人の数ではない）。 */
+function futurePeople(known: readonly KnownNumber[]): KnownNumber[] {
+  return known.filter(({ token, year }) => token.unit === 'people' && year !== null)
+}
+
 /** 同じものの、いまの数（同じ組＝同じ地区かまちの、同じ種類の数）。 */
 function currentOf(future: KnownNumber, known: readonly KnownNumber[]): number | null {
   const current = known.find(
@@ -121,7 +126,7 @@ function singleTrendViolations(
     const year = futureYearOf(token, sentence, language)
     const direction = saidDirection(token, sentence, language)
     if (year === null || direction === null) return []
-    const before = known
+    const before = futurePeople(known)
       .filter((each) => each.year === year && each.token.value === token.value)
       .flatMap((each) => currentOf(each, known) ?? [])
     const isWrong = (now: number): boolean => (direction === 'up') !== token.value > now

@@ -44,5 +44,8 @@ describe('答えが開くまち', () => {
     expect(town.mayOpen(FUJIEDA, SHIMADA)).toBe(false)
     town.asked(FUJIEDA)
     expect(town.mayOpen(FUJIEDA, SHIMADA)).toBe(true)
+    // 前の質問のときのまちは、次の質問では「動いていない」とみない
+    town.asked(KOHOKU)
+    expect(town.mayOpen(FUJIEDA, SHIMADA)).toBe(false)
   })
 })

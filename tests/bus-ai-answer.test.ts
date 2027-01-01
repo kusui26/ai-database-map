@@ -16,6 +16,7 @@ import { knowledgeFacts } from '@/ai/bus/knowledge'
 import { answerBusLine } from '@/ai/bus/line-answer'
 import { knownPresetOf, presetAnswer } from '@/ai/bus/presets'
 import { isPresetQuestion } from '@/ai/bus/receive'
+import { spokenQueryOf } from '@/ai/bus/spoken-query'
 import { askOf } from '@/ai/bus/tools'
 import { suggestionsFor } from '@/ai/assemble'
 import { nationOf } from '@/domain/transit/nation'
@@ -194,6 +195,19 @@ describe('どのまちのことか', () => {
     }
     const missing = await answerBus(ask({ query: { districts: ['大浜のほう'] } }), OPEN)
     expect(textOf(missing)).toContain('「大浜のほう」は、')
+  })
+
+  it('まちの名前で始まる地区の名前（小川町の「小川町南」）は、そのままで当てる（「南原」まで当てない）', async () => {
+    TOWNS.set(
+      '11343',
+      townRow({
+        ...{ code: '11343', name: '小川町', label: '埼玉県小川町' },
+        districts: ['小川町南', '南原'].map((district) => townDistrict({ district })),
+      }),
+    )
+    const open = { openCode: '11343', onBusScreen: true }
+    const answer = await answerBus(ask({ query: { districts: ['小川町南'] } }), open)
+    expect(answer.effect.districtJa).toBe('小川町南')
   })
 
   it('AI が、地区の名前の所にまち自身の名前を入れたら、まちの全体', async () => {
@@ -437,14 +451,13 @@ describe('路線を聞かれたとき', () => {
     )
   })
 
-  it('いくつかの区を通る路線の、この路線だけの所の人は、区を足す', async () => {
-    const both = [wardRow('22101', '葵区', 100.4), wardRow('22102', '駿河区', 50.4)]
-    const [first, second] = both
-    if (first === undefined || second === undefined) throw new Error('見本が無い')
-    TOWNS.set('22101', first).set('22102', second)
-    const answer = await line('しずてつジャストライン', '静岡市', NATION)
-    expect(answer.final).toBe('never')
-    expect(db.transitLine).toHaveBeenCalledWith(ABE.id)
+  it('いくつかの区を通る路線の、この路線だけの所の人は、四捨五入する前の数を足す', async () => {
+    TOWNS.set('22101', wardRow('22101', '葵区', 100.4)).set(
+      '22102',
+      wardRow('22102', '駿河区', 50.4),
+    )
+    // 「線」に当たるのは、2 つの区を通る安倍線（100.4 ＋ 50.4 人）と、清水区の 2 路線（703.039 ＋ 600.4 人）
+    expect(textOf(await line('線', '静岡市', NATION))).toContain('合わせて 1,454 人です。')
     TOWNS.set('22101', wardRow('22101', '葵区', 14_904)).set('22102', wardRow('22102', '駿河区', 0))
   })
 
@@ -552,6 +565,14 @@ describe('決まった質問（AI を使わない）', () => {
     expect(await counted(busQuestionJa('outlook'))).toBe(true)
   })
 
+  it('開いているまちの地区の質問も、AI の回数に数えない。駅を選んでいるあいだは、まだ決められないので数える', async () => {
+    const question = '東町は、2050 年にはどうなる？'
+    const bus = { municipality: '22209' }
+    expect(await isPresetQuestion(question, { bus })).toBe(true)
+    expect(await isPresetQuestion(question, {})).toBe(false)
+    expect(await isPresetQuestion(question, { bus, selectedGrp: '島田#0' })).toBe(false)
+  })
+
   it('決まった質問と数えたもの（AI の回数に数えない）には、いつも AI なしで答えられる', async () => {
     const texts = ['東町', '小川町', '島田市', '島田市東町', '府中市', '静岡市', 'このまち', 'ほげ']
     const situations = [
@@ -608,6 +629,23 @@ describe('AI が止まっているとき', () => {
     })
     const top = await fallbackAnswer('人の多い順に 2 地区だけで、候補の一覧を作って', OPEN, true)
     expect(top.effect.panel).toMatchObject({ total: 3, listed: 2 })
+  })
+
+  it.each([
+    ['75 歳以上が半分以上の地区だけで、候補の一覧を作って', { minOver75: 50 }],
+    ['75 歳以上が 3 割以上の地区を教えて', { minOver75: 30 }],
+    ['75 歳以上の割合が 40% 以上の地区は？', { minOver75: 40 }],
+    ['1,000 人以上が住む地区は？', { minPeople: 1_000 }],
+    ['日曜に来ない地区は？', { sunday: 'none' }],
+    ['日曜も来る地区は？', { sunday: 'some' }],
+    ['平日 3 本以下で、100 人以上の地区の一覧', { maxTrips: 3, minPeople: 100 }],
+    ['上位 3 つの地区', { limit: 3 }],
+    ['候補の一覧を作って', {}],
+    // 読めない言葉が 1 つでも残れば、何も読まない
+    ['平日 5 本以下で、坂の多い地区は？', null],
+    ['平日 5 本より少ない地区は？', null],
+  ])('決まりで読める言い方：%s', (question, query) => {
+    expect(spokenQueryOf(question, [])).toEqual(query)
   })
 
   it('条件を読み切れなければ、絞っていないと言う（聞かれた条件で絞ったように見せない）', async () => {

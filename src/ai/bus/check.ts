@@ -28,9 +28,8 @@ const LINE_LIKE = /「([^「」]{1,40}(?:線|系統|ルート|コース|号|便|
 
 /** 渡した値にも質問にも無い路線の名前。 */
 function nameViolations({ answer, question, facts }: CheckInput): Violation[] {
-  const known = plainText(
-    [question, ...facts.flatMap((each) => [each.subjectJa ?? '', each.textJa])].join('\n'),
-  )
+  const texts = [question, ...facts.map(({ textJa }) => textJa)].map(plainText)
+  const known = [...texts, ...givenNames(facts)].join('\n')
   return [...plainText(answer).matchAll(LINE_LIKE)]
     .map(([, name = '']) => name)
     .filter((name) => !known.includes(name))

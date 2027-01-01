@@ -110,7 +110,7 @@ describe('曜日と本数', () => {
   })
 
   it('前の数に付いたかっこの曜日を、次の数の曜日にしない', () => {
-    expect(kinds('中浜は、片道 9 本（平日）で、75 歳以上は 46% です。')).toEqual([])
+    expect(kinds('中浜は、片道 9 本（平日）で、お年寄りの割合は 46% です。')).toEqual([])
   })
 
   it('割合も、曜日の話かを見る（「1 本も」の 1 は、値ではないので、曜日との間に入ってもよい）', () => {
@@ -184,6 +184,24 @@ describe('地区と、来る路線', () => {
     const facts = ofTown('枝幸町', withNames(names, sakae))
     expect(kinds('枝幸町には、窪津線も来ます。', { facts })).toEqual([])
     expect(kinds('幸町には、窪津線も来ます。', { facts })).toEqual(['line'])
+  })
+
+  it('会社の名前の中の地区の名前（加古川市の「加古」）・会社と同じ名前の路線を、取り違えない', () => {
+    const kako = districtFacts(
+      TOWN.districts.slice(1, 2).map((each) => ({ ...each, nameJa: '加古' })),
+    )
+    const names = namesOfTown({
+      districts: [{ nameJa: '加古' }, { nameJa: '中浜' }],
+      lines: [
+        ...TOWN.lines,
+        { operatorJa: '加古川市', nameJa: 'かこバス' },
+        { operatorJa: '巡回バス', nameJa: '巡回バス' },
+      ],
+    })
+    const facts = withNames(names, kako)
+    expect(kinds('来るのは、加古川市の「かこバス」だけです。', { facts })).toEqual([])
+    expect(kinds('加古に来るのは、巡回バスの「足摺線」だけです。', { facts })).toEqual([])
+    expect(kinds('加古に来るのは、「かこバス」だけです。', { facts })).toEqual(['line'])
   })
 
   it('打ち消した路線・どちらの名前か分からないもの・渡していない地区は、止めない', () => {

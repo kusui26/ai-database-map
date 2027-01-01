@@ -94,14 +94,25 @@ function readable(names: readonly string[]): Set<string> {
   return new Set(names.map(plainText).filter((name) => name.length > 1))
 }
 
-/** 地区と路線の名前の出てくる所。地区にも路線にもある名前は、どちらのことか分からないので取らない。 */
+/**
+ * 地区と路線の名前の出てくる所。会社の名前も一緒に探す（「加古川市」の中の「加古」を、地区の名前にしない）。地区・路線・会社のうち 2 つ以上に
+ * ある名前（「巡回バス」という会社と路線）は、どれのことか分からないので取らない。
+ */
 export function namedIn(text: string, facts: readonly FactLine[]): Named[] {
   const names = townNames(facts)
-  const districts = readable(names.flatMap((each) => each.districts))
-  const lines = readable(names.flatMap((each) => each.lines))
-  return mentionsIn(text, [...districts, ...lines]).flatMap((mention) => {
-    const [isDistrict, isLine] = [districts.has(mention.nameJa), lines.has(mention.nameJa)]
-    if (isDistrict === isLine) return []
-    return [{ ...mention, kind: isDistrict ? ('district' as const) : ('line' as const) }]
+  const kinds = [
+    ['district', readable(names.flatMap((each) => each.districts))],
+    ['line', readable(names.flatMap((each) => each.lines))],
+    ['operator', readable(names.flatMap((each) => each.operators))],
+  ] as const
+  return mentionsIn(
+    text,
+    kinds.flatMap(([, each]) => [...each]),
+  ).flatMap((mention) => {
+    const [found, ...others] = kinds.filter(([, each]) => each.has(mention.nameJa))
+    const kind = found?.[0]
+    return kind === undefined || kind === 'operator' || others.length > 0
+      ? []
+      : [{ ...mention, kind }]
   })
 }

@@ -438,6 +438,10 @@ describe('使わない言葉', () => {
       // 聞かれていないのに、廃止の話を始めない
       expect(bannedWordsIn(answer), answer).not.toEqual([])
     }
+    // 照合の入口からも、質問が渡る
+    const said = '足摺線が無くなった場合、歩いて行けるバスが来なくなる場所です。'
+    expect(kinds(said, { question })).toEqual([])
+    expect(kinds(said)).toEqual(['word'])
     expect(bannedWordsIn('足摺線は無くなります。', question)).toEqual(['無くな'])
     expect(bannedWordsIn('足摺線が無くなる予定はありません。', question)).not.toEqual([])
   })

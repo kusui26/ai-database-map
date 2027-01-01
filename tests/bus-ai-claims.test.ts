@@ -13,6 +13,7 @@ import {
   type FactLine,
   generalFacts,
   leaderFacts,
+  lineFacts,
   namesOfTown,
   nationFacts,
   ofTown,
@@ -21,9 +22,10 @@ import {
   yearFacts,
 } from '@/ai/bus/facts'
 import { type CheckInput } from '@/ai/bus/violation'
+import { lineOf } from '@/domain/transit/line'
 import { municipalityOf } from '@/domain/transit/municipality'
 import { nationOf } from '@/domain/transit/nation'
-import { overviewRow, townDistrict, townLine, townRow } from './fixtures/transit'
+import { KUBOTSU, lineRow, overviewRow, townDistrict, townLine, townRow } from './fixtures/transit'
 
 /** 平日しか走らない路線・時刻表の無い路線。 */
 const WEEKDAYS = townLine({ id: 'weekdays', name: '山手循環', saturday: 0, sunday: 0 })
@@ -393,6 +395,14 @@ describe('だれの・何の数か（数は合っていても、言っている�
     const said = (text: string) => kinds(text, { facts })
     expect(said('島田市では、日曜に 1 本も来ない所に住む人が 34% います。')).toEqual(['set'])
     expect(said('時刻表のある所では、日曜に 1 本も来ない所に住む人が 34% です。')).toEqual([])
+    // 1 路線だけの場所の全部の割合でもない
+    expect(
+      said('1 路線だけの場所に住む人のうち、日曜に 1 本も来ない所に住む人が 34% です。'),
+    ).toEqual(expect.arrayContaining(['set']))
+    const timed = generalFacts(['1 路線だけの場所のうち、日曜に 1 本も来ない所に住む人が 20%。'])
+    expect(
+      kinds('1 路線だけの場所では、日曜に 1 本も来ない所に住む人が 20% です。', { facts: timed }),
+    ).toEqual([])
   })
 
   it('会社ごとに分けた人の数は、その会社の名前と一緒に言う', () => {
@@ -586,6 +596,10 @@ describe('日曜に来るか', () => {
     expect(kinds(comes, { facts: partly })).toEqual(['service'])
     expect(kinds(none, { facts: partly })).toEqual(['service'])
     expect(kinds('日曜も来ますが、来ない所もあります。', { facts: partly })).toEqual([])
+    expect(kinds('場所によっては、日曜に来ません。', { facts: partly })).toEqual([])
+    // まちが 2 つの話では、どちらのまちのことか決められないので見ない
+    const two = [...factsOf(0), ...ofTown('島田市', factsOf(1_303.439))]
+    expect(kinds('島田市は、日曜は 1 本も来ません。', { facts: two })).toEqual([])
   })
 
   it('場所によって日曜の来方が違う地区では、どちらも言い切れない', () => {
@@ -619,6 +633,42 @@ describe('日曜に来るか', () => {
     expect(kinds('足摺岬に来るのは、場所によって、足摺線か山手循環だけです。')).toEqual([])
     expect(kinds('足摺岬に来るのは、足摺線と山手循環だけです。')).toEqual([])
     expect(kinds('中浜に来るのは、足摺線だけです。')).toEqual([])
+    // 「だけ」と言わない・一部の所のことだと言っている文は、止めない
+    expect(kinds('足摺岬には、足摺線が来ます。')).toEqual([])
+    expect(kinds('足摺岬には、足摺線だけが来る所もあります。')).toEqual([])
+  })
+
+  it('路線が日曜に来る所と来ない所があれば、「来る」は言える', () => {
+    const town = municipalityOf(
+      townRow({
+        districts: [
+          townDistrict({ district: '松尾', people: 200, sunday: 0 }),
+          townDistrict({ district: '中浜', people: 100, sunday: 8 }),
+        ],
+      }),
+    )
+    const facts = withNames(namesOfTown(town), districtFacts(town.districts))
+    expect(kinds('足摺線は、日曜も来ます。', { facts })).toEqual([])
+    expect(kinds('足摺線は、日曜には来ません。', { facts })).toEqual(['service'])
+  })
+
+  it('路線を聞かれた答えの地区の行（日曜に来るかは分からない）と、地区の一覧の行が、どちらもあれば合わせる', () => {
+    const line = lineOf(lineRow())
+    const names = { districts: ['中浜', '山路'], lines: ['足摺線', '窪津線'], operators: [] }
+    const ofLine = withNames(names, lineFacts(line))
+    // 路線の全体の本数では、地区のことは言えない
+    expect(kinds('中浜は、日曜も来ます。', { facts: ofLine })).toEqual(['service'])
+    const mixed = municipalityOf(
+      townRow({
+        districts: [
+          townDistrict({ people: 300 }),
+          townDistrict({ lineId: KUBOTSU.id, people: 100, sunday: 5 }),
+        ],
+      }),
+    )
+    const both = [...ofLine, ...withNames(names, districtFacts(mixed.districts))]
+    expect(kinds('中浜は、日曜も来ます。', { facts: both })).toEqual([])
+    expect(kinds('中浜には、窪津線が来ます。', { facts: both })).toEqual([])
   })
 
   it('場所によって違う地区・時刻表の無い地区・一部の所の話は、止めない', () => {

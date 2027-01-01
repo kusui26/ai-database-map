@@ -167,7 +167,7 @@ function numbersOfFact(
       days: knownDays(text, token, tokens),
       bounds: boundsIn(text, token.start, sentenceEnd(text, token.start), tokens),
       isPartly: isPartlyIn(fact, token, before),
-      baseWords: fact.nationwide ? null : baseWordsOf(text, token, tokens),
+      baseWords: baseWordsOf(text, token, tokens),
     }
   })
 }

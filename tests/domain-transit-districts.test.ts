@@ -130,7 +130,7 @@ describe('絞る', () => {
   })
 
   it('地区の名前は、丁目の数字の書き方・「大字」の有る無しの違いを見ない', () => {
-    const written = ['豊島五丁目', '豊島十五丁目', '大字金谷', '中浜']
+    const written = ['豊島五丁目', '豊島十五丁目', '大字金谷', '中浜', '南', '南原']
     const town = rowOf({ districts: written.map((name) => district(name, KUBOTSU, {})) })
     const found = (asked: string) =>
       districtListOf(town, { districts: [asked] }).districts.map(({ nameJa }) => nameJa)
@@ -139,6 +139,8 @@ describe('絞る', () => {
     expect(found('金谷')).toEqual(['大字金谷'])
     expect(found('大字中浜')).toEqual(['中浜'])
     expect(found('　')).toEqual([])
+    // 1 字の言葉は、その名前の地区だけ
+    expect(found('南')).toEqual(['南'])
   })
 
   it('人の数・75 歳以上・2050 年は、表に出る数で比べる', () => {

@@ -792,6 +792,13 @@ describe('地区の一部の人だけを数えた地区', () => {
       '条件に合う路線の来る所の人は、5,562 人のうち 448 人',
       '住んでいる人 5,562 人',
     ])
+    // 一部の人の行に書いてある、地区の全部の人の数は、そのまま言ってよい
+    const only = rows.slice(0, 1)
+    const answer = '中津川の、1 路線だけの場所に住む人は 5,562 人です。'
+    const said = { answer, question: 'バスが 1 路線だけの地区は？', language: 'ja' as const }
+    expect(
+      checkAnswer({ ...said, facts: only }).filter(({ detail }) => detail.includes('5,562')),
+    ).toEqual([])
   })
 
   it('一部の人の数を、地区の全部の人のように言えば止める', async () => {
@@ -804,6 +811,9 @@ describe('地区の一部の人だけを数えた地区', () => {
     expect(said('中津川に来るのは、窪津線だけです。')).toEqual(['line'])
     expect(said('中津川では、5,562 人のうち 448 人の所に、日曜のバスが来ません。')).toEqual([])
     expect(said('中津川に住んでいる人は 5,562 人です。')).toEqual([])
+    // 一部の所の 75 歳以上（168 人）も、地区の全部（337 人）のようには言えない
+    expect(said('中津川の 75 歳以上は 168 人です。')).toEqual(['set'])
+    expect(said('中津川の 75 歳以上は 337 人です。')).toEqual([])
     expect(said('中浜に住んでいる人は 100 人です。')).toEqual([])
   })
 })

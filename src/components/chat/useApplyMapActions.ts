@@ -18,7 +18,8 @@
  * 送り直しは replace、回答の途中で「戻る／進む」を押されたら書かない（2026-10-02）。
  *
  * バスの地図でまちを開く操作（`showMunicipality`・2027-01-01・PR-4）は **`?m` に書く**。1 つの地区の答えなら、そのまちが開いてから
- * 地区へ寄せる（`mapStore.requestTransitFocus`）。バスの画面でなければ何もしない（答えの下のリンクから開ける）。
+ * 地区へ寄せる（`mapStore.requestTransitFocus`）。バスの画面でなければ何もしない（答えの下のリンクから開ける）。答えを待つあいだに、利用者が
+ * ほかのまちへ移っていたら、開かない（`answerTown.ts`）。
  *
  * 携帯でチャットを開いているときの `selectStation` は、駅を選ぶが詳細のシートは開かない
  * （`?sheet=closed`）。シートがチャットを覆って回答が読めなくなるため。駅詳細は会話の中に出す（A4）。
@@ -35,6 +36,7 @@ import { useBusUrlState } from '@/components/transit/useBusUrlState'
 import { useChatStore } from '@/stores/chatStore'
 import { useMapStore } from '@/stores/mapStore'
 import { type AnswerHistory } from './answerHistory'
+import { type AnswerTown } from './answerTown'
 
 /** 地点を指したときのズーム（250m メッシュ 1 枚が画面に収まるくらい）。 */
 const POINT_ZOOM = 15
@@ -60,8 +62,12 @@ export function writesUrl(response: MapResponse): boolean {
   return response.mapActions.some((action) => URL_ACTION_TYPES.has(action.type))
 }
 
-/** 応答の地図操作を当てる。URL を書く操作は、その回答の履歴の約束に従う。 */
-export type MapActionsApplier = (response: MapResponse, answerHistory: AnswerHistory) => void
+/** 応答の地図操作を当てる。URL を書く操作は、その回答の履歴の約束に、まちを開く操作は、その回答のまちの約束に従う。 */
+export type MapActionsApplier = (
+  response: MapResponse,
+  answerHistory: AnswerHistory,
+  answerTown: AnswerTown,
+) => void
 
 export function useApplyMapActions(): MapActionsApplier {
   const { setGrp, setPoint, setRadiusM, keepSheetClosed } = useMapUrlState()
@@ -75,11 +81,11 @@ export function useApplyMapActions(): MapActionsApplier {
   const setMarkedPoint = useMapStore((state) => state.setMarkedPoint)
   const setHighlightedPoints = useMapStore((state) => state.setHighlightedPoints)
   const requestFlyTo = useMapStore((state) => state.requestFlyTo)
-  const { active: busOpen, openMunicipality } = useBusUrlState()
+  const { active: busOpen, code: busCode, openMunicipality } = useBusUrlState()
   const requestTransitFocus = useMapStore((state) => state.requestTransitFocus)
 
   return useCallback(
-    (response: MapResponse, answerHistory: AnswerHistory) => {
+    (response: MapResponse, answerHistory: AnswerHistory, answerTown: AnswerTown) => {
       const history = writesUrl(response) ? answerHistory.take() : null
       // 駅選択がある場合、駅への flyTo は選択が担う（重複 flyTo を避ける）。
       const hasSelect = response.mapActions.some((action) => action.type === 'selectStation')
@@ -112,6 +118,7 @@ export function useApplyMapActions(): MapActionsApplier {
             break
           case 'showMunicipality':
             if (history === null || !busOpen) break
+            if (!answerTown.mayOpen(busCode, action.code)) break
             openMunicipality(action.code, history)
             if (action.districtJa !== null) {
               requestTransitFocus({ code: action.code, districtJa: action.districtJa })
@@ -149,6 +156,7 @@ export function useApplyMapActions(): MapActionsApplier {
       setHighlightedPoints,
       requestFlyTo,
       busOpen,
+      busCode,
       openMunicipality,
       requestTransitFocus,
     ],

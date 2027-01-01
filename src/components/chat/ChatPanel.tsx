@@ -31,6 +31,7 @@ import { useMapStore } from '@/stores/mapStore'
 import { useChatStore } from '@/stores/chatStore'
 import { type ChatUIMessage } from './types'
 import { createAnswerHistory } from './answerHistory'
+import { createAnswerTown } from './answerTown'
 import { chatBody } from './sendContext'
 import { ChatMessage } from './ChatMessage'
 import { JumpToLatest } from './JumpToLatest'
@@ -113,6 +114,8 @@ function ChatBody() {
   const applyMapActions = useApplyMapActions()
   // 1 回の回答で積む履歴は 1 つ（タブ・駅・ハザード・図をまとめて「戻る」1 回で取り消せる）。
   const answerHistory = useMemo(() => createAnswerHistory(), [])
+  // 答えを待つあいだに、利用者がほかのまちへ移っていたら、その答えではまちを開かない（バスの画面）。
+  const answerTown = useMemo(() => createAnswerTown(), [])
   const detailFocus = useApplyDetailFocus(answerHistory)
   const scroll = useChatScroll()
 
@@ -135,7 +138,7 @@ function ChatBody() {
       // data-map はサーバ検証済みだが、クライアントでも safeParse して型を確定＋失敗時は無視（防御的）。
       if (part.type !== 'data-map') return
       const parsed = mapResponseSchema.safeParse(part.data)
-      if (parsed.success) applyMapActions(parsed.data, answerHistory)
+      if (parsed.success) applyMapActions(parsed.data, answerHistory, answerTown)
     },
   })
 
@@ -161,6 +164,7 @@ function ChatBody() {
     if (trimmed.length === 0 || trimmed.length > MAX_INPUT_CHARS || busy) return
     detailFocus.reset() // 新しい回答の焦点は、前の回答と同じでも当て直す
     answerHistory.reset() // 新しい回答は、最初に URL を書くときに履歴を 1 つ積む
+    answerTown.asked(busCode)
     setAskedSubject(subject)
     setAskedTown(busCode)
     // 地図で駅を選択中なら、その選択を文脈として同送する（「この駅」等の解決に使う・P8e）。地図で地点を選んでいれば、

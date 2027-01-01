@@ -3,7 +3,7 @@
  *
  * 数字がすべて合っていても、言っていることが誤りのことがある：
  *
- * - **増える・減るの向き**：「3,073 人から 1,416 人に増える」
+ * - **増える・減るの向き**：「3,073 人から 1,416 人に増える」・「2050 年には 1,416 人に増える」
  * - **その地区に来ない路線**：「中浜に来るのは窪津線」（来るのは足摺線）
  * - **いちばんの地区**：いちばん人の多いグリーンハイツを差し置いて、「いちばん多いのは中浜」
  * - **日曜に来る・来ない**：日曜に 8 本来る中浜を「日曜に来ません」
@@ -12,7 +12,9 @@
  */
 
 import { type DistrictService, type FactLine } from './facts'
+import { type KnownNumber, knownNumbers } from './known-numbers'
 import { type Named, namedIn, numberedNames, townsIn, withoutNames, withoutOwnTown } from './names'
+import { yearBefore } from './number-words'
 import { numbersIn, type NumberToken, plainText } from './text-numbers'
 import { type CheckInput, type Violation } from './violation'
 import { sentencesOf } from './words'
@@ -60,6 +62,75 @@ function trendViolations(
       kind: 'trend',
       detail: sentence.slice(from.start, to.end + DIRECTION_REACH),
     }))
+}
+
+/** 推計の、はじめの先の年（これより先の数を「増える・減る」と言うときは、いまの数と比べている）。 */
+const FIRST_FUTURE_YEAR = 2030
+
+/** その数が、何年の数だと言っているか（英語は、文の中の先の年）。先の年でなければ null。 */
+function futureYearOf(
+  { start }: NumberToken,
+  sentence: string,
+  language: CheckInput['language'],
+): number | null {
+  const years = numbersIn(sentence).filter(({ unit }) => unit === 'year')
+  const year =
+    language === 'ja'
+      ? yearBefore(sentence.slice(0, start))
+      : (years.find(({ value }) => value >= FIRST_FUTURE_YEAR)?.value ?? null)
+  return year !== null && year >= FIRST_FUTURE_YEAR ? year : null
+}
+
+/** 同じものの、いまの数（同じ組・同じ種類・同じ持ち主）。 */
+function currentOf(future: KnownNumber, known: readonly KnownNumber[]): number | null {
+  const current = known.find(
+    ({ series, year, measure, subjectJa, ownerJa, token }) =>
+      series === future.series &&
+      year === null &&
+      token.unit === 'people' &&
+      measure === future.measure &&
+      subjectJa === future.subjectJa &&
+      ownerJa === future.ownerJa,
+  )
+  return current?.token.value ?? null
+}
+
+/** 先の数 1 つだけで「1,416 人に増える」と言う文の、向き（言っていなければ null）。 */
+function saidDirection(
+  { end }: NumberToken,
+  sentence: string,
+  language: CheckInput['language'],
+): 'up' | 'down' | null {
+  const [clause = ''] = sentence.slice(end, end + DIRECTION_REACH).split(/[、。]/)
+  const said = language === 'en' ? sentence : clause
+  const [up, down] = [UP.test(said), DOWN.test(said)]
+  if (up === down) return null
+  return up ? 'up' : 'down'
+}
+
+/** 先の数 1 つだけで言った向きが、いまの数と比べて逆のもの。同じ数がいくつもあれば、どれと比べても逆のときだけ。 */
+function singleTrendViolations(
+  sentence: string,
+  numbered: readonly string[],
+  known: readonly KnownNumber[],
+  language: CheckInput['language'],
+): Violation[] {
+  const paired = changesIn(sentence, numbered).flatMap(({ from, to }) => [from.start, to.start])
+  const tokens = numbersIn(withoutNames(sentence, numbered)).filter(
+    ({ unit, start }) => unit === 'people' && !paired.includes(start),
+  )
+  return tokens.flatMap((token) => {
+    const year = futureYearOf(token, sentence, language)
+    const direction = saidDirection(token, sentence, language)
+    if (year === null || direction === null) return []
+    const before = known
+      .filter((each) => each.year === year && each.token.value === token.value)
+      .flatMap((each) => currentOf(each, known) ?? [])
+    const isWrong = (now: number): boolean => (direction === 'up') !== token.value > now
+    return before.length > 0 && before.every(isWrong)
+      ? [{ kind: 'trend', detail: sentence.slice(token.start, token.end + DIRECTION_REACH) }]
+      : []
+  })
 }
 
 // --- 地区と路線の組 ----------------------------------------------------------------------------
@@ -219,8 +290,10 @@ export function claimViolations({ answer, facts, language }: CheckInput): Violat
   const services = servicesIn(facts)
   const leaders = leadersIn(facts)
   const numbered = numberedNames(facts)
+  const known = knownNumbers(facts)
   return sentencesOf(withoutOwnTown(plainText(answer), facts)).flatMap((sentence) => [
     ...trendViolations(sentence, numbered, language),
+    ...singleTrendViolations(sentence, numbered, known, language),
     ...(language === 'ja'
       ? [
           ...leaderViolations(sentence, facts, leaders),

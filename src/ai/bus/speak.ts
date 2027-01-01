@@ -139,7 +139,10 @@ const FIX_JA: Readonly<Record<Violation['kind'], (detail: string) => string>> = 
   number: (detail) => `「${detail}」は、渡した値に無い数です`,
   subject: (detail) => `「${detail}」は、別の地区かまちの数です`,
   year: (detail) => `「${detail}」は、別の年の数です`,
-  measure: (detail) => `「${detail}」は、別のもの（75 歳以上・洪水・全部の人）の数です`,
+  measure: (detail) =>
+    `「${detail}」は、別のもの（まちの人口・75 歳以上・洪水・1 路線だけの場所の人）の数です。何の数かを、渡した値のとおりに言ってください`,
+  set: (detail) =>
+    `「${detail}」は、まち全体の人の数ではありません。「バスが 1 路線だけの場所に住む人のうち」のように、どこに住む人の数かを言ってください`,
   day: (detail) => `「${detail}」は、別の曜日の数です`,
   condition: (detail) =>
     `「${detail}」は、その条件で数えた数ではありません。条件に合う数が渡した値に無ければ、条件なしの数だと言ってください`,

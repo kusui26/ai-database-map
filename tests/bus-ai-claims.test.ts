@@ -164,6 +164,87 @@ describe('条件をつけた数', () => {
   })
 })
 
+describe('だれの・何の数か（数は合っていても、言っていることが誤り）', () => {
+  it.each([
+    ['1 路線だけの場所の人を、まちの人口に', '土佐清水市の人口は 1,303 人です。', 'measure'],
+    ['75 歳以上の人を、全部の人に', '1 路線だけの場所に 400 人が住んでいます。', 'measure'],
+    ['地区 1 つの人を、まちの人に', '1 路線だけの場所に 703 人が住んでいます。', 'subject'],
+    ['75 歳以上の割合を、人口の割合に', '土佐清水市の人口の 31% は 75 歳以上です。', 'measure'],
+    ['75 歳以上を、まち全体の数に', '土佐清水市の 75 歳以上は 400 人です。', 'set'],
+    ['1 路線だけの場所の人を、まちの人に', '土佐清水市には 1,303 人が住んでいます。', 'set'],
+    [
+      '1 路線だけの場所の 2050 年を、まちの 2050 年に',
+      '土佐清水市は、2050 年には 652 人です。',
+      'set',
+    ],
+    ['まちの合計を、渡していない地区の数に', '山手には 1,303 人が住んでいます。', 'subject'],
+    [
+      'バス停の見つからない場所の人を、1 路線だけの場所の人に',
+      '1 路線だけの場所に 2,046 人が住んでいます。',
+      'group',
+    ],
+    ['会社 1 つの人を、まちの人に', '1 路線だけの場所に 1,052 人が住んでいます。', 'number'],
+  ])('%s', (_name, answer, kind) => {
+    expect(kinds(answer)).toEqual([kind])
+  })
+
+  it.each([
+    'まちの人口は 10,962 人です。',
+    '土佐清水市の人口は 10,962 人で、そのうち 1,303 人（12%）が 1 路線だけの場所に住んでいます。',
+    '土佐清水市の人口の 12% が、バスが 1 路線だけの場所に住んでいます。',
+    '1 路線だけの場所に住む人のうち、75 歳以上は 400 人（31%）です。',
+    '土佐清水市の、1 路線だけの場所に住む 75 歳以上は 400 人です。',
+    '土佐清水市では、1,303 人が、1 路線だけの場所に住んでいます。',
+    'グリーンハイツには 703 人が住んでいます。',
+    '75 歳以上は 400 人です。',
+  ])('正しく言えば通す：%s', (answer) => {
+    expect(kinds(answer)).toEqual([])
+  })
+
+  it('質問で言っていれば、答えでは省いてよい。ただし、まち全体の話にすり替えてはいけない', () => {
+    const people = { question: '1 路線だけの場所に住む人は何人？' }
+    expect(kinds('土佐清水市には 1,303 人が住んでいます。', people)).toEqual([])
+    const green = { question: 'グリーンハイツは何人？' }
+    expect(kinds('703 人が住んでいます。', green)).toEqual([])
+    expect(kinds('土佐清水市の 1 路線だけの場所に、703 人が住んでいます。', green)).toEqual([
+      'subject',
+    ])
+  })
+
+  it('路線の名前の中の地区の名前（「気比三原線」の三原）を、数の持ち主にしない', () => {
+    const lines = ['気比三原線', '八代線'].map((name) =>
+      townLine({ id: name, operator: '豊岡市', name }),
+    )
+    const [kehi, yashiro] = lines
+    if (kehi === undefined || yashiro === undefined) throw new Error('見本に路線が無い')
+    const town = municipalityOf(
+      townRow({
+        ...{ name: '豊岡市', label: '兵庫県豊岡市', lines },
+        districts: [
+          townDistrict({ district: '気比', lineId: kehi.id, people: 674, weekday: 5 }),
+          townDistrict({ district: '三原', lineId: yashiro.id, people: 120, weekday: 3 }),
+        ],
+      }),
+    )
+    const facts = ofTown(town.nameJa, withNames(namesOfTown(town), districtFacts(town.districts)))
+    const said = (trips: number) =>
+      `気比には 674 人が住んでいて、来るのは豊岡市「気比三原線」だけで、平日は片道 ${trips} 本です。`
+    expect(kinds(said(5), { facts })).toEqual([])
+    expect(kinds(said(3), { facts })).toEqual(['subject'])
+  })
+
+  it('会社ごとに分けた人の数は、その会社の名前と一緒に言う', () => {
+    const facts = ofTown(
+      TOWN.nameJa,
+      withNames({ districts: [], lines: [], operators: ['高知西南交通', '清水市民バス'] }, [
+        ...generalFacts(['会社で分けると、高知西南交通 1,200 人・清水市民バス 103 人']),
+      ]),
+    )
+    expect(kinds('清水市民バスだけの場所に住む人は 103 人です。', { facts })).toEqual([])
+    expect(kinds('この場所に 103 人が住んでいます。', { facts })).toEqual(['subject'])
+  })
+})
+
 describe('増える・減るの向き', () => {
   it('数と逆の向きを止める', () => {
     const change = (words: string) =>
@@ -171,6 +252,20 @@ describe('増える・減るの向き', () => {
     expect(kinds(change('減る'))).toEqual([])
     expect(kinds(change('増える'))).toEqual(['trend'])
     expect(kinds(change('なる'))).toEqual([])
+  })
+
+  it('先の数 1 つだけで言った向きも、いまの数と比べる', () => {
+    expect(kinds('2050 年には 652 人に減る見込みです。')).toEqual([])
+    expect(kinds('2050 年には 652 人に増える見込みです。')).toEqual(['trend'])
+    // 75 歳以上は 75 歳以上どうし、地区は地区の数と比べる
+    expect(kinds('75 歳以上は、2050 年には 300 人に増える推計です。')).toEqual(['trend'])
+    expect(kinds('グリーンハイツは、2050 年には 415 人に増えます。')).toEqual(['trend'])
+    expect(kinds('グリーンハイツは、2050 年には 415 人に減ります。')).toEqual([])
+    // 別のもの（割合）の向きは、その数の向きではない
+    expect(kinds('2050 年には 652 人になり、75 歳以上の割合は増えます。')).toEqual([])
+    const english = (words: string) => `By 2050, the number will ${words} to 652 people.`
+    expect(kinds(english('fall'), { language: 'en' })).toEqual([])
+    expect(kinds(english('rise'), { language: 'en' })).toEqual(['trend'])
   })
 
   it('割合でも・英語でも', () => {

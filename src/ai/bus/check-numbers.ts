@@ -1,18 +1,22 @@
 /**
- * バスの答えの中の**すべての数字**が、AI に渡した値（`facts.ts` の行）にあるかを、単位ごと確かめる（純関数・2027-01-01・PR-4・
+ * バスの答えの中の**すべての数字**が、AI に渡した値（`known-numbers.ts`）にあるかを、単位ごと確かめる（純関数・2027-01-01・PR-4・
  * `docs/transit_data.md` §12.4）。数があっても、次のことまで見る：
  *
- * - 地区や路線の名前のすぐあとの数は、その地区・路線の値か（「中浜に 703 人」は、グリーンハイツの値なので誤り）
+ * - 地区や路線の名前のすぐあとの数は、その地区・路線の値か（「中浜に 703 人」は、グリーンハイツの値なので誤り）。名前を言わない数は、まちの
+ *   値か（「1 路線だけの場所に 703 人」は、地区 1 つの値なので誤り）
  * - 年のすぐあとの数は、その年の値か（「2050 年は 3,073 人」は、いまの値なので誤り）
- * - 「75 歳以上は」「洪水の…は」のすぐあとの数は、その値か（全部の人の数を 75 歳以上と言わない）
+ * - 何の数か：「75 歳以上は」「洪水の…は」「人口は」「人口の ◯%」のすぐあとの数は、その値か。言わないのに、75 歳以上や洪水の数ではないか
+ * - まち全体の人の数のように言っていないか（「島田市の 75 歳以上は 3,218 人」は、1 路線だけの場所に住む人のうちの数）
  * - 「日曜は」のあとの本数と割合は、日曜の値か（平日の 9 本を、日曜の本数と言わない）
  * - 条件をつけた数（「平日 5 本以下の地区は 8 か所」）は、同じ条件の値か（まちの全部の 25 か所を、そう言わない）
  * - 分け方の数・全国の数は、そう言っているか
  */
 
-import { type FactLine, type PeopleGroup } from './facts'
+import { type PeopleGroup } from './facts'
+import { type KnownNumber, knownNumbers, type Measure, ownerOf } from './known-numbers'
 import {
   allTowns,
+  listedNames,
   type Mention,
   mentionsIn,
   numberedNames,
@@ -20,153 +24,17 @@ import {
   withoutNames,
   withoutOwnTown,
 } from './names'
+import {
+  boundsIn,
+  clauseBefore,
+  daysIn,
+  isNotValue,
+  phraseBefore,
+  sentenceEnd,
+  sentenceStart,
+} from './number-words'
 import { numbersIn, type NumberToken, plainText, shareOf } from './text-numbers'
 import { type CheckInput, type Violation } from './violation'
-
-// --- 値の行の中の数字 ------------------------------------------------------------------------
-
-/** 数の種類（75 歳以上・洪水）。ふつうの人の数は null。 */
-type Measure = 'over75' | 'flood' | null
-type Day = 'weekday' | 'saturday' | 'sunday'
-
-/** 渡した値の中の数字 1 つ。 */
-type KnownNumber = {
-  readonly token: NumberToken
-  readonly subjectJa: string | null
-  /** どのまちの値か（値の行にまちが 1 つしか無ければ、区別しないので null）。 */
-  readonly townJa: string | null
-  /** まちの話の中の、全国の値（「全国」と言わないと、まちの値に読める）。 */
-  readonly nationwide: boolean
-  readonly group: PeopleGroup | null
-  /** その行の全文（まちの文の中に地区の名前があれば、その地区の値でもある）。まちが 1 つなら、まちの名前は伏せてある。 */
-  readonly line: string
-  /** 「2050 年の推計 145 人」の 2050。いまの値は null。 */
-  readonly year: number | null
-  readonly measure: Measure
-  /** どの曜日の値か（曜日の話でなければ空）。 */
-  readonly days: readonly Day[]
-  /** 同じ文の中の条件（「5 本以下」）。 */
-  readonly bounds: readonly string[]
-}
-
-/** 昔の値（2010 年との比べ）と、先の値（推計）の始まり。ほかの年（時刻表を取った日・国の一覧表の日）は、いまの値の作り方。 */
-const PAST_YEAR = 2010
-const FIRST_FUTURE_YEAR = 2030
-
-/** 数の前の、いちばん近い年（同じ文の中）。いまの値の作り方の年なら null。 */
-function yearBefore(before: string): number | null {
-  const nearest = Number([...before.matchAll(/(20\d\d) ?年/g)].at(-1)?.[1] ?? NaN)
-  return nearest === PAST_YEAR || nearest >= FIRST_FUTURE_YEAR ? nearest : null
-}
-const MEASURES: Readonly<Record<string, Measure>> = { 洪水: 'flood' }
-
-/** その文のはじまり。 */
-function sentenceStart(text: string, at: number): number {
-  return text.lastIndexOf('。', at - 1) + 1
-}
-
-/** 文の、数より前の部分。 */
-function clauseBefore(text: string, at: number): string {
-  return text.slice(sentenceStart(text, at), at)
-}
-
-/** その文の終わり。 */
-function sentenceEnd(text: string, at: number): number {
-  const end = text.indexOf('。', at)
-  return end < 0 ? text.length : end
-}
-
-/** 種類の言葉のうち、数にいちばん近いもの。 */
-function measureBefore(before: string): Measure {
-  const words = [...before.matchAll(/75 ?歳以上|洪水|住んでいる人|推計(?=[ は：])|人口/g)]
-  const nearest = words.at(-1)?.[0] ?? ''
-  return nearest.startsWith('75') ? 'over75' : (MEASURES[nearest] ?? null)
-}
-
-/** 曜日の言葉。 */
-const DAY_WORDS: readonly (readonly [RegExp, readonly Day[]])[] = [
-  [/平日|月〜金|weekday/i, ['weekday']],
-  [/土日|週末|weekend/i, ['saturday', 'sunday']],
-  [/土曜|saturday/i, ['saturday']],
-  [/日曜|sunday/i, ['sunday']],
-]
-
-function daysIn(text: string): Day[] {
-  return DAY_WORDS.flatMap(([word, days]) => (word.test(text) ? [...days] : []))
-}
-
-/** 数の前の、1 つ前の値からあとの言葉（「平日は 9 本・日曜は 8 本」の 8 なら「・日曜は」）。「1 本も来ない」の 1 は値ではない。 */
-function phraseBefore(
-  text: string,
-  { start }: NumberToken,
-  tokens: readonly NumberToken[],
-): string {
-  const ends = tokens
-    .filter((each) => each.end <= start && !isNotValue(each, text, []))
-    .map(({ end }) => end)
-  return text.slice(Math.max(sentenceStart(text, start), ...ends), start)
-}
-
-/** 条件になる数の単位（「2 路線以上」「75 歳以上」は、分け方と年齢の名前で、条件ではない）。 */
-const CONDITION_UNITS: ReadonlySet<NumberToken['unit']> = new Set(['trips', 'percent', 'people'])
-
-/** 同じ文の中で、`until` より前に言っている条件（「平日 5 本以下」「50% 以上」）。 */
-function boundsIn(
-  text: string,
-  at: number,
-  until: number,
-  tokens: readonly NumberToken[],
-): string[] {
-  const from = sentenceStart(text, at)
-  return tokens
-    .filter(({ bound, unit, start, end }) => {
-      return bound && CONDITION_UNITS.has(unit) && start >= from && end <= until
-    })
-    .map(({ value, unit }) => `${value} ${unit}`)
-}
-
-/** 値の行の数の曜日：すぐ前の言葉に無ければ、その文のはじめから見る（「条件（日曜に来ない）に合う地区に 5,022 人」）。 */
-function knownDays(line: string, token: NumberToken, tokens: readonly NumberToken[]): Day[] {
-  const near = daysIn(phraseBefore(line, token, tokens))
-  return near.length > 0 ? near : daysIn(clauseBefore(line, token.start))
-}
-
-/** 値の行 1 つの中の数字。 */
-function numbersOfFact(
-  { subjectJa, townJa, nationwide, group, textJa }: FactLine,
-  numbered: readonly string[],
-  ownTown: readonly string[],
-): KnownNumber[] {
-  const line = plainText(textJa)
-  const tokens = numbersIn(withoutNames(line, numbered))
-  return tokens.map((token) => {
-    const before = clauseBefore(line, token.start)
-    return {
-      ...{ token, townJa, nationwide, group },
-      subjectJa: subjectJa === null ? null : plainText(subjectJa),
-      line: withoutNames(line, ownTown),
-      year: yearBefore(before),
-      measure: measureBefore(before),
-      days: knownDays(line, token, tokens),
-      bounds: boundsIn(line, token.start, sentenceEnd(line, token.start), tokens),
-    }
-  })
-}
-
-/** 渡した値の中の、すべての数字。まちが 1 つなら、どのまちの値かは区別しない。 */
-function knownNumbers(facts: readonly FactLine[]): KnownNumber[] {
-  const manyTowns = townsIn(facts).length > 0
-  const aboutTown = facts.some(({ townJa }) => townJa !== null)
-  const numbered = numberedNames(facts)
-  const ownTown = manyTowns ? [] : allTowns(facts)
-  return facts
-    .flatMap((fact) => numbersOfFact(fact, numbered, ownTown))
-    .map((each) => ({
-      ...each,
-      townJa: manyTowns ? each.townJa : null,
-      nationwide: aboutTown && each.nationwide,
-    }))
-}
 
 // --- 同じ数か ------------------------------------------------------------------------------
 
@@ -195,25 +63,8 @@ function isAskedBound(token: NumberToken, asked: readonly NumberToken[]): boolea
   return token.bound && asked.some(({ value }) => value === token.value)
 }
 
-/** 数え上げ（「2 つ」）の上限と、推計の年どうしの間（「25 年で」）の上限・刻み。 */
-const COUNT_MAX = 10
-const SPAN_MAX_YEARS = 25
-const SPAN_STEP_YEARS = 5
-
-/** 値ではない数：数え上げ・「1 本も来ない」・「1 日に」・年どうしの間・質問に出てきた年。 */
-function isNotValue(token: NumberToken, text: string, asked: readonly NumberToken[]): boolean {
-  const { unit, value } = token
-  if (unit === 'count') return value <= COUNT_MAX
-  if (value === 1 && (unit === 'day' || text.slice(token.end).startsWith('も'))) return true
-  if (unit !== 'year') return false
-  const isSpan = value <= SPAN_MAX_YEARS && value % SPAN_STEP_YEARS === 0
-  return isSpan || asked.some((each) => each.value === value)
-}
-
 // --- だれの・いつの・何の数か -------------------------------------------------------------------
 
-/** 名前と数のあいだの言葉が、その名前だけの話でなくなる言い方（「中浜など 8 地区」「まち全体で」）。 */
-const WIDER = /など|ほか|合わせ|合計|全体|全部|全国|地区|市|町|村|区|県|まち|それぞれ|うち、/
 /** 年・種類のすぐあとの数（「2050 年には 1,416 人」「75 歳以上は 1,077 人」）。 */
 const RIGHT_AFTER = String.raw`(?:時点)?(?:の(?:推計|人口|人|数|割合|場所))*(?:は|には|では|で|に|が|：|:|、|（|\()*\s*(?:約|およそ)?\s*$`
 const YEAR_RIGHT_BEFORE = new RegExp(String.raw`(20\d\d) ?年${RIGHT_AFTER}`)
@@ -221,6 +72,17 @@ const YEAR_RIGHT_BEFORE = new RegExp(String.raw`(20\d\d) ?年${RIGHT_AFTER}`)
 const MEASURE_RIGHT_AFTER = /^\s*(?:が|は)\s*75 ?歳以上/
 const MEASURE_RIGHT_BEFORE = new RegExp(
   String.raw`(75 ?歳以上|洪水[^、。]{0,14}住む人)${RIGHT_AFTER}`,
+)
+/** 「人口は ◯ 人」と、「人口の ◯%」「島田市の人の ◯%」。 */
+const POPULATION_RIGHT_BEFORE = new RegExp(String.raw`人口${RIGHT_AFTER}`)
+const SHARE_OF_POPULATION =
+  /(?:人口|(?:市|町|村|区|まち)(?:の|に住む)(?:人|住民))の\s*(?:約|およそ)?\s*$/
+/** 1 路線だけの場所（か、その中の地区）の話だと分かる言葉。 */
+const PLACE_WORDS =
+  /1 ?路線|一路線|場所|所|地区|そこ|うち|遠|離れ|only one|single|there|\b(?:places?|areas?|districts?)\b/i
+/** まち全体の人のことのように言っている（「土佐清水市の 75 歳以上は」）。 */
+const WHOLE_TOWN = new RegExp(
+  String.raw`(?:市|町|村|区|まち)(?:全体)?(?:の|に住む|では、?|には、?)\s*(?:75 ?歳以上|高齢者|お年寄り|住民|人)${RIGHT_AFTER}`,
 )
 /** いまの値の年（推計のはじめの年）。 */
 const NOW = 2025
@@ -254,13 +116,10 @@ type AskedNumber = {
   readonly owner: string | null
   /** 同じ文の中で、数より前に言っている条件。 */
   readonly bounds: readonly string[]
-}
-
-function ownerOf(token: NumberToken, text: string, mentions: readonly Mention[]): string | null {
-  const from = sentenceStart(text, token.start)
-  const last = mentions.filter(({ start, end }) => start >= from && end <= token.start).at(-1)
-  if (last === undefined) return null
-  return WIDER.test(text.slice(last.end, token.start)) ? null : last.nameJa
+  /** `owner` が、比べているまちの名前か（1 つのまちの話では、まちの名前は `owner` にならない）。 */
+  readonly isOwnedByTown: boolean
+  /** 同じ文で、まちの名前を言っている。 */
+  readonly namesTown: boolean
 }
 
 /** 数のある文と、1 つ前の文の範囲。 */
@@ -272,16 +131,18 @@ function yearsIn(numbers: readonly NumberToken[]): number[] {
   return numbers.filter(({ unit }) => unit === 'year').map(({ value }) => value)
 }
 
-/** その名前の値か（その地区・路線・まちの行か、名前の出てくるまちの文）。 */
-function belongsTo({ subjectJa, townJa, line }: KnownNumber, nameJa: string): boolean {
-  if (subjectJa === nameJa || (townJa === nameJa && subjectJa === null)) return true
-  return subjectJa === null && line.includes(nameJa)
+/** その名前の値か（その地区・路線・まちの行か、まちの文の中で、その名前の数として出てくるもの）。 */
+function belongsTo({ subjectJa, ownerJa, townJa, line }: KnownNumber, nameJa: string): boolean {
+  if (subjectJa !== null) return subjectJa === nameJa
+  if (ownerJa !== null) return ownerJa === nameJa
+  return townJa === nameJa || line.includes(nameJa)
 }
 
+/** だれの値か。名前を言わない数は、まちの値だけ（地区の値なら、近くにその名前がある）。 */
 function subjectFits({ owner, around }: AskedNumber, known: KnownNumber): boolean {
   if (owner !== null) return belongsTo(known, owner)
-  const { subjectJa, townJa } = known
-  return [subjectJa, townJa].every((name) => name === null || around.includes(name))
+  const { subjectJa, ownerJa, townJa } = known
+  return [subjectJa, ownerJa, townJa].every((name) => name === null || around.includes(name))
 }
 
 /** いつの値か。年のすぐあとの数はその年の値・年を言わない数は、いまの値（先の年の値なら、近くにその年がある）。 */
@@ -291,11 +152,65 @@ function yearFits({ before, years }: AskedNumber, { year }: KnownNumber): boolea
   return year === Number(said) || (Number(said) === NOW && year === null)
 }
 
-function measureFits({ before, after }: AskedNumber, { measure }: KnownNumber): boolean {
-  if (MEASURE_RIGHT_AFTER.test(after)) return measure === 'over75'
-  const word = MEASURE_RIGHT_BEFORE.exec(before)?.[1]
-  if (word === undefined) return true
-  return measure === (word.startsWith('75') ? 'over75' : 'flood')
+function isShare({ unit }: NumberToken): boolean {
+  return unit === 'percent' || unit === 'share'
+}
+
+/** まちの人口（か、人口に占める割合）のことだと言っているか。「1 路線だけの場所の人口」は違う。 */
+function saysPopulation({ before, token }: AskedNumber): boolean {
+  if (PLACE_WORDS.test(before)) return false
+  return (
+    POPULATION_RIGHT_BEFORE.test(before) || (isShare(token) && SHARE_OF_POPULATION.test(before))
+  )
+}
+
+/** 数のすぐ前後で言っている、何の数か。言っていなければ undefined。 */
+function saidMeasure(asked: AskedNumber): Measure | undefined {
+  // 「人口の 31% は 75 歳以上です」は、75 歳以上の割合でも、人口に占める割合ではないので誤り
+  if (isShare(asked.token) && saysPopulation(asked)) return 'population'
+  if (MEASURE_RIGHT_AFTER.test(asked.after)) return 'over75'
+  const word = MEASURE_RIGHT_BEFORE.exec(asked.before)?.[1]
+  if (word !== undefined) return word.startsWith('75') ? 'over75' : 'flood'
+  return saysPopulation(asked) ? 'population' : undefined
+}
+
+/** 何の数かを言わないとき、近くに要る言葉。 */
+const MEASURE_WORDS: Readonly<Record<NonNullable<Measure>, RegExp>> = {
+  over75: /75|高齢|お年寄り|年配|elder|senior|older/i,
+  flood: /洪水|浸水|水害|flood/i,
+  population: /人口|全体|全員|全部|住民|市民|町民|村民|区民|total|population|altogether/i,
+}
+
+/** 何の数か。言っていなければ、ふつうの人の数（人口に占める割合は、「17,047 人（18%）」のように、言わなくても分かる）。 */
+function measureFits(asked: AskedNumber, { measure, token }: KnownNumber): boolean {
+  const said = saidMeasure(asked)
+  if (said !== undefined) return measure === said
+  if (measure === null || (measure === 'population' && isShare(token))) return true
+  return MEASURE_WORDS[measure].test(asked.nearby)
+}
+
+/** 単位が、住む人の数か割合か。 */
+function isOfPeople({ token }: AskedNumber): boolean {
+  return token.unit === 'people' || isShare(token)
+}
+
+/**
+ * まち全体の人のことのように言っているか：「土佐清水市の 75 歳以上は ◯ 人」・まちの名前だけを言って、どこに住む人かを、質問にも前の文にも
+ * 言っていない（「土佐清水市には ◯ 人が住んでいます」「土佐清水市は、2050 年には ◯ 人」）。地区の名前で言った数（「東町の 75 歳以上は」）は違う。
+ */
+function saysWholeTown(asked: AskedNumber): boolean {
+  const { before, nearby, owner, isOwnedByTown, namesTown } = asked
+  if (!isOfPeople(asked) || (owner !== null && !isOwnedByTown)) return false
+  return (
+    (WHOLE_TOWN.test(before) && !PLACE_WORDS.test(before)) ||
+    (namesTown && !PLACE_WORDS.test(nearby))
+  )
+}
+
+/** まち全体の数のように言っていいのは、人口と、1 路線だけのほかの分け方の数（駅の近くなど・その言葉は `groupFits` が見る）だけ。 */
+function setFits(asked: AskedNumber, { measure, group }: KnownNumber): boolean {
+  if (measure === 'population' || (group !== null && group !== 'one')) return true
+  return !saysWholeTown(asked)
 }
 
 /**
@@ -311,6 +226,7 @@ function conditionFits({ owner, bounds }: AskedNumber, known: KnownNumber): bool
   return (
     owner !== null ||
     known.subjectJa !== null ||
+    known.ownerJa !== null ||
     bounds.every((each) => known.bounds.includes(each))
   )
 }
@@ -356,6 +272,7 @@ const NARROWS: readonly (readonly [Violation['kind'], Narrow])[] = [
   ['subject', onlyIf(subjectFits)],
   ['year', onlyIf(yearFits)],
   ['measure', onlyIf(measureFits)],
+  ['set', onlyIf(setFits)],
   ['day', keptByDay],
   ['condition', onlyIf(conditionFits)],
   ['group', onlyIf(groupFits)],
@@ -401,15 +318,42 @@ type Reading = {
   readonly language: CheckInput['language']
   readonly text: string
   readonly tokens: readonly NumberToken[]
+  /** 数の持ち主になる名前（地区・値の行の路線・比べているまち）。 */
   readonly mentions: readonly Mention[]
+  /** ほかの名前（路線・会社。近くにあるかだけを見る）。 */
+  readonly others: readonly Mention[]
+  /** 比べているまち。 */
+  readonly towns: readonly string[]
+  /** 1 つのまちの話なら、そのまちの名前。 */
+  readonly ownTown: string | null
   readonly question: string
+  /** 質問に出てくる、地区・路線の名前。 */
+  readonly askedNames: readonly string[]
+}
+
+/** まち全体の話だと言っている文。 */
+const WHOLE_WORDS = /(?:まち|市|町|村|区)の?全体|全部で|合わせて/
+
+/** 数の近くの名前。質問の中の名前も、答えが「まち全体で」と言っていなければ、近くにあるとみる（「東町は何人？」→「3,852 人です」）。 */
+function namesAround(reading: Reading, from: number, to: number): string[] {
+  const { text, mentions, others, ownTown, askedNames } = reading
+  const near = text.slice(from, to)
+  const aboutTown = WHOLE_WORDS.test(near) || (ownTown !== null && near.includes(ownTown))
+  return [
+    ...[...mentions, ...others]
+      .filter(({ start }) => start >= from && start < to)
+      .map(({ nameJa }) => nameJa),
+    ...(aboutTown ? [] : askedNames),
+  ]
 }
 
 /** 答えの中の数字 1 つに、まわりの言葉を添える。 */
 function askedNumber(token: NumberToken, reading: Reading): AskedNumber {
-  const { text, tokens, mentions, question } = reading
+  const { text, tokens, mentions, question, towns, ownTown } = reading
   const { from, to } = nearbyRange(token.start, text)
+  const sentence = text.slice(sentenceStart(text, token.start), to)
   const askedYears = yearsIn(numbersIn(question))
+  const owner = ownerOf(token, text, mentions)
   return {
     token,
     before: clauseBefore(text, token.start),
@@ -417,23 +361,34 @@ function askedNumber(token: NumberToken, reading: Reading): AskedNumber {
     phrase: dayPhrase(reading, token),
     nearby: `${text.slice(from, to)}\n${question}`,
     years: [...yearsIn(numbersIn(text.slice(from, to))), ...askedYears],
-    around: mentions.filter(({ start }) => start >= from && start < to).map((each) => each.nameJa),
-    owner: ownerOf(token, text, mentions),
+    around: namesAround(reading, from, to),
+    owner,
+    isOwnedByTown: owner !== null && towns.includes(owner),
+    namesTown: [...towns, ...(ownTown === null ? [] : [ownTown])].some((name) =>
+      sentence.includes(name),
+    ),
     bounds: boundsIn(text, token.start, token.start, tokens),
   }
 }
 
 function readingOf({ answer, question, facts, language }: CheckInput): Reading {
   const text = plainText(answer)
+  const asked = plainText(question)
   const subjects = facts.flatMap(({ subjectJa }) =>
     subjectJa === null ? [] : [plainText(subjectJa)],
   )
+  const towns = townsIn(facts)
+  const owners = new Set([...subjects, ...listedNames(facts, 'districts'), ...towns])
+  // どの種類の名前も一緒に当てる（「気比三原線」の中の「三原」を、地区の名前にしない）
+  const names = [...owners, ...listedNames(facts, 'lines'), ...listedNames(facts, 'operators')]
+  const named = mentionsIn(withoutOwnTown(text, facts), names)
   return {
-    language,
-    text,
+    ...{ language, text, towns, question: asked },
     tokens: numbersIn(withoutNames(text, numberedNames(facts))),
-    mentions: mentionsIn(withoutOwnTown(text, facts), [...subjects, ...townsIn(facts)]),
-    question: plainText(question),
+    mentions: named.filter(({ nameJa }) => owners.has(nameJa)),
+    others: named.filter(({ nameJa }) => !owners.has(nameJa)),
+    ownTown: towns.length > 0 ? null : (allTowns(facts)[0] ?? null),
+    askedNames: mentionsIn(withoutOwnTown(asked, facts), names).map(({ nameJa }) => nameJa),
   }
 }
 

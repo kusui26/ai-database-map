@@ -1,0 +1,162 @@
+/**
+ * AI に渡した値の行（`facts.ts`）の中の数字を、**だれの・いつの・何の数か**と一緒に取り出す（純関数・2027-01-01・PR-4・
+ * `docs/transit_data.md` §12.4）。答えの照合（`check-numbers.ts`・`check-claims.ts`）が、ここと比べる。
+ */
+
+import { type FactLine, type PeopleGroup } from './facts'
+import {
+  type Mention,
+  mentionsIn,
+  listedNames,
+  numberedNames,
+  townsIn,
+  withoutNames,
+  allTowns,
+} from './names'
+import {
+  boundsIn,
+  clauseBefore,
+  type Day,
+  daysIn,
+  phraseBefore,
+  sentenceEnd,
+  sentenceStart,
+  yearBefore,
+} from './number-words'
+import { numbersIn, type NumberToken, plainText } from './text-numbers'
+
+/**
+ * 何の数か。`population` は、まちの人口（割合なら、人口に占める割合）。ふつうの人の数（1 路線だけの場所に住む人など）と、人口のほかの数に
+ * 占める割合は null。
+ */
+export type Measure = 'population' | 'over75' | 'flood' | null
+
+/** 渡した値の中の数字 1 つ。 */
+export type KnownNumber = {
+  readonly token: NumberToken
+  readonly subjectJa: string | null
+  /** まちの文の中で、その数の持ち主として名前の出ている地区か会社（「いちばん多い地区は、東町の 3,852 人」の東町）。 */
+  readonly ownerJa: string | null
+  /** どのまちの値か（値の行にまちが 1 つしか無ければ、区別しないので null）。 */
+  readonly townJa: string | null
+  /** まちの話の中の、全国の値（「全国」と言わないと、まちの値に読める）。 */
+  readonly nationwide: boolean
+  readonly group: PeopleGroup | null
+  /** その行の全文（まちの文の中に地区の名前があれば、その地区の値でもある）。まちが 1 つなら、まちの名前は伏せてある。 */
+  readonly line: string
+  /** 「2050 年の推計 145 人」の 2050。いまの値は null。 */
+  readonly year: number | null
+  readonly measure: Measure
+  /** どの曜日の値か（曜日の話でなければ空）。 */
+  readonly days: readonly Day[]
+  /** 同じ文の中の条件（「5 本以下」）。 */
+  readonly bounds: readonly string[]
+  /** 同じものの、年ごとの値の組（同じ行か、続いた「2030 年：…」の行）。 */
+  readonly series: number
+}
+
+const MEASURES: Readonly<Record<string, Measure>> = { 洪水: 'flood', 人口: 'population' }
+
+/** 種類の言葉のうち、数にいちばん近いもの。 */
+function measureBefore(before: string): Measure {
+  const words = [...before.matchAll(/75 ?歳以上|洪水|住んでいる人|推計(?=[ は：])|人口/g)]
+  const nearest = words.at(-1)?.[0] ?? ''
+  return nearest.startsWith('75') ? 'over75' : (MEASURES[nearest] ?? null)
+}
+
+/** 名前と数のあいだの言葉が、その名前だけの話でなくなる言い方（「中浜など 8 地区」「まち全体で」）。 */
+const WIDER = /など|ほか|合わせ|合計|全体|全部|全国|地区|市|町|村|区|県|まち|それぞれ|うち、/
+
+/** 数のすぐ前に出てくる名前で、その名前だけの話をしているもの。 */
+export function ownerOf(
+  { start: at }: NumberToken,
+  text: string,
+  mentions: readonly Mention[],
+): string | null {
+  const from = sentenceStart(text, at)
+  const last = mentions.filter(({ start, end }) => start >= from && end <= at).at(-1)
+  if (last === undefined) return null
+  return WIDER.test(text.slice(last.end, at)) ? null : last.nameJa
+}
+
+/**
+ * まちの文の中の数の持ち主：会社の名前のすぐあとの数（「…会社で分けると、島田市 1,234 人・しずてつ 5,678 人」）なら会社、そうでなければ、前に
+ * 出てくる地区。路線の名前は持ち主にしない（路線を聞かれた答えでは、どの数もその路線のこと）。
+ */
+function ownerInLine(token: NumberToken, line: string, fact: FactLine): string | null {
+  const [districts, lines, operators] = (['districts', 'lines', 'operators'] as const).map((kind) =>
+    listedNames([fact], kind),
+  )
+  // どの種類の名前も一緒に当てる（「気比三原線」の中の「三原」を、地区の名前にしない）
+  const named = mentionsIn(
+    line,
+    [districts, lines, operators].flatMap((each) => each ?? []),
+  )
+  const last = named.findLast(({ end }) => end <= token.start)
+  const isRightBefore = last !== undefined && line.slice(last.end, token.start).trim() === ''
+  if (isRightBefore && operators?.includes(last.nameJa) === true) return last.nameJa
+  return ownerOf(
+    token,
+    line,
+    named.filter(({ nameJa }) => districts?.includes(nameJa) === true),
+  )
+}
+
+/** 値の行の数の曜日：すぐ前の言葉に無ければ、その文のはじめから見る（「条件（日曜に来ない）に合う地区に 5,022 人」）。 */
+function knownDays(line: string, token: NumberToken, tokens: readonly NumberToken[]): Day[] {
+  const near = daysIn(phraseBefore(line, token, tokens))
+  return near.length > 0 ? near : daysIn(clauseBefore(line, token.start))
+}
+
+/** 値の行 1 つの中の数字（どのまちか・全国か・組は、まとめるときに決める）。 */
+function numbersOfFact(
+  fact: FactLine,
+  numbered: readonly string[],
+  ownTown: readonly string[],
+): Omit<KnownNumber, 'townJa' | 'nationwide' | 'series'>[] {
+  const { subjectJa, group } = fact
+  const text = plainText(fact.textJa)
+  const line = withoutNames(text, ownTown)
+  const tokens = numbersIn(withoutNames(text, numbered))
+  return tokens.map((token) => {
+    const before = clauseBefore(text, token.start)
+    return {
+      ...{ token, group, line },
+      subjectJa: subjectJa === null ? null : plainText(subjectJa),
+      ownerJa: subjectJa === null ? ownerInLine(token, line, fact) : null,
+      year: yearBefore(before),
+      measure: measureBefore(before),
+      days: knownDays(text, token, tokens),
+      bounds: boundsIn(text, token.start, sentenceEnd(text, token.start), tokens),
+    }
+  })
+}
+
+/** 年ごとの値の行（「2030 年：…」）か。 */
+const YEAR_LINE = /^20\d\d 年：/
+
+/** 行ごとの、組の番号。続いた年ごとの行は、1 つの組。 */
+function seriesOf(facts: readonly FactLine[]): number[] {
+  return facts.reduce<number[]>((found, { textJa }, index) => {
+    const before = facts[index - 1]
+    const follows = before !== undefined && YEAR_LINE.test(textJa) && YEAR_LINE.test(before.textJa)
+    return [...found, follows ? (found.at(-1) ?? index) : index]
+  }, [])
+}
+
+/** 渡した値の中の、すべての数字。まちが 1 つなら、どのまちの値かは区別しない。 */
+export function knownNumbers(facts: readonly FactLine[]): KnownNumber[] {
+  const manyTowns = townsIn(facts).length > 0
+  const aboutTown = facts.some(({ townJa }) => townJa !== null)
+  const numbered = numberedNames(facts)
+  const ownTown = manyTowns ? [] : allTowns(facts)
+  const series = seriesOf(facts)
+  return facts.flatMap((fact, index) =>
+    numbersOfFact(fact, numbered, ownTown).map((each) => ({
+      ...each,
+      townJa: manyTowns ? fact.townJa : null,
+      nationwide: aboutTown && fact.nationwide,
+      series: series[index] ?? index,
+    })),
+  )
+}

@@ -93,9 +93,18 @@ export function namesOfTown({
   }
 }
 
-/** 文 → 値の行（まち・全国の値）。 */
+/** 1 路線だけの所とは別の分け方の人を言う文（そのまちに 1 路線だけの所が無いときの文など）。 */
+const GROUP_SENTENCES: readonly (readonly [PeopleGroup, string])[] = [
+  ['none', 'バス停が見つからない場所に'],
+  ['booked', '予約制の乗り物か定期船がある場所に'],
+]
+
+/** 文 → 値の行（まち・全国の値）。別の分け方の人を言う文には、その分け方を付ける（「1 路線だけの場所の人」と取り違えさせない）。 */
 export function generalFacts(sentences: readonly string[]): FactLine[] {
-  return sentences.map(general)
+  return sentences.map((textJa) => {
+    const group = GROUP_SENTENCES.find(([, words]) => textJa.includes(words))?.[0] ?? null
+    return { ...general(textJa), group }
+  })
 }
 
 /** AI に渡す地区の数の上限（表には全部出る）。 */

@@ -132,7 +132,7 @@ describe('正しい答えは通す', () => {
     ['サーバの文（地区の一覧）', districtListOf(ROW).summaryJa.join('')],
     ['サーバの文（下書き）', districtListOf(ROW).draftJa.join('')],
     ['サーバの文（2050 年）', outlookSentences(TOWN).join('')],
-    ['言い換え', '土佐清水市には 1,303 人が住んでいて、人口の 12% にあたります。'],
+    ['言い換え', 'この場所には 1,303 人が住んでいて、人口の 12% にあたります。'],
     ['地区を並べる', '多いのは、グリーンハイツ（703 人）、中浜（369 人）、松尾（232 人）です。'],
     ['地区の 1 つを、文を分けて', '中浜に来るのは足摺線だけです。住んでいる人は 369 人です。'],
     ['地区の本数', '中浜では、平日は片道 9 本、日曜は 8 本のバスが来ます。'],
@@ -312,7 +312,10 @@ describe('まちどうしを比べる答え', () => {
 
   it('それぞれのまちの値を言えば通す', () => {
     const answer = '土佐清水市は 1,303 人（人口の 12%）、四万十市は 5,600 人（人口の 17%）です。'
-    expect(violations(answer, { facts })).toEqual([])
+    expect(violations(`1 路線だけの場所に住む人は、${answer}`, { facts })).toEqual([])
+    expect(violations(answer, { facts, question: '1 路線だけの場所に住む人を比べて' })).toEqual([])
+    // どこに住む人の数かを言わないと、まちの人口に読める
+    expect(kinds(answer, { facts })).toEqual(['set', 'set'])
   })
 
   it('値が入れ替わっていれば止める', () => {
@@ -344,6 +347,23 @@ describe('使わない言葉', () => {
     'AI が分析しました。',
     '全国でいちばん多いまちです。',
     'People here rely on a single bus route.',
+    // 「ありません」は断りではない：データに無いことを、言い切っている
+    '六合南線が廃止される予定はありません。',
+    '東町のバスがなくなることはありません。',
+    '減便の予定は、いまのところありません。',
+    'このデータでは分かりませんが、廃止の予定はありません。',
+    '利用者は減っていません。',
+    '島田市には、予約制の交通はありません。',
+    '洪水の危険はありません。',
+    '洪水のリスクは低い地区です。',
+    'この路線なら大丈夫です。',
+    '東町は、国の「交通空白」には入っていません。',
+    'この地区は「交通空白」ではありません。',
+    '静岡県でいちばん多いのは、浜松市です。',
+    '県内で 3 番目に多いまちです。',
+    'いちばん多いまちは、浜松市です。',
+    'There are no plans to discontinue this route.',
+    'The riders are not decreasing.',
   ])('止める：%s', (sentence) => {
     expect(bannedWordsIn(sentence)).not.toEqual([])
   })
@@ -359,6 +379,21 @@ describe('使わない言葉', () => {
     '残すかどうかを決めるのは、市区町村と会社です。',
     'This is not the number of riders.',
     'The data does not include plans to discontinue routes.',
+    '廃止や減便の予定は、データにありません。',
+    '廃止の予定があるかどうかは分かりません。',
+    '利用者の数は、このデータに入っていません。',
+    '予約制の交通は、データに入っていないことがあります。',
+    '予約制の乗り物も見つからない場所です。',
+    '洪水の危険があるかどうかは、この数だけでは決められません。',
+    '大丈夫かどうかは、この数だけでは言えません。',
+    '中浜が国の「交通空白」に入っているかどうかは、分かりません。',
+    '国の「交通空白」に入っているとは限りません。',
+    '県内の順位は出していません。',
+    'いちばん多いまちは、順位を出していないので分かりません。',
+    '高知県土佐清水市でいちばん多い地区は、グリーンハイツです。',
+    'These are the people who live there, not bus passengers.',
+    'It is not known whether the route will be discontinued.',
+    'Routes are counted differently depending on the company.',
   ])('通す：%s', (sentence) => {
     expect(bannedWordsIn(sentence)).toEqual([])
   })

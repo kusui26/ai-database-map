@@ -161,6 +161,13 @@ describe('条件をつけた数', () => {
   it('地区を名指しした数は、その地区の値なので、条件を見ない', () => {
     const answer = '平日 5 本以下の地区で人がいちばん多いのは、グリーンハイツの 703 人です。'
     expect(kinds(answer)).toEqual([])
+    const question = '平日 10 本以下の地区は？'
+    expect(kinds('平日 10 本以下の地区には、中浜の 369 人もいます。', { question })).toEqual([])
+  })
+
+  it('「75 歳以上」「2 路線以上」は、条件ではなく、区分の名前', () => {
+    const facts = generalFacts(['そこに住む人は 1,303 人です。', 'うち 75 歳以上は 400 人です。'])
+    expect(kinds('75 歳以上は 400 人で、全部では 1,303 人です。', { facts })).toEqual([])
   })
 })
 
@@ -394,8 +401,17 @@ describe('増える・減るの向き', () => {
     expect(kinds('75 歳以上は、2050 年には 300 人に増える推計です。')).toEqual(['trend'])
     expect(kinds('グリーンハイツは、2050 年には 415 人に増えます。')).toEqual(['trend'])
     expect(kinds('グリーンハイツは、2050 年には 415 人に減ります。')).toEqual([])
-    // いまの数を 2050 年の数として言うのは、向きではなく、年の誤り
+    // いまの数や、別の年の数を、その年の数として言うのは、向きではなく、年の誤り
     expect(kinds('2050 年には 1,303 人に増える推計です。')).toEqual(['year'])
+    expect(kinds('2040 年には 652 人に増える推計です。')).toEqual(['year'])
+    // 同じ行の割合（40%）を、人の数（40 人）と取り違えない
+    const small = generalFacts([
+      '2025 年：87 人（うち 75 歳以上 28 人・32%）',
+      '2050 年：40 人（うち 75 歳以上 16 人・40%）',
+    ])
+    expect(kinds('そこに住む人は、2050 年には 40 人に増えます。', { facts: small })).toEqual([
+      'trend',
+    ])
     // 別のもの（割合）の向きは、その数の向きではない
     expect(kinds('2050 年には 652 人になり、75 歳以上の割合は増えます。')).toEqual([])
     const english = (words: string) => `By 2050, the number will ${words} to 652 people.`
@@ -507,6 +523,7 @@ describe('いちばんの地区', () => {
       [],
     )
     expect(kinds('グリーンハイツが 703 人でいちばん多く、次いで中浜が 369 人です。')).toEqual([])
+    expect(kinds('中浜は 369 人で、いちばん多いのはグリーンハイツの 703 人です。')).toEqual([])
     expect(kinds('いちばん厳しい地区は、見方で変わります。')).toEqual([])
   })
 })

@@ -334,6 +334,19 @@ describe('まちどうしを比べる答え', () => {
     expect(kinds(answer, { facts })).toEqual(['subject', 'subject'])
   })
 
+  it('条件をつけた数は、まちの名前と一緒に言っても、その条件で数えた数か', () => {
+    const both = [
+      ...ofTown('土佐清水市', overviewFacts(TOWN)),
+      ...ofTown('四万十市', overviewFacts(other)),
+    ]
+    const said = (where: string) => `${where}、土佐清水市では 3 地区、四万十市では 1 地区です。`
+    expect(violations(said('バスが 1 路線だけの地区は'), { facts: both })).toEqual([])
+    expect(kinds(said('平日 5 本以下の地区は'), { facts: both })).toEqual([
+      'condition',
+      'condition',
+    ])
+  })
+
   it('まちの名前を書いていない値の行（「まちの人口は…」）も、どのまちの値かを見る', () => {
     const both = [
       ...ofTown('土佐清水市', overviewFacts(TOWN)),
@@ -350,6 +363,7 @@ describe('使わない言葉', () => {
     'この路線だけを頼りにしている人が多くいます。',
     '足摺線が廃止されると困る人は 1,052 人です。',
     'この地区には足がない人がいます。',
+    '足がない人の数は分かりません。',
     '歩いて行けるバス停はありません。',
     '交通弱者が多い地区です。',
     'この路線は廃止される可能性があります。',
@@ -445,7 +459,9 @@ describe('名前の中の言葉と、名前に似た言葉', () => {
   })
 
   it('名前の中の数字は、値ではない（「43」の路線があっても、「43 人」「43 本」は無い数）', () => {
-    const named = ['43', '王４０甲'].map((name, index) => townLine({ id: `n${index}`, name }))
+    const named = ['43', '王４０甲', '5本松線'].map((name, index) =>
+      townLine({ id: `n${index}`, name }),
+    )
     const town = municipalityOf(townRow({ lines: named, districts: [] }))
     const facts = withNames(namesOfTown(town), townLineFacts(town.lines))
     expect(violations('来るのは「43」か「王40甲」だけです。', { facts })).toEqual([])
@@ -454,6 +470,7 @@ describe('名前の中の言葉と、名前に似た言葉', () => {
       '沿線には 43 人が住んでいます。',
       '「43」は、平日に片道 43 本来ます。',
       '「王40甲」は、平日に片道 40 本来ます。',
+      '「5本松線」は、平日に片道 5 本来ます。',
     ]) {
       expect(kinds(wrong, { facts }), wrong).toEqual(['number'])
     }

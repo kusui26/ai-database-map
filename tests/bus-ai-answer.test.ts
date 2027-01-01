@@ -210,6 +210,19 @@ describe('どのまちのことか', () => {
     expect(answer.effect.districtJa).toBe('小川町南')
   })
 
+  it('まちと同じ名前の地区があれば、地区の名前の所のその名前は、地区', async () => {
+    TOWNS.set(
+      '11343',
+      townRow({
+        ...{ code: '11343', name: '小川町', label: '埼玉県小川町' },
+        districts: ['小川町', '南原'].map((district) => townDistrict({ district })),
+      }),
+    )
+    const open = { openCode: '11343', onBusScreen: true }
+    const answer = await answerBus(ask({ query: { districts: ['小川町'] } }), open)
+    expect(answer.effect.districtJa).toBe('小川町')
+  })
+
   it('AI が、地区の名前の所にまち自身の名前を入れたら、まちの全体', async () => {
     const answer = await answerBus(ask({ query: { districts: ['土佐清水市'] } }), OPEN)
     expect(textOf(answer)).toContain('バスが 1 路線だけの地区は 3 か所')
@@ -297,6 +310,11 @@ describe('ビューごとの答え', () => {
     const answer = await answerBus(ask({ query: { minPeople: 5_000 } }), OPEN)
     expect(answer.effect.panel).toBeNull()
     expect(textOf(answer)).toContain('見つかりませんでした')
+  })
+
+  it('1 路線だけの場所が無いまちでは、本数が「分からない」とは渡さない（無い所の本数を、調べ切れなかったように言わせない）', async () => {
+    const { facts } = await answerBus(ask({ view: 'overview', placeJa: '高知市' }), NATION)
+    expect(facts.filter(({ textJa }) => textJa.includes('本数'))).toEqual([])
   })
 
   it('バス停のデータがほとんど無いまちは、数より先に、そのことを言う', async () => {
@@ -452,11 +470,12 @@ describe('路線を聞かれたとき', () => {
   })
 
   it('いくつかの区を通る路線の、この路線だけの所の人は、四捨五入する前の数を足す', async () => {
-    TOWNS.set('22101', wardRow('22101', '葵区', 100.4)).set(
+    TOWNS.set('22101', wardRow('22101', '葵区', 100.3)).set(
       '22102',
-      wardRow('22102', '駿河区', 50.4),
+      wardRow('22102', '駿河区', 50.1),
     )
-    // 「線」に当たるのは、2 つの区を通る安倍線（100.4 ＋ 50.4 人）と、清水区の 2 路線（703.039 ＋ 600.4 人）
+    // 「線」に当たるのは、2 つの区を通る安倍線（100.3 ＋ 50.1 人）と、清水区の 2 路線（703.039 ＋ 600.4 人）。
+    // 路線ごとに丸めてから足すと、1,453 になる
     expect(textOf(await line('線', '静岡市', NATION))).toContain('合わせて 1,454 人です。')
     TOWNS.set('22101', wardRow('22101', '葵区', 14_904)).set('22102', wardRow('22102', '駿河区', 0))
   })

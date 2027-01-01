@@ -244,10 +244,9 @@ function isOfDay({ token, phrase }: AskedNumber): boolean {
   return (token.unit === 'people' || token.unit === 'areas') && /来ない|来ません/.test(phrase)
 }
 
-/** 条件をつけた数なら、同じ条件の値か。地区を名指しした数は、その地区の値なので見ない。 */
-function conditionFits({ owner, bounds }: AskedNumber, known: KnownNumber): boolean {
+/** 条件をつけた数なら、同じ条件の値か。地区の値は、条件で数えたものではないので見ない。 */
+function conditionFits({ bounds }: AskedNumber, known: KnownNumber): boolean {
   return (
-    owner !== null ||
     known.subjectJa !== null ||
     known.ownerJa !== null ||
     bounds.every((each) => known.bounds.includes(each))

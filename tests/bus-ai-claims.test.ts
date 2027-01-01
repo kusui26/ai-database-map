@@ -169,6 +169,18 @@ describe('条件をつけた数', () => {
     const facts = generalFacts(['そこに住む人は 1,303 人です。', 'うち 75 歳以上は 400 人です。'])
     expect(kinds('75 歳以上は 400 人で、全部では 1,303 人です。', { facts })).toEqual([])
   })
+
+  it('「1% 未満」は、条件ではなく、割合の書き方（そのあとの数に、条件を付けない）', () => {
+    const facts = generalFacts([
+      'そこに住む人は 30 人です（人口の 1% 未満）。',
+      'うち 75 歳以上は 12 人です。',
+    ])
+    const english =
+      '30 people (less than 1% of the population) live there. 12 people are 75 or older.'
+    expect(kinds(english, { facts, language: 'en' })).toEqual([])
+    const japanese = 'そこに住む人は 30 人（人口の 1% 未満）で、75 歳以上は 12 人です。'
+    expect(kinds(japanese, { facts })).toEqual([])
+  })
 })
 
 describe('だれの・何の数か（数は合っていても、言っていることが誤り）', () => {

@@ -929,6 +929,14 @@ def chat_origins(browser: Browser) -> None:
         box.press("Enter")
         check(f"答えの下の 1 行：{label}", wait_until(page, lambda label=label: chat_of(page).get_by_text(label, exact=True).count() == 1))
     check("バスの画面では、バスの地図への入口は出さない", chat_of(page).get_by_role("link", name=re.compile("バスの地図を開く")).count() == 0)
+    shown = {"type": "data-map", "id": "map", "data": {"messages": [], "mapActions": [{"type": "showMunicipality", "code": SHIMADA, "districtJa": None}], "panels": []}}
+    length = page.evaluate("history.length")
+    replies.append(stream(shown, shown, {"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "島田市では…"}, {"type": "text-end", "id": "a"}, shown, {"type": "data-origin", "id": "origin", "data": "ai"}))
+    box.fill("島田市は？")
+    box.press("Enter")
+    opened = wait_until(page, lambda: params(page) == {"m": SHIMADA})
+    page.wait_for_timeout(800)
+    check("AI の答えが、まちを開く操作を何度送っても、積む履歴は 1 つ", opened and page.evaluate("history.length") == length + 1, f"{page.url} {page.evaluate('history.length') - length}")
     failed = "バスのデータを読めませんでした。少し時間をおいて再度お試しください。"
     replies.append(stream({"type": "error", "errorText": failed}))
     box.fill("質問")

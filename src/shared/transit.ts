@@ -308,7 +308,10 @@ export const transitDistrictSchema = z.object({
   /** 人の住むマスの面積の和（km²・地区の全部の広さではない）。 */
   areaKm2: z.number(),
   lines: z.array(transitDistrictLineSchema),
-  /** 平日の片道の本数の短い書き方（「9 本」「分からない」。場所によって違う路線が来るときは並べる：「9 本／5 本」）。 */
+  /**
+   * 平日の片道の本数の短い書き方（「9 本」「分からない」）。場所によって違う路線が来るときは、`lines` と同じ順に並べる（「9 本／5 本」）。
+   * どの路線も同じ本数なら 1 つだけ。
+   */
   weekdayTripsJa: z.string(),
   /** 人がいちばん多いマスのまん中（地図に地区の名前を置く所）。 */
   lon: z.number(),

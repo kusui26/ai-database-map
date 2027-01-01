@@ -39,14 +39,24 @@ function totalsOf(rows: readonly TransitDistrictRow[]): Record<Summed, number> {
   }
 }
 
-/** 地区 1 つの、路線ごとでない値（行が 2 つ以上なら足す）。本数の書き方は、同じものを 1 つにして並べる（「9 本／5 本」）。 */
+/**
+ * 路線ごとの平日の本数（「9 本／5 本」・`lines` と同じ順）。どの路線も同じなら 1 つだけ書く。同じものだけをまとめると（7・7・3 を「7 本／
+ * 3 本」）、となりの「来る路線」のどれの本数か、分からなくなる。
+ */
+function tripsByLineJa(
+  rows: readonly (TransitDistrictRow & { readonly days: number | null })[],
+): string {
+  const trips = rows.map((row) => weekdayShortJa(row.weekday, row.days))
+  return new Set(trips).size === 1 ? (trips[0] ?? '') : trips.join('／')
+}
+
+/** 地区 1 つの、路線ごとでない値（行が 2 つ以上なら足す）。 */
 export function districtFactsOf(
   rows: readonly (TransitDistrictRow & { readonly days: number | null })[],
 ): Omit<TransitDistrict, 'lines'> {
   const [fullest] = [...rows].sort(byPeople)
   if (fullest === undefined) throw new Error('地区の行が 1 つも無い')
   const { people, people75, people2050, flood, km2 } = totalsOf(rows)
-  const trips = new Set(rows.map((row) => weekdayShortJa(row.weekday, row.days)))
   const { lon, lat } = centerOf(fullest)
   return {
     nameJa: fullest.district,
@@ -55,7 +65,7 @@ export function districtFactsOf(
     people2050: Math.round(people2050),
     flood: Math.round(flood),
     areaKm2: Number(km2.toFixed(AREA_DECIMALS)),
-    weekdayTripsJa: [...trips].join('／'),
+    weekdayTripsJa: tripsByLineJa(rows),
     lon,
     lat,
   }

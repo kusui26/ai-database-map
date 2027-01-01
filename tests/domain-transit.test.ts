@@ -158,6 +158,19 @@ describe('まち', () => {
       expect(district?.lat).toBeCloseTo(15730.5 / 480, 6)
     })
 
+    it('路線ごとの本数は、路線と同じ順に 1 つずつ（同じ本数があっても、まとめない）。どれも同じなら 1 つだけ', () => {
+      const lines = ['a', 'b', 'c'].map((id) => townLine({ id: `${id}000000000`, name: id }))
+      const tripsOf = (weekdays: readonly number[]) => {
+        const districts = lines.map(({ id }, index) =>
+          townDistrict({ lineId: id, people: 300 - index, weekday: weekdays[index] ?? 0 }),
+        )
+        const [district] = municipalityOf(townRow({ lines, districts })).districts
+        return [district?.lines.map(({ nameJa }) => nameJa).join('／'), district?.weekdayTripsJa]
+      }
+      expect(tripsOf([7, 7, 3])).toEqual(['a／b／c', '7 本／7 本／3 本'])
+      expect(tripsOf([7, 7, 7])).toEqual(['a／b／c', '7 本'])
+    })
+
     it('場所によって違う路線が来る地区がいちばん多いときは、文でも路線を並べる', () => {
       const districts = [
         townDistrict({ people: 900 }),

@@ -8,7 +8,8 @@
 import { type TransitDistrictRow, type TransitLineRefRow } from '@/db/transit'
 import { type TransitDistrict, type TransitDistrictLine } from '@/shared/transit'
 import { centerOf } from './cells'
-import { peopleOf, tripsOf, weekdayShortJa } from './numbers'
+import { namedLineJa } from './lines'
+import { peopleJa, peopleOf, tripsOf, weekdayShortJa } from './numbers'
 
 type LineOfDistrict = TransitLineRefRow & { readonly days: number | null }
 /** 地区 × 路線の行と、その路線。 */
@@ -96,4 +97,23 @@ export function districtsOf(
   return [...grouped.values()]
     .map((each) => ({ ...districtFactsOf(each), lines: each.map(districtLineOf) }))
     .sort((a, b) => b.people - a.people)
+}
+
+// --- 言い方 ------------------------------------------------------------------------------
+
+/** 文の中に名前を並べる路線の数の上限。 */
+const NAMED_LINES = 2
+
+/** 地区に来る 1 路線の言い方。会社も書く（「43」だけでは分からない）。場所によって違う路線が来る地区では、並べるか、数を言う。 */
+export function onlyLinesJa(lines: TransitDistrict['lines']): string {
+  const names = lines.map(namedLineJa)
+  if (names.length === 1) return `${names[0]}だけ`
+  return names.length <= NAMED_LINES
+    ? `場所によって、${names.join('か')}だけ`
+    : `場所によって違う ${names.length} 路線の、どれか 1 つだけ`
+}
+
+/** いちばん人の多い地区の文。 */
+export function topDistrictJa(top: TransitDistrict): string {
+  return `いちばん多い地区は、${top.nameJa}の ${peopleJa(top.people)}（${onlyLinesJa(top.lines)}）です。`
 }

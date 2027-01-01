@@ -56,7 +56,7 @@ import {
   signMapToken,
 } from './map-report/token'
 import { formatWithUnit } from '@/shared/format'
-import { mapActionSchema } from '@/shared/protocol'
+import { drawnActionSchema } from '@/shared/protocol'
 import {
   DATASET_MAX_VALUE_COLUMNS,
   resolveDatasetColumns,
@@ -1713,7 +1713,7 @@ export const TOOL_SPECS = {
       '約 24 時間で失効する。失効したら呼び直す。地図が描けない入力（座標もレイヤも無い）のときは URL を作らずに理由を返す。',
     inputSchema: z.object({
       mapActions: z
-        .array(mapActionSchema)
+        .array(drawnActionSchema)
         .min(1)
         .max(MAP_MAX_ACTIONS)
         .describe(

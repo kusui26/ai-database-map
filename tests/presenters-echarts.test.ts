@@ -58,6 +58,7 @@ const NOT_CHARTABLE = [
   'escapeDirection',
   'stationProfile',
   'areaSummary',
+  'busDistricts',
   'markdown',
 ]
 

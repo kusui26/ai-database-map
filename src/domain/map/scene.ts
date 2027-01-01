@@ -203,7 +203,7 @@ function coloringRequestOf(
 }
 
 /**
- * 操作 1 つを畳み込む。**8 型すべてを列挙**する——protocol に型を足すと、
+ * 操作 1 つを畳み込む。**すべての型を列挙**する——protocol に型を足すと、
  * 返り値が `Draft` にならず型エラーになる（扱い忘れが実行時まで残らない）。
  */
 function applyAction(draft: Draft, action: MapAction, stations: Stations): Draft {
@@ -284,6 +284,9 @@ function applyAction(draft: Draft, action: MapAction, stations: Stations): Draft
           })),
         ],
       }
+    case 'showMunicipality':
+      // バスの地図（`/bus`）の操作。駅と地点の地図には描くものが無い。
+      return draft
   }
 }
 

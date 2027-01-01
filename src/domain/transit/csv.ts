@@ -1,17 +1,24 @@
 /**
- * バスが 1 路線だけの地区の一覧の CSV（`GET /api/transit/municipalities/[code]/districts.csv`・純関数・2026-12-31・PR-3）。
+ * バスが 1 路線だけの地区の一覧の CSV（`GET /api/transit/municipalities/[code]/districts.csv`・2026-12-31・PR-3）。
  *
  * 市区町村の下調べで、表計算ソフトにそのまま開けるように：1 行目が見出し・1 地区 1 行（人の多い順）・UTF-8（BOM つき）・CRLF。
  * 読むときの注意と出典も、行ごとに添える（一部だけ写しても、出どころが離れない）。停留所の名前と位置は入れない。
+ * 下書き（2027-01-01・PR-4）と同じ条件（`?maxTrips=5&order=trips`）で絞れる。絞ったときは、条件も行ごとに添える。
  */
 
+import { transitMunicipality } from '@/db/transit'
 import { csvLine } from '@/shared/csv'
 import {
+  type DistrictQuery,
+  type ListedDistrict,
   TRANSIT_BASE_YEAR,
   TRANSIT_FUTURE_YEAR,
   type TransitDistrict,
+  type TransitDistrictList,
   type TransitMunicipality,
 } from '@/shared/transit'
+import { districtListOf } from './district-list'
+import { municipalityOf } from './municipality'
 
 const BOM = '\uFEFF'
 const NEWLINE = '\r\n'
@@ -20,9 +27,15 @@ const JOIN = '／'
 /** 表計算ソフトが式として読む書き出し（名前がこれで始まったら、前に ' を付けて文字のままにする）。 */
 const FORMULA_START = /^[=+\-@\t]/
 
+/** CSV にするもの（まちと、条件で絞った一覧）。 */
+export type DistrictsFile = {
+  readonly municipality: TransitMunicipality
+  readonly list: TransitDistrictList
+}
+
 type Column = {
   readonly headerJa: string
-  readonly cell: (district: TransitDistrict, municipality: TransitMunicipality) => string
+  readonly cell: (district: ListedDistrict, file: DistrictsFile) => string
 }
 
 function text(value: string): string {
@@ -42,10 +55,15 @@ function basisJa({ lines }: TransitDistrict, municipality: TransitMunicipality):
 
 const NOTE_JA = `人は国の将来推計人口（R6）で、住んでいる人の数。バスに乗っている人の数でも、廃止の予定でもない。出典：バスの時刻表のオープンデータ（公共交通オープンデータセンターほか）と国土数値情報をもとに AI Database Map が集計。`
 
+/** 行ごとに添える注意と出典（絞った一覧は、その条件も）。 */
+function noteJa({ conditionsJa }: TransitDistrictList): string {
+  return conditionsJa === null ? NOTE_JA : `条件：${conditionsJa}。${NOTE_JA}`
+}
+
 const COLUMNS: readonly Column[] = [
-  { headerJa: '都道府県', cell: (_, { prefectureJa }) => prefectureJa },
-  { headerJa: '市区町村', cell: (_, { nameJa }) => nameJa },
-  { headerJa: '市区町村コード', cell: (_, { code }) => code },
+  { headerJa: '都道府県', cell: (_, { municipality }) => municipality.prefectureJa },
+  { headerJa: '市区町村', cell: (_, { list }) => list.nameJa },
+  { headerJa: '市区町村コード', cell: (_, { list }) => list.code },
   { headerJa: '地区', cell: ({ nameJa }) => text(nameJa) },
   { headerJa: '来る路線', cell: ({ lines }) => joined(lines.map(({ nameJa }) => nameJa)) },
   {
@@ -64,20 +82,32 @@ const COLUMNS: readonly Column[] = [
   { headerJa: 'うち洪水の浸水想定区域に住む人', cell: ({ flood }) => String(flood) },
   { headerJa: '人の住むマスの面積（km2）', cell: ({ areaKm2 }) => String(areaKm2) },
   { headerJa: '平日の本数（片道）', cell: ({ weekdayTripsJa }) => weekdayTripsJa },
-  { headerJa: '路線の根拠', cell: basisJa },
-  { headerJa: '注意と出典', cell: () => NOTE_JA },
+  { headerJa: 'わけ', cell: ({ reasonJa }) => text(reasonJa) },
+  { headerJa: '路線の根拠', cell: (district, { municipality }) => basisJa(district, municipality) },
+  { headerJa: '注意と出典', cell: (_, { list }) => noteJa(list) },
 ]
 
 /** 一覧の CSV。 */
-export function districtsCsv(municipality: TransitMunicipality): string {
-  const rows = municipality.districts.map((district) =>
-    csvLine(COLUMNS.map(({ cell }) => cell(district, municipality))),
+export function districtsCsv(file: DistrictsFile): string {
+  const rows = file.list.districts.map((district) =>
+    csvLine(COLUMNS.map(({ cell }) => cell(district, file))),
   )
   const lines = [csvLine(COLUMNS.map(({ headerJa }) => headerJa)), ...rows, '']
   return `${BOM}${lines.join(NEWLINE)}`
 }
 
-/** 保存するときの名前（「バスが1路線だけの地区_土佐清水市_2026-12-27.csv」・日付は時刻表を取った日）。 */
-export function districtsCsvName({ nameJa, timetablesTakenOn }: TransitMunicipality): string {
-  return `バスが1路線だけの地区_${nameJa}_${timetablesTakenOn}.csv`
+/** 保存するときの名前（「バスが1路線だけの地区_土佐清水市_2026-12-27.csv」・日付は時刻表を取った日。絞ったものは、そう書く）。 */
+export function districtsCsvName({ list }: DistrictsFile): string {
+  const narrowed = list.conditionsJa === null ? '' : '_条件つき'
+  return `バスが1路線だけの地区_${list.nameJa}${narrowed}_${list.timetablesTakenOn}.csv`
+}
+
+/** まちの一覧の CSV にするもの（DB を 1 回だけ読む）。知らないコードは null。 */
+export async function loadDistrictsFile(
+  code: string,
+  query: DistrictQuery = {},
+): Promise<DistrictsFile | null> {
+  const row = await transitMunicipality(code)
+  if (row === null) return null
+  return { municipality: municipalityOf(row), list: districtListOf(row, query) }
 }

@@ -17,7 +17,7 @@ import { mapActionSchema, type MapAction } from '@/shared/protocol'
  * MCP Apps の地図ビューアは撤収したが、「mapActions をどう描くか」は
  * T1（サーバ生成の地図レポート）・T2（ビューア・プラグイン）・Web UI が**同じ規則**で
  * 描くための資産なので、純関数として残す。ここで固定するのは
- * ①**8 型すべてを扱う**こと（protocol に型を足すと扱い忘れで落ちる）、
+ * ①**すべての型を扱う**こと（protocol に型を足すと扱い忘れで落ちる）、
  * ②座標を持たない操作（`highlightStations`・`selectStation` 単独）を**描かない**こと、
  * ③半径円の中心は直前の `flyTo` で、中心の印を必ず置くこと、
  * ④ハザードの**描画順・不透明度・出典**が既存 domain（カタログ）由来であること、
@@ -48,6 +48,7 @@ const FIXTURES: readonly MapAction[] = [
     ],
   },
   { type: 'colorStations', metricKey: 'pop_gr_2020_2015_1km', areas: ['muni:14100'] },
+  { type: 'showMunicipality', code: '39209', districtJa: '中浜' },
 ]
 
 describe('mapAction の網羅', () => {

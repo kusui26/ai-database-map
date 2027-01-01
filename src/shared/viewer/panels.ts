@@ -33,6 +33,7 @@ import {
 import {
   type AreaSummaryPanel,
   type BarChartPanel,
+  type BusDistrictsPanel,
   type EscapeDirectionPanel,
   type EvacuationListPanel,
   type HazardCardPanel,
@@ -568,6 +569,22 @@ function areaSummaryNode(panel: AreaSummaryPanel): VNode {
   ])
 }
 
+/** バスが 1 路線だけの地区の一覧（地区・人・わけ）。 */
+function busDistrictsNode(panel: BusDistrictsPanel): VNode {
+  const count = `${panel.orderJa}・全部で ${panel.total} 地区・${panel.peopleJa}`
+  const scope = panel.conditionsJa === null ? count : `条件：${panel.conditionsJa}・${count}`
+  return panelBox([
+    titleNode(panel.title),
+    el('div', { cls: 'muted', text: scope }),
+    ...panel.rows.map((row) =>
+      el('div', {
+        text: `${row.nameJa} ${formatNumber(row.people, 'int')} 人（${row.areaKm2} km²）：${row.reasonJa}`,
+      }),
+    ),
+    notesNode(panel.notesJa),
+  ])
+}
+
 function markdownNode(panel: MarkdownPanel): VNode {
   // 段落だけを扱う（強調・リンクの解釈はしない＝本文をそのまま読ませる）。
   const paragraphs = panel.body.split(/\n{2,}/).filter((paragraph) => paragraph.trim() !== '')
@@ -613,6 +630,8 @@ export function panelToVNode(panel: Panel): VNode {
       return stationProfileNode(panel)
     case 'areaSummary':
       return areaSummaryNode(panel)
+    case 'busDistricts':
+      return busDistrictsNode(panel)
     case 'markdown':
       return markdownNode(panel)
     default:

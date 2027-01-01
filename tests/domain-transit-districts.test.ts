@@ -1,0 +1,461 @@
+/**
+ * バスが 1 路線だけの地区の一覧（`src/domain/transit/{district-conditions,district-list,district-sentences,district-panel,outlook}.ts`・
+ * 2027-01-01・PR-4・`docs/transit_data.md` §12.3）。
+ *
+ * AI は聞かれたことを条件に直すだけで、絞り込み・合計・文・表はここが作る。だから、ここが正しければ、答えの数は正しい。
+ */
+
+import { describe, expect, it } from 'vitest'
+import { type TransitMunicipalityRow } from '@/db/transit'
+import { districtListOf } from '@/domain/transit/district-list'
+import { districtsPanel, PANEL_ROWS_MAX } from '@/domain/transit/district-panel'
+import { CHOICE_JA } from '@/domain/transit/district-sentences'
+import { municipalityOf } from '@/domain/transit/municipality'
+import { nearestYear, outlookPanel, outlookSentences } from '@/domain/transit/outlook'
+import { panelSchema } from '@/shared/protocol'
+import { type DistrictQuery } from '@/shared/transit'
+import { districtQueryOf, districtQueryString } from '@/shared/transit-query'
+import { KUBOTSU, townDistrict, townLine, townRow } from './fixtures/transit'
+
+type DistrictRow = TransitMunicipalityRow['districts'][number]
+
+const ASHIZURI = townLine()
+/** 平日だけ走る路線・週に 2 日だけ走る路線・時刻表の無い路線。 */
+const WEEKDAYS_ONLY = townLine({ id: 'weekdays', name: '山手循環', saturday: 0, sunday: 0 })
+const TWO_DAYS = townLine({ id: 'twodays', name: '奥山線', weekday: 3.2, days: 2, sunday: 0 })
+const UNTIMED = townLine({
+  id: 'untimed',
+  operator: '清水市民バス',
+  name: '西回り',
+  source: 'national',
+  ...{ weekday: null, saturday: null, sunday: null, days: null },
+})
+
+/** 地区 × 路線の行（人・75 歳以上・本数）。 */
+function district(name: string, line: typeof ASHIZURI, over: Partial<DistrictRow>): DistrictRow {
+  const { weekday, saturday, sunday } = line
+  return townDistrict({ district: name, lineId: line.id, weekday, saturday, sunday, ...over })
+}
+
+const DISTRICTS: readonly DistrictRow[] = [
+  district('グリーンハイツ', KUBOTSU, { people: 703.039, people75: 156.482, people2050: 415.264 }),
+  district('中浜', ASHIZURI, { people: 368.723, people75: 168.395, flood: 100.6 }),
+  // 場所によって違う路線が来る地区（窪津線 60.3 人・足摺線 60.4 人 → 合わせて 121 人）
+  district('足摺岬', ASHIZURI, { people: 60.4, people75: 25, people2050: 23 }),
+  district('足摺岬', KUBOTSU, { people: 60.3, people75: 25, people2050: 24 }),
+  // 75 歳以上が 49.6%（表では 50%）
+  district('川根町上', WEEKDAYS_ONLY, { people: 100, people75: 49.6, people2050: 50.4 }),
+  district('川根町下', TWO_DAYS, { people: 99.4, people75: 40, people2050: 51 }),
+  district('西町', UNTIMED, { people: 40, people75: 10, people2050: 9 }),
+]
+const ONE = DISTRICTS.reduce((sum, { people }) => sum + people, 0)
+
+function rowOf(over: Partial<TransitMunicipalityRow> = {}): TransitMunicipalityRow {
+  const base = townRow()
+  return {
+    ...base,
+    byClass: { ...base.byClass, one: ONE },
+    lines: [KUBOTSU, ASHIZURI, WEEKDAYS_ONLY, TWO_DAYS, UNTIMED],
+    districts: [...DISTRICTS],
+    ...over,
+  }
+}
+
+const ROW = rowOf()
+const listOf = (query: DistrictQuery) => districtListOf(ROW, query)
+const names = (query: DistrictQuery): string[] =>
+  listOf(query).districts.map(({ nameJa }) => nameJa)
+
+describe('絞る', () => {
+  it('条件が無ければ全部（人の多い順）', () => {
+    const list = listOf({})
+    expect(list.total).toBe(6)
+    expect(list.conditionsJa).toBeNull()
+    expect(list.districts.map(({ nameJa, people }) => [nameJa, people])).toEqual([
+      ['グリーンハイツ', 703],
+      ['中浜', 369],
+      ['足摺岬', 121],
+      ['川根町上', 100],
+      ['川根町下', 99],
+      ['西町', 40],
+    ])
+  })
+
+  it('合計は、四捨五入する前の数を足して 1 回だけ丸める（表の行の和とは違うことがある）', () => {
+    const { matched, districts } = listOf({})
+    expect(matched.people).toBe(Math.round(ONE))
+    expect(districts.reduce((sum, { people }) => sum + people, 0)).toBe(1_432)
+    expect(matched.peopleJa).toBe('1,432 人')
+    expect(matched.shareJa).toBe('100%')
+  })
+
+  it('平日の本数：境の数をふくむ。場所によって違う路線の来る地区は、合う路線の所に住む人だけを数える', () => {
+    const list = listOf({ maxTrips: 5 })
+    expect(list.districts.map(({ nameJa, people }) => [nameJa, people])).toEqual([
+      ['グリーンハイツ', 703],
+      ['川根町下', 99],
+      ['足摺岬', 60],
+    ])
+    expect(names({ maxTrips: 4 })).toEqual(['川根町下'])
+    // 時刻表の無い路線は、比べられないので外し、その数を言う
+    expect(list.unknownTrips).toBe(1)
+    expect(list.summaryJa.join('')).toContain('本数の分からない地区が 1 か所あり')
+  })
+
+  it('本数の分からない地区は、ほかの条件にも合うものだけを数える', () => {
+    expect(listOf({ maxTrips: 5, minPeople: 100 }).unknownTrips).toBe(0)
+    expect(listOf({ sunday: 'none', districts: ['西'] }).unknownTrips).toBe(1)
+    // 本数を見ない条件では、時刻表が無くても外さない
+    expect(listOf({ minPeople: 1 })).toMatchObject({ total: 6, unknownTrips: 0 })
+  })
+
+  it('日曜に来ない・来る（0 本と「分からない」を混ぜない）', () => {
+    expect(names({ sunday: 'none' })).toEqual(['川根町上', '川根町下'])
+    expect(names({ sunday: 'some' })).toEqual(['グリーンハイツ', '中浜', '足摺岬'])
+  })
+
+  it('路線か会社の名前（全角・一部でもよい）', () => {
+    expect(listOf({ line: '窪津線' }).districts.map(({ people }) => people)).toEqual([703, 60])
+    expect(names({ line: '高知西南交通 足摺' })).toEqual(['中浜', '足摺岬'])
+    expect(names({ line: '清水市民バス' })).toEqual(['西町'])
+    expect(names({ line: 'ない線' })).toEqual([])
+  })
+
+  it('地区の名前（一部でもよい・いくつでも）', () => {
+    expect(names({ districts: ['川根'] })).toEqual(['川根町上', '川根町下'])
+    expect(names({ districts: ['中浜', '西町'] })).toEqual(['中浜', '西町'])
+    expect(names({ districts: ['東町'] })).toEqual([])
+  })
+
+  it('人の数・75 歳以上・2050 年は、表に出る数で比べる', () => {
+    // 川根町下は 99.4 人（表では 99 人）
+    expect(names({ minPeople: 99 })).toContain('川根町下')
+    expect(names({ minPeople: 100 })).not.toContain('川根町下')
+    // 川根町上は 49.6%（表では 50%）
+    expect(names({ minOver75: 50 })).toEqual(['川根町上'])
+    expect(names({ minOver75: 51 })).toEqual([])
+    // 川根町上は 50.4 人（表では 50 人）
+    expect(names({ maxFuture: 50 })).toEqual(['足摺岬', '川根町上', '西町'])
+  })
+
+  it('洪水の浸水想定区域に住む人のいる地区だけ', () => {
+    const list = listOf({ flood: true })
+    expect(list.districts.map(({ nameJa }) => nameJa)).toEqual(['中浜'])
+    expect(list.summaryJa).toContain('そのうち、洪水の浸水想定区域の中に住む人は 101 人です。')
+    expect(list.summaryJa.at(-1)).toContain('安全という意味ではありません')
+  })
+
+  it('絞っていなければ、合計はまちの札の数（行を足し直した数は、四捨五入の境で 1 人ずれることがある）', () => {
+    const { byClass } = ROW
+    const town = rowOf({
+      byClass: { ...byClass, one: 200.49 },
+      districts: ['東町', '西町'].map((name) => district(name, KUBOTSU, { people: 100.26 })),
+    })
+    expect(districtListOf(town).matched.people).toBe(200)
+    expect(municipalityOf(town).oneLine.people).toBe(
+      Math.round(town.oneByYear.find(({ year }) => year === 2025)?.people ?? 0),
+    )
+  })
+
+  it('条件をいくつも重ねる・その言い方', () => {
+    const list = listOf({ minPeople: 100, sunday: 'none', minOver75: 40 })
+    expect(list.districts.map(({ nameJa }) => nameJa)).toEqual(['川根町上'])
+    expect(list.conditionsJa).toBe('100 人以上が住む・75 歳以上が 40% 以上・日曜に 1 本も来ない')
+  })
+
+  it('数を決めて頼まれたら、そこまでと、そこに住む人の合計（全体の数は変えない）', () => {
+    const list = listOf({ order: 'over75', limit: 2 })
+    expect(list.districts.map(({ nameJa }) => nameJa)).toEqual(['川根町上', '中浜'])
+    expect(list.total).toBe(6)
+    expect(list.shown?.people).toBe(469)
+    expect(list.summaryJa).toContain(
+      '75 歳以上の割合の高い順の上から 2 地区に住む人は、合わせて 469 人です（1 路線だけの場所に住む人の 33%）。',
+    )
+    // 全部より多く頼まれたら、数を決めていないのと同じ
+    expect(listOf({ limit: 99 }).shown).toBeNull()
+  })
+})
+
+describe('一覧の文', () => {
+  it('いくつあるか → いちばんの地区。まちの名前には都道府県を付ける', () => {
+    expect(listOf({}).summaryJa).toEqual([
+      '高知県土佐清水市では、バスが 1 路線だけの地区は 6 か所あり、合わせて 1,432 人が住んでいます（人口の 13%）。',
+      'いちばん多い地区は、グリーンハイツの 703 人（高知西南交通「窪津線」だけ）です。',
+    ])
+  })
+
+  it('並べ方ごとの、いちばんの地区', () => {
+    const leader = (order: DistrictQuery['order']) => listOf({ order }).summaryJa[1]
+    expect(leader('over75')).toBe(
+      '75 歳以上の割合がいちばん高い地区は、川根町上の 50%（住んでいる人は 100 人）です。',
+    )
+    expect(leader('trips')).toBe(
+      '本数の分かる 5 地区の中で、平日の本数がいちばん少ないのは、川根町下（平日は週 2 日・8 本・高知西南交通「奥山線」だけ）です。',
+    )
+    expect(leader('mostTrips')).toBe(
+      '本数の分かる 5 地区の中で、平日の本数がいちばん多いのは、中浜など 2 地区（平日は片道 9 本）です。',
+    )
+    expect(leader('future')).toBe(
+      '2050 年の推計がいちばん多い地区は、グリーンハイツの 415 人（2025 年は 703 人）です。',
+    )
+    expect(listOf({ order: 'flood' }).summaryJa).toContain(
+      '洪水の浸水想定区域に住む人がいちばん多い地区は、中浜の 101 人（住んでいる人は 369 人）です。',
+    )
+  })
+
+  it('どの地区の本数も分かれば、「分かる ◯ 地区の中で」と言わない', () => {
+    expect(districtListOf(townRow(), { order: 'trips' }).summaryJa[1]).toBe(
+      '平日の本数がいちばん少ないのは、グリーンハイツ（平日は片道 5 本・高知西南交通「窪津線」だけ）です。',
+    )
+  })
+
+  it('条件に合うのが 1 地区だけなら、「いちばん」と言わずに、その地区を言う', () => {
+    expect(listOf({ minPeople: 500 }).summaryJa).toEqual([
+      '高知県土佐清水市で、条件（500 人以上が住む）に合う地区は 1 か所あり、合わせて 703 人が住んでいます（バスが 1 路線だけの場所に住む人の 49%）。',
+      'その地区は、グリーンハイツ（703 人・高知西南交通「窪津線」だけ・平日は片道 5 本）です。',
+    ])
+  })
+
+  it('どの地区の本数も分からなければ、いちばんを言わない', () => {
+    const only = rowOf({
+      districts: [district('西町', UNTIMED, {}), district('東町', UNTIMED, {})],
+    })
+    expect(districtListOf(only, { order: 'trips' }).summaryJa[1]).toBe(
+      '平日の本数は、どの地区も分かりません（時刻表のオープンデータが見つからないため）。',
+    )
+  })
+
+  it('洪水の区域に住む人がどの地区にもいなければ、「0 人の地区がいちばん多い」と言わない', () => {
+    const dry = rowOf({ districts: DISTRICTS.map((each) => ({ ...each, flood: 0 })) })
+    expect(districtListOf(dry, { order: 'flood' }).summaryJa.join('')).toContain(
+      '洪水の浸水想定区域に住む人は、どの地区にも見つかりません。',
+    )
+  })
+
+  it('名前で聞かれた 1 つの地区は、人・路線・本数・2050 年', () => {
+    expect(listOf({ districts: ['中浜'] }).summaryJa).toEqual([
+      '中浜では、駅まで 1km より遠く、歩いて行けるバスが 1 路線だけの場所に 369 人が住んでいます（75 歳以上は 46%）。',
+      '来るのは、高知西南交通「足摺線」だけです（平日は片道 9 本・土曜は 9 本・日曜は 8 本）。',
+      '2050 年の推計は 145 人です。',
+    ])
+  })
+
+  it('名前で聞かれた、いくつかの地区は、来る路線と本数の幅。毎日来ない路線・分からない路線は、幅に混ぜない', () => {
+    const sentences = (districts: string[]) => listOf({ districts }).summaryJa
+    expect(sentences(['中浜', '足摺岬'])).toEqual([
+      '高知県土佐清水市で、名前に「中浜」か「足摺岬」の付く、バスが 1 路線だけの地区は 2 か所あり、合わせて 489 人が住んでいます。',
+      '来るのは、場所によって、高知西南交通「足摺線」か高知西南交通「窪津線」だけです（平日は片道 5〜9 本）。',
+    ])
+    expect(sentences(['川根'])[1]).toBe(
+      '来るのは、場所によって、高知西南交通「山手循環」か高知西南交通「奥山線」だけです（平日は片道 9 本・毎日は来ない路線もある）。',
+    )
+    expect(sentences(['中浜', '西町'])[1]).toContain('（平日は片道 9 本・分からない路線もある）')
+    expect(sentences(['川根町下', '西町'])[1]).toContain('（平日は週 2 日・8 本／分からない）')
+  })
+
+  it('名前に条件が重なれば、条件の言い方に戻る（名前だけのときの言い方では、条件を言い落とす）', () => {
+    const list = listOf({ districts: ['川根'], sunday: 'none' })
+    expect(list.summaryJa[0]).toContain(
+      '条件（地区の名前が「川根」・日曜に 1 本も来ない）に合う地区は 2 か所あり',
+    )
+  })
+
+  it('見つからないとき：地区の名前・路線の名前（来ない／来るが 1 路線だけの所が無い）・条件', () => {
+    expect(listOf({ districts: ['東町'] }).summaryJa[0]).toBe(
+      '「東町」は、高知県土佐清水市の、バスが 1 路線だけの地区の一覧に見つかりません。',
+    )
+    expect(listOf({ line: 'ない線' }).summaryJa).toEqual([
+      '高知県土佐清水市に来るバスの中に、「ない線」という路線は見つかりません。',
+    ])
+    const beside = rowOf({ lines: [...ROW.lines, townLine({ id: 'beside', name: '市街線' })] })
+    expect(districtListOf(beside, { line: '市街線' }).summaryJa[0]).toBe(
+      '高知県土佐清水市に「市街線」は来ますが、この路線だけが来る地区は見つかりませんでした。',
+    )
+    expect(listOf({ minPeople: 5_000 }).summaryJa[0]).toBe(
+      '高知県土佐清水市では、条件（5,000 人以上が住む）に合う地区は見つかりませんでした。',
+    )
+  })
+
+  it('1 路線だけの場所が無いまちは、どんな条件でも、まちの要点を言う', () => {
+    const base = rowOf().byClass
+    const zero = rowOf({ zero: 'served', districts: [], byClass: { ...base, one: 0 } })
+    const { summaryJa, draftJa, total } = districtListOf(zero, { maxTrips: 5 })
+    expect(total).toBe(0)
+    expect(summaryJa[0]).toBe(
+      '高知県土佐清水市では、バスが 1 路線だけの場所は見つかりませんでした。',
+    )
+    expect(draftJa).toEqual(summaryJa)
+  })
+})
+
+describe('下書き', () => {
+  it('数と、国の一覧表だけ（いちばんの地区は、表の 1 行目）', () => {
+    expect(listOf({}).draftJa).toEqual([
+      '高知県土佐清水市の候補を下書きしました（6 地区・合わせて 1,432 人）。',
+      '国の一覧表（2026 年 5 月集計）では、「交通空白」は 0 地区、要モニタリング地区は 1 地区・約 1 万 1 千人です。',
+    ])
+  })
+
+  it('条件・数を言われたとき', () => {
+    expect(listOf({ maxTrips: 5 }).draftJa[0]).toBe(
+      '高知県土佐清水市の候補を下書きしました。条件（平日の本数が片道 5 本以下）に合うのは、3 地区・合わせて 863 人です。',
+    )
+    expect(listOf({ limit: 2 }).draftJa[0]).toBe(
+      '高知県土佐清水市の候補を下書きしました（人の多い順に 2 地区・合わせて 1,072 人。全部では 6 地区・合わせて 1,432 人）。',
+    )
+    expect(listOf({ limit: 1, maxTrips: 5 }).draftJa[0]).toContain(
+      '条件（平日の本数が片道 5 本以下）に合うのは 3 地区・合わせて 863 人）。',
+    )
+  })
+
+  it('届けの無いまち・どちらも 0 と届けたまちでは、国の一覧表を言わない（届けの漏れのように見せない）', () => {
+    const { official } = ROW
+    if (official === null) throw new Error('見本に届けが無い')
+    const none = { ...official, watchAreas: 0, watchPeopleThousand: 0 }
+    expect(districtListOf(rowOf({ official: null }), {}).draftJa).toHaveLength(1)
+    expect(districtListOf(rowOf({ official: none }), {}).draftJa).toHaveLength(1)
+  })
+
+  it('「わけ」：路線・平日の本数・75 歳以上', () => {
+    const reasons = new Map(listOf({}).districts.map((each) => [each.nameJa, each.reasonJa]))
+    expect(reasons.get('グリーンハイツ')).toBe(
+      'バスは「窪津線」だけ・平日は片道 5 本・75 歳以上 22%',
+    )
+    expect(reasons.get('足摺岬')).toBe(
+      '場所によって違う 2 路線の 1 つだけ・平日は片道 9 本／5 本・75 歳以上 41%',
+    )
+    expect(reasons.get('川根町下')).toContain('平日は週 2 日・8 本')
+    expect(reasons.get('西町')).toContain('平日は分からない')
+  })
+
+  it('入っていない所：バス停の見つからない所と、予約制の所。どちらも 0 人なら言わない', () => {
+    expect(listOf({}).notListedJa).toBe(
+      'この一覧に入っていないのは、歩いて行けるバス停が見つからない場所に住む 2,046 人と、予約制の乗り物か定期船がある場所に住む 3,724 人です。',
+    )
+    const { byClass } = ROW
+    const zero = rowOf({ byClass: { ...byClass, none: 0.4, booked: 0 } })
+    expect(districtListOf(zero).notListedJa).toBeNull()
+  })
+})
+
+describe('会話の中の表', () => {
+  it('下書きには、選ぶのは市区町村だという断りを付ける。行には、わけと場所', () => {
+    const query = { maxTrips: 5 }
+    const panel = districtsPanel(listOf(query), query, true)
+    expect(panel).toMatchObject({
+      title: '土佐清水市：候補の一覧（下書き）',
+      conditionsJa: '平日の本数が片道 5 本以下',
+      ...{ total: 3, peopleJa: '863 人', queryString: '?maxTrips=5' },
+    })
+    expect(panel.notesJa.at(-1)).toBe(CHOICE_JA)
+    expect(panel.rows[0]).toMatchObject({ nameJa: 'グリーンハイツ', people: 703, areaKm2: 0.81 })
+  })
+
+  it('ふつうの一覧には、その断りを付けない', () => {
+    const panel = districtsPanel(listOf({}), {}, false)
+    expect(panel.title).toBe('土佐清水市：バスが 1 路線だけの地区')
+    expect(panel.notesJa).toHaveLength(1)
+    expect(panel.queryString).toBe('')
+  })
+
+  it('行は途中まで。地区の数と合計は、全部のもの', () => {
+    const many = Array.from({ length: PANEL_ROWS_MAX + 5 }, (_, index) =>
+      district(`地区${index}`, KUBOTSU, { people: 10 }),
+    )
+    const byClass = { ...ROW.byClass, one: 10 * many.length }
+    const panel = districtsPanel(districtListOf(rowOf({ districts: many, byClass })), {}, false)
+    expect(panel.rows).toHaveLength(PANEL_ROWS_MAX)
+    expect(panel.total).toBe(PANEL_ROWS_MAX + 5)
+    expect(panel.peopleJa).toBe('650 人')
+  })
+})
+
+describe('URL での条件の書き方', () => {
+  it('書いて読むと、もとの条件に戻る', () => {
+    const queries: DistrictQuery[] = [
+      {},
+      { maxTrips: 0 },
+      { districts: ['大浜', '中浜'], line: '高知西南交通 足摺線', order: 'mostTrips', limit: 3 },
+      { minPeople: 100, minOver75: 50, maxFuture: 50, sunday: 'some', flood: true },
+    ]
+    for (const query of queries) {
+      expect(districtQueryOf(new URLSearchParams(districtQueryString(query)))).toEqual(query)
+    }
+  })
+
+  it('決まっていない値・範囲の外は断る。知らない名前は読まない', () => {
+    const read = (text: string) => districtQueryOf(new URLSearchParams(text))
+    for (const text of [
+      'maxTrips=-1',
+      'maxTrips=x',
+      'sunday=0',
+      'order=best',
+      'limit=0',
+      'flood=0',
+    ]) {
+      expect(() => read(text), text).toThrow()
+    }
+    expect(() => read('minOver75=101')).toThrow()
+    expect(() => read('limit=1.5')).toThrow()
+    expect(() => read('district=')).toThrow()
+    expect(read('utm_source=x&maxTrips=5')).toEqual({ maxTrips: 5 })
+  })
+})
+
+describe('これから（2050 年）', () => {
+  const TOWN = municipalityOf(ROW)
+
+  it('2025 年と比べ、いまの路線のままの数だと言う', () => {
+    expect(outlookSentences(TOWN)).toEqual([
+      '高知県土佐清水市の、バスが 1 路線だけの場所に住む人は、2025 年の 1,303 人から、2050 年には 652 人になる推計です（50% 減る見込み）。',
+      'うち 75 歳以上は、2025 年の 400 人（31%）から、2050 年には 300 人（46%）になります。',
+      '国の将来推計人口で、いまの路線が 1 本も変わらなかったときの数です（路線の先の予定は分かりません）。',
+    ])
+  })
+
+  it('聞かれた年に近い推計の年を使い、違うときは断る', () => {
+    expect(outlookSentences(TOWN, 2040).join('')).toContain('2040 年には')
+    expect(outlookSentences(TOWN, 2040).join('')).not.toContain('5 年ごと')
+    expect(outlookSentences(TOWN, 2043).join('')).toContain('2043 年に近い 2045 年の数です。')
+    expect(outlookSentences(TOWN, 2100).join('')).toContain('2100 年に近い 2050 年の数です。')
+    expect(nearestYear(TOWN.oneLine.byYear, 1_990).year).toBe(2025)
+  })
+
+  it('いまの年を聞かれたら、比べない', () => {
+    expect(outlookSentences(TOWN, 2026)[0]).toBe(
+      '高知県土佐清水市の、バスが 1 路線だけの場所に住む人は、2025 年の推計で 1,303 人（うち 75 歳以上は 400 人）です。',
+    )
+  })
+
+  it('増えるまち・ほとんど変わらないまち', () => {
+    const grown = rowOf({
+      oneByYear: [2025, 2050].map((year) => ({
+        year,
+        people: year === 2025 ? 100 : 130,
+        people75: 9,
+      })),
+    })
+    expect(outlookSentences(municipalityOf(grown))[0]).toContain('（30% 増える見込み）')
+    const same = rowOf({
+      oneByYear: [2025, 2050].map((year) => ({ year, people: 100, people75: 9 })),
+    })
+    expect(outlookSentences(municipalityOf(same))[0]).toContain('（ほとんど変わらない見込み）')
+  })
+
+  it('図は、75 歳以上とそれより若い人の積み上げ。足すと合計になる', () => {
+    const panel = outlookPanel(TOWN)
+    if (panel === null) throw new Error('図が無い')
+    expect(panelSchema.parse(panel)).toEqual(panel)
+    const [older, younger] = panel.series
+    expect(panel.stacked).toBe(true)
+    for (const [index, total] of (panel.totals ?? []).entries()) {
+      expect((older?.points[index]?.y ?? 0) + (younger?.points[index]?.y ?? 0)).toBe(total.y)
+    }
+  })
+
+  it('1 路線だけの場所が無いまちは、図を作らず、まちの要点を言う', () => {
+    const zero = municipalityOf(rowOf({ zero: 'served', districts: [] }))
+    expect(outlookPanel(zero)).toBeNull()
+    expect(outlookSentences(zero)).toEqual(zero.summaryJa)
+  })
+})

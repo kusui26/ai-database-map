@@ -197,6 +197,12 @@ export function hoursJa(first: string | null, last: string | null): string | nul
   return first === null || last === null ? null : `${clockJa(first)}〜${clockJa(last)}`
 }
 
+/** 日付（YYYY-MM-DD）→「2026 年 5 月」。 */
+export function monthJa(date: string): string {
+  const [year, month] = date.split('-').map(Number)
+  return `${year} 年 ${month} 月`
+}
+
 /** 日付（YYYY-MM-DD）→「2026 年 12 月 27 日」。 */
 export function dateJa(date: string): string {
   const [year, month, day] = date.split('-').map(Number)

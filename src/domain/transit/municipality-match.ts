@@ -22,6 +22,14 @@ export type NamedMunicipality = {
   readonly people: number
 }
 
+/** 市区町村の名前の、よく打たれる別の字（「梼原町」「塩釜市」「鯵ヶ沢町」「竜ケ崎市」）。名前と打った言葉の両方をそろえる。 */
+const SPELLINGS: Readonly<Record<string, string>> = { 檮: '梼', 竈: '釜', 鰺: '鯵', 龍: '竜' }
+
+/** 市区町村の名前を比べる形にそろえる（全角と空白・ゆれる字・よく打たれる別の字）。 */
+export function municipalityKey(name: string): string {
+  return foldedText(name).replace(/[檮竈鰺龍]/g, (letter) => SPELLINGS[letter] ?? letter)
+}
+
 /** 名前の終わりの「市」「区」「町」「村」と、頭の「〜郡」（「高岡郡檮原町」と打たれることがある）。 */
 const KIND_ENDING = /[市区町村]$/
 const COUNTY = /^.+?郡(?=.+[町村]$)/
@@ -33,9 +41,9 @@ function namesOf({ label, name, prefecture }: NamedMunicipality): Names {
   const city = cityOfWard(name)
   const ward = wardOf(name)
   return {
-    whole: [label, name].map(foldedText),
-    ward: (ward === null ? [] : [ward]).map(foldedText),
-    city: (city === null ? [] : [city, `${prefecture}${city}`]).map(foldedText),
+    whole: [label, name].map(municipalityKey),
+    ward: (ward === null ? [] : [ward]).map(municipalityKey),
+    city: (city === null ? [] : [city, `${prefecture}${city}`]).map(municipalityKey),
   }
 }
 
@@ -64,7 +72,7 @@ function closenessOf(query: string, { whole, ward, city }: Names): number | null
 
 /** 打った言葉 → 比べる形（全角と空白・ゆれる字をそろえ、「〜郡」を外す）。 */
 function queryKey(query: string, prefectures: readonly string[]): string {
-  const folded = foldedText(query)
+  const folded = municipalityKey(query)
   const prefecture = prefectures.find((name) => folded.startsWith(name)) ?? ''
   return `${prefecture}${folded.slice(prefecture.length).replace(COUNTY, '')}`
 }
@@ -92,7 +100,7 @@ function cityPeople(rows: readonly NamedMunicipality[]): ReadonlyMap<string, num
 export function isNamedBy(query: string, municipality: NamedMunicipality): boolean {
   const { whole, ward } = namesOf(municipality)
   const own = [...whole, ...ward]
-  const key = queryKey(query, [foldedText(municipality.prefecture)])
+  const key = queryKey(query, [municipalityKey(municipality.prefecture)])
   return own.includes(key) || shortened(own).includes(key)
 }
 
@@ -101,7 +109,7 @@ export function municipalitiesMatching<T extends NamedMunicipality>(
   query: string,
   rows: readonly T[],
 ): T[] {
-  const prefectures = [...new Set(rows.map(({ prefecture }) => foldedText(prefecture)))]
+  const prefectures = [...new Set(rows.map(({ prefecture }) => municipalityKey(prefecture)))]
   const key = queryKey(query, prefectures)
   if (key === '') return []
   const sizes = cityPeople(rows)

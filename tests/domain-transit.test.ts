@@ -486,7 +486,7 @@ describe('路線', () => {
   it('この路線だけの場所が無い路線は、そう言う', () => {
     const line = lineOf(lineRow({ onlyByYear: years(0, 0), districts: [] }))
     expect(line.summaryJa[1]).toBe(
-      '沿線のどの場所にも、歩いて行ける駅か、ほかのバスか、予約制の交通があります。',
+      'この路線だけが来る場所に住む人は 0 人です（沿線のどの場所にも、歩いて行ける駅か、ほかのバスか、予約制の交通があります）。',
     )
     expect(line.onlyThis).toMatchObject({ people: 0, over75: { shareJa: '—' } })
   })

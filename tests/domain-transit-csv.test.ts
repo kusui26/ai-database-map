@@ -3,15 +3,13 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { districtsCsv, districtsCsvName } from '@/domain/transit/csv'
-import {
-  type DistrictOrder,
-  districtsInOrder,
-  fewestTripsOf,
-} from '@/domain/transit/district-order'
+import { type DistrictsFile, districtsCsv, districtsCsvName } from '@/domain/transit/csv'
+import { districtListOf } from '@/domain/transit/district-list'
+import { districtsInOrder, fewestTripsOf } from '@/domain/transit/district-order'
 import { municipalityOf } from '@/domain/transit/municipality'
-import { type TransitDistrict, type TransitMunicipality } from '@/shared/transit'
-import { townDistrict, townLine, townRow } from './fixtures/transit'
+import { type DistrictOrder, type DistrictQuery, type TransitDistrict } from '@/shared/transit'
+import { type TransitMunicipalityRow } from '@/db/transit'
+import { KUBOTSU, townDistrict, townLine, townRow } from './fixtures/transit'
 
 /** 表計算ソフトが読むのと同じ読み方（RFC 4180）。 */
 function cellsOf(text: string): string[][] {
@@ -63,6 +61,23 @@ describe('並べ方', () => {
     expect(list.map(fewestTripsOf)).toEqual([3, 5, 5, null])
   })
 
+  it('平日の本数の多い順：いちばん多い路線で見て、分からない地区は、ここでも最後', () => {
+    expect(names('mostTrips')).toEqual(['い', 'は', 'に', 'ろ'])
+    const busy = district({ nameJa: 'へ', people: 1, lines: [lineOf(10)] })
+    expect(districtsInOrder([...list, busy], 'mostTrips')[0]?.nameJa).toBe('へ')
+  })
+
+  it('2050 年の推計の多い順・洪水の想定区域に住む人の多い順', () => {
+    const some = [
+      district({ nameJa: 'い', people: 10, people2050: 5, flood: 0 }),
+      district({ nameJa: 'ろ', people: 5, people2050: 4, flood: 3 }),
+      district({ nameJa: 'は', people: 4, people2050: 9, flood: 3 }),
+    ]
+    const ordered = (order: DistrictOrder) => districtsInOrder(some, order).map((d) => d.nameJa)
+    expect(ordered('future')).toEqual(['は', 'い', 'ろ'])
+    expect(ordered('flood')).toEqual(['ろ', 'は', 'い'])
+  })
+
   it('0 本（平日は来ない）は「分からない」ではなく、いちばん少ない', () => {
     const zero = district({ nameJa: 'ほ', people: 1, lines: [lineOf(0)] })
     expect(districtsInOrder([...list, zero], 'trips')[0]?.nameJa).toBe('ほ')
@@ -71,7 +86,7 @@ describe('並べ方', () => {
   it('もとの一覧は変えない', () => {
     const given = [...list].reverse()
     const before = given.map(({ nameJa }) => nameJa)
-    for (const order of ['people', 'over75', 'trips'] as const) {
+    for (const order of ['people', 'over75', 'trips', 'mostTrips'] as const) {
       expect(districtsInOrder(given, order).map(({ nameJa }) => nameJa)).not.toEqual(before)
       expect(given.map(({ nameJa }) => nameJa)).toEqual(before)
     }
@@ -79,10 +94,15 @@ describe('並べ方', () => {
 })
 
 describe('CSV', () => {
-  const csvOf = (municipality: TransitMunicipality) => cellsOf(districtsCsv(municipality).slice(1))
+  const fileOf = (row: TransitMunicipalityRow, query: DistrictQuery = {}): DistrictsFile => ({
+    municipality: municipalityOf(row),
+    list: districtListOf(row, query),
+  })
+  const csvOf = (row: TransitMunicipalityRow, query: DistrictQuery = {}) =>
+    cellsOf(districtsCsv(fileOf(row, query)).slice(1))
 
   it('BOM つき・CRLF・最後も改行で終わる（表計算ソフトが文字化けせずに開く）', () => {
-    const text = districtsCsv(municipalityOf(townRow()))
+    const text = districtsCsv(fileOf(townRow()))
     expect(text.startsWith('﻿都道府県,市区町村,')).toBe(true)
     expect(text.endsWith('\r\n')).toBe(true)
     expect(text.replaceAll('\r\n', '')).not.toMatch(/[\r\n]/)
@@ -90,7 +110,7 @@ describe('CSV', () => {
 
   it('1 地区 1 行（人の多い順）で、数は単位の無い数', () => {
     const town = municipalityOf(townRow())
-    const [header = [], ...rows] = csvOf(town)
+    const [header = [], ...rows] = csvOf(townRow())
     const body = rows.slice(0, -1) // 最後の改行のあとの空の行
     expect(body).toHaveLength(town.districts.length)
     expect(body.every((row) => row.length === header.length)).toBe(true)
@@ -108,7 +128,7 @@ describe('CSV', () => {
   })
 
   it('注意と出典を、どの行にも添える（一部だけ写しても離れない）', () => {
-    const [header = [], ...rows] = csvOf(municipalityOf(townRow()))
+    const [header = [], ...rows] = csvOf(townRow())
     const notes = rows.slice(0, -1).map((row) => row[header.length - 1])
     expect(header.at(-1)).toBe('注意と出典')
     for (const note of notes) {
@@ -120,13 +140,12 @@ describe('CSV', () => {
 
   it('カンマと引用符の入った名前は引用し、式に見える名前は文字のままにする', () => {
     const line = townLine({ name: 'A線,"急行"', operator: '=HYPERLINK("x")' })
-    const town = municipalityOf(
+    const [header = [], row = []] = csvOf(
       townRow({
         lines: [line],
         districts: [townDistrict({ lineId: line.id, district: '+1丁目' })],
       }),
     )
-    const [header = [], row = []] = csvOf(town)
     expect(row[header.indexOf('来る路線')]).toBe('A線,"急行"')
     expect(row[header.indexOf('運行する会社・市町村')]).toBe('\'=HYPERLINK("x")')
     expect(row[header.indexOf('地区')]).toBe("'+1丁目")
@@ -134,10 +153,9 @@ describe('CSV', () => {
 
   it('カンマだけの名前も引用する（列がずれない）', () => {
     const line = townLine({ name: '北線,南線' })
-    const town = municipalityOf(
+    const [header = [], row = []] = csvOf(
       townRow({ lines: [line], districts: [townDistrict({ lineId: line.id })] }),
     )
-    const [header = [], row = []] = csvOf(town)
     expect(row).toHaveLength(header.length)
     expect(row[header.indexOf('来る路線')]).toBe('北線,南線')
   })
@@ -145,10 +163,9 @@ describe('CSV', () => {
   it('路線の根拠は、その地区に来る路線のものだけ', () => {
     const near = townLine()
     const far = townLine({ id: 'ffffffffff', source: 'national', checkedOn: null })
-    const town = municipalityOf(
+    const [header = [], row = []] = csvOf(
       townRow({ lines: [near, far], districts: [townDistrict({ lineId: near.id })] }),
     )
-    const [header = [], row = []] = csvOf(town)
     expect(row[header.indexOf('路線の根拠')]).toBe('時刻表（2026 年 12 月 27 日に取得）')
   })
 
@@ -160,21 +177,38 @@ describe('CSV', () => {
     const districts = [a, b].map((line, index) =>
       townDistrict({ lineId: line.id, district: '足摺岬', people: 100 - index }),
     )
-    const [header = [], ...rows] = csvOf(municipalityOf(townRow({ lines: [a, b], districts })))
+    const [header = [], ...rows] = csvOf(townRow({ lines: [a, b], districts }))
     expect(rows).toHaveLength(2) // 1 地区と、最後の空の行
     expect(rows[0]?.[header.indexOf('来る路線')]).toBe('足摺線／窪津線')
     expect(rows[0]?.[header.indexOf('運行する会社・市町村')]).toBe('高知西南交通')
   })
 
   it('1 路線だけの地区が無いまちは、見出しだけ', () => {
-    const [header, ...rest] = csvOf(municipalityOf(townRow({ districts: [] })))
+    const [header, ...rest] = csvOf(townRow({ districts: [] }))
     expect(header?.length).toBeGreaterThan(10)
     expect(rest).toEqual([['']])
   })
 
   it('保存する名前に、まちと、時刻表を取った日を入れる', () => {
-    expect(districtsCsvName(municipalityOf(townRow()))).toBe(
+    expect(districtsCsvName(fileOf(townRow()))).toBe(
       'バスが1路線だけの地区_土佐清水市_2026-12-27.csv',
     )
+  })
+
+  it('下書きと同じ条件で絞れて、条件を名前と行の注意に書く', () => {
+    const query: DistrictQuery = { maxTrips: 5, order: 'trips' }
+    const [header = [], ...rows] = csvOf(townRow(), query)
+    expect(rows).toHaveLength(2) // 1 地区と、最後の空の行
+    expect(rows[0]?.[header.indexOf('地区')]).toBe('グリーンハイツ')
+    expect(rows[0]?.[header.indexOf('来る路線')]).toBe(KUBOTSU.name)
+    expect(rows[0]?.at(-1)).toMatch(/^条件：平日の本数が片道 5 本以下。人は国の将来推計人口/)
+    expect(districtsCsvName(fileOf(townRow(), query))).toBe(
+      'バスが1路線だけの地区_土佐清水市_条件つき_2026-12-27.csv',
+    )
+  })
+
+  it('わけの欄は、下書きの 1 行と同じ', () => {
+    const [header = [], row = []] = csvOf(townRow())
+    expect(row[header.indexOf('わけ')]).toBe('バスは「窪津線」だけ・平日は片道 5 本・75 歳以上 22%')
   })
 })

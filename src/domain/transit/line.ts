@@ -45,7 +45,10 @@ export function lineSentences(row: TransitLineRow, onlyThis: TransitLine['onlyTh
   }
   const along = `${name}の停留所から歩ける範囲に、${peopleJa(row.along)}が住んでいます。`
   if (onlyThis.people === 0) {
-    return [along, '沿線のどの場所にも、歩いて行ける駅か、ほかのバスか、予約制の交通があります。']
+    return [
+      along,
+      'この路線だけが来る場所に住む人は 0 人です（沿線のどの場所にも、歩いて行ける駅か、ほかのバスか、予約制の交通があります）。',
+    ]
   }
   const future = yearRowOf(row.onlyByYear, TRANSIT_FUTURE_YEAR).people
   return [

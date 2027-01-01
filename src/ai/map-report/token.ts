@@ -17,7 +17,7 @@ import {
   type SignedUrlFailure,
   type SignedUrlToken,
 } from '../signed-url'
-import { mapActionSchema } from '@/shared/protocol'
+import { drawnActionSchema } from '@/shared/protocol'
 
 /** URL の有効期間（データセットと同じ 24 時間）。 */
 export const MAP_URL_TTL_MS = SIGNED_URL_TTL_MS
@@ -35,7 +35,7 @@ export const MAP_MAX_GRPS = 200
 export const MAP_MAX_COLORED_STATIONS = 3_000
 
 /** 合計の数を数える（超過は「何が多いか」を言って弾く）。 */
-function countTotals(actions: readonly z.infer<typeof mapActionSchema>[]): {
+function countTotals(actions: readonly z.infer<typeof drawnActionSchema>[]): {
   readonly points: number
   readonly grps: number
 } {
@@ -54,7 +54,7 @@ function countTotals(actions: readonly z.infer<typeof mapActionSchema>[]): {
  */
 export const mapQuerySchema = z
   .object({
-    actions: z.array(mapActionSchema).min(1).max(MAP_MAX_ACTIONS),
+    actions: z.array(drawnActionSchema).min(1).max(MAP_MAX_ACTIONS),
     title: z.string().min(1).max(160).optional(),
   })
   .superRefine((query, ctx) => {

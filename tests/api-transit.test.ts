@@ -6,6 +6,7 @@
  * - まちを名前で探す：近い順、同じなら大きな市から（1 路線だけの場所の人の数の順には並べない）
  * - どの応答にも、公共交通オープンデータセンターのデータを使うときの断り（提供元・取った日・正確さ・問い合わせ先）が付く
  * - 地区の一覧の CSV（2026-12-31・PR-3）
+ * - 条件で絞った地区の一覧（JSON と CSV が同じ条件・同じ中身・2027-01-01・PR-4）
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,6 +15,7 @@ import { DbError } from '@/db/client'
 import { CACHE } from '@/lib/http'
 import { CONTACT_EMAIL } from '@/shared/contact'
 import {
+  transitDistrictListSchema,
   transitLineSchema,
   transitMunicipalitySchema,
   transitMunicipalitySearchSchema,
@@ -43,6 +45,7 @@ const nation = await import('@/app/api/transit/route')
 const search = await import('@/app/api/transit/municipalities/route')
 const municipality = await import('@/app/api/transit/municipalities/[code]/route')
 const districts = await import('@/app/api/transit/municipalities/[code]/districts.csv/route')
+const districtList = await import('@/app/api/transit/municipalities/[code]/districts/route')
 const line = await import('@/app/api/transit/lines/[id]/route')
 const point = await import('@/app/api/transit/point/route')
 const sources = await import('@/app/api/transit/sources/route')
@@ -86,10 +89,16 @@ const getTown = (code: string) =>
   municipality.GET(url(`/api/transit/municipalities/${encodeURIComponent(code)}`), {
     params: Promise.resolve({ code }),
   })
-const getCsv = (code: string) =>
-  districts.GET(url(`/api/transit/municipalities/${encodeURIComponent(code)}/districts.csv`), {
-    params: Promise.resolve({ code }),
-  })
+const getCsv = (code: string, query = '') =>
+  districts.GET(
+    url(`/api/transit/municipalities/${encodeURIComponent(code)}/districts.csv${query}`),
+    { params: Promise.resolve({ code }) },
+  )
+const getDistricts = (code: string, query = '') =>
+  districtList.GET(
+    url(`/api/transit/municipalities/${encodeURIComponent(code)}/districts${query}`),
+    { params: Promise.resolve({ code }) },
+  )
 const getLine = (id: string) =>
   line.GET(url(`/api/transit/lines/${encodeURIComponent(id)}`), {
     params: Promise.resolve({ id }),
@@ -113,6 +122,7 @@ describe('正しい入力', () => {
     ['全国', () => nation.GET(), transitNationSchema],
     ['まち', () => getTown('39209'), transitMunicipalitySchema],
     ['路線', () => getLine('c3f2b3be20'), transitLineSchema],
+    ['まちの地区の一覧', () => getDistricts('39209'), transitDistrictListSchema],
     ['場所', () => point.GET(url('/api/transit/point?lon=132.983&lat=32.735')), transitPointSchema],
     ['使った時刻表', () => sources.GET(), transitTimetablesSchema],
     [
@@ -130,6 +140,7 @@ describe('正しい入力', () => {
   it.each([
     ['全国', () => nation.GET()],
     ['まち', () => getTown('39209')],
+    ['まちの地区の一覧', () => getDistricts('39209', '?maxTrips=5')],
     ['路線', () => getLine('c3f2b3be20')],
     ['場所', () => point.GET(url('/api/transit/point?lon=132.983&lat=32.735'))],
     ['使った時刻表', () => sources.GET()],
@@ -158,6 +169,33 @@ describe('正しい入力', () => {
     expect(new TextDecoder().decode(bytes)).toContain('グリーンハイツ')
   })
 
+  it('条件で絞った地区の一覧：条件の言い方・合計・そのまま出せる文・わけ', async () => {
+    const response = await getDistricts('39209', '?maxTrips=5&order=trips')
+    const list = transitDistrictListSchema.parse(await response.json())
+    expect(list).toMatchObject({
+      ...{ code: '39209', total: 1, conditionsJa: '平日の本数が片道 5 本以下', order: 'trips' },
+    })
+    expect(list.districts.map(({ nameJa }) => nameJa)).toEqual(['グリーンハイツ'])
+    expect(list.districts[0]?.reasonJa).toContain('「窪津線」だけ')
+    expect(list.summaryJa.length).toBeGreaterThan(0)
+    expect(list.draftJa.length).toBeGreaterThan(0)
+  })
+
+  it('同じ条件なら、CSV の地区も同じ', async () => {
+    const query = `?${new URLSearchParams([
+      ['district', '中浜'],
+      ['district', '松尾'],
+      ['minPeople', '300'],
+    ]).toString()}`
+    const list = transitDistrictListSchema.parse(await (await getDistricts('39209', query)).json())
+    const csv = await (await getCsv('39209', query)).text()
+    expect(list.districts.map(({ nameJa }) => nameJa)).toEqual(['中浜'])
+    expect(csv).toContain('中浜')
+    for (const other of ['松尾', 'グリーンハイツ']) {
+      expect(csv.split('\r\n').some((row) => row.startsWith(other))).toBe(false)
+    }
+  })
+
   it('場所は、受け取った経度・緯度をそのまま DB に渡す', async () => {
     await point.GET(url('/api/transit/point?lon=132.983&lat=32.735'))
     expect(db.transitPoint).toHaveBeenCalledWith(132.983, 32.735)
@@ -168,8 +206,18 @@ describe('形の違う入力は 400（DB は引かない）', () => {
   it.each(['3920', '392099', '3920a', '', '３９２０９'])('まちのコード「%s」', async (code) => {
     expect((await getTown(code)).status).toBe(400)
     expect((await getCsv(code)).status).toBe(400)
+    expect((await getDistricts(code)).status).toBe(400)
     expect(db.transitMunicipality).not.toHaveBeenCalled()
   })
+
+  it.each(['maxTrips=abc', 'maxTrips=-1', 'minOver75=101', 'sunday=0', 'order=best', 'limit=0'])(
+    '地区の一覧の条件「%s」',
+    async (condition) => {
+      expect((await getDistricts('39209', `?${condition}`)).status).toBe(400)
+      expect((await getCsv('39209', `?${condition}`)).status).toBe(400)
+      expect(db.transitMunicipality).not.toHaveBeenCalled()
+    },
+  )
 
   it.each(['c3f2b3be2', 'c3f2b3be200', 'C3F2B3BE20', 'g3f2b3be20', ''])(
     '路線の番号「%s」',
@@ -209,6 +257,7 @@ describe('見つからない・読めない', () => {
     expect(response.status).toBe(404)
     expect(JSON.stringify(await response.json())).toContain('政令指定都市は区ごと')
     expect((await getCsv('14100')).status).toBe(404)
+    expect((await getDistricts('14100')).status).toBe(404)
   })
 
   it('知らない番号は 404', async () => {

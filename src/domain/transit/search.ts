@@ -33,15 +33,19 @@ function hitOf(row: TransitMunicipalityListRow): TransitMunicipalityHit {
   }
 }
 
-/** まちを名前で探す（DB の一覧を読む）。まだデータが入っていなければ null（空の一覧は持たずに、次に読み直す）。 */
+/** まちの一覧（サーバの中で持つ）。まだデータが入っていなければ空（空の一覧は持たずに、次に読み直す）。 */
+export async function municipalityRows(): Promise<readonly TransitMunicipalityListRow[]> {
+  const rows = await listCache.get()
+  if (rows.length === 0) listCache.clear()
+  return rows
+}
+
+/** まちを名前で探す（DB の一覧を読む）。まだデータが入っていなければ null。 */
 export async function searchTransitMunicipalities(
   query: string,
 ): Promise<TransitMunicipalitySearch | null> {
-  const rows = await listCache.get()
-  if (rows.length === 0) {
-    listCache.clear()
-    return null
-  }
+  const rows = await municipalityRows()
+  if (rows.length === 0) return null
   const found = municipalitiesMatching(query, rows)
   return {
     query,

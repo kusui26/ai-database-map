@@ -144,6 +144,47 @@ describe('まちの様子に合わせる', () => {
     expect(text('平日は何本？', scene)).toBe('')
   })
 
+  it('時刻表が一部の路線にしか無いまちでは、時刻表のある所の話だと言う', () => {
+    const partly = sceneOf({ oneTimed: 650 })
+    expect(text('平日は何本？', partly)).toMatch(
+      /^時刻表のある所（1 路線だけの場所に住む人の 50%）では、/,
+    )
+    expect(text('日曜も来る？', partly)).toContain('時刻表のある所では、日曜に 1 本も来ない所に')
+    expect(text('平日は何本？')).toMatch(/^バスが 1 路線だけの場所では、平日に来るバスは/)
+    expect(text('日曜も来る？')).toContain('バスが 1 路線だけの場所のうち、日曜に 1 本も来ない所に')
+  })
+
+  it('土曜と日曜も走る路線を、時刻表のある路線の中で数える', () => {
+    const lines = [
+      townLine(),
+      townLine({ id: 'b', name: '平日線', saturday: 0, sunday: 0 }),
+      townLine({ id: 'c', name: '土曜線', saturday: 3, sunday: 0 }),
+      townLine({
+        id: 'd',
+        name: '西回り',
+        weekday: null,
+        saturday: null,
+        sunday: null,
+        days: null,
+      }),
+    ]
+    expect(text('日曜も来る？', sceneOf({ lines, districts: [townDistrict()] }))).toContain(
+      '時刻表のある 3 路線のうち、土曜も走るのは 2 路線、日曜も走るのは 1 路線です。',
+    )
+  })
+
+  it('バス会社は 6 つまで並べる。内訳は、人のいる分け方だけ', () => {
+    const lines = Array.from({ length: 8 }, (_, index) =>
+      townLine({ id: `o${index}`, operator: `第${index + 1}バス` }),
+    )
+    const many = sceneOf({ lines, districts: [townDistrict({ lineId: 'o0' })] })
+    expect(text('運賃はいくら？', many)).toContain('第5バス・第6バスなどです。')
+    expect(text('運賃はいくら？', many)).not.toContain('第7バス')
+    const noRail = sceneOf({ byClass: { ...townRow().byClass, rail: 0 } })
+    expect(text('円グラフにして', noRail)).not.toContain('駅の近くが')
+    expect(text('円グラフにして', noRail)).toContain('バスが 1 路線だけの所が')
+  })
+
   it('港のデータが無いまちでは、「0 人」ではなく、見つかっていないと言う', () => {
     const island = sceneOf({ byClass: { ...townRow().byClass, booked: 0 } })
     expect(text('島は船だけ？', island)).toContain('見つかっていません')

@@ -289,6 +289,13 @@ function groupFacts(
   ]
 }
 
+/** 土曜・日曜の割合の、分母の言い方（一部の所にしか時刻表が無ければ、その所の中の割合）。 */
+export function weekendScopeJa({ people, trips }: TransitMunicipality['oneLine']): string {
+  return trips !== null && trips.timed.people < people
+    ? '時刻表のある所では、'
+    : 'バスが 1 路線だけの場所のうち、'
+}
+
 /** まちの、平日の本数と、日曜に来るか。時刻表が無ければ、分からないと書く（書かないと、全国の割合をまちの値のように答えた）。 */
 function tripFacts({ oneLine, zeroReason }: TransitMunicipality): FactLine[] {
   const { trips } = oneLine
@@ -301,15 +308,15 @@ function tripFacts({ oneLine, zeroReason }: TransitMunicipality): FactLine[] {
     ]
   }
   const { timed, noSaturday, noSunday } = trips
-  const scope =
-    timed.people < oneLine.people ? '時刻表のある所では、' : 'バスが 1 路線だけの場所のうち、'
   const sunday =
     noSunday.people === 0 ? 'comes' : noSunday.people >= timed.people ? 'none' : 'mixed'
   const service: Service = { of: 'town', lines: [], sunday }
   return [
     general(trips.textJa),
     { ...general(trips.shortJa), service },
-    general(`${scope}土曜に 1 本も来ない所に住む人は ${noSaturday.shareJa} です。`),
+    general(
+      `${weekendScopeJa(oneLine)}土曜に 1 本も来ない所に住む人は ${noSaturday.shareJa} です。`,
+    ),
   ]
 }
 

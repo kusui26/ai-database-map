@@ -473,6 +473,20 @@ describe('路線を聞かれたとき', () => {
     expect(answer.final).toBe('never')
   })
 
+  it('当たる路線が少なければ、平日の本数も言う（時刻表の無い路線は、分からないと言う）', async () => {
+    const timeless = { weekday: null, saturday: null, sunday: null, days: null }
+    const lines = [
+      townLine({ id: 'k1', name: '12循環' }),
+      townLine({ id: 'k2', name: '12山手', ...timeless, source: 'national' as const }),
+    ]
+    const districts = [townDistrict({ lineId: 'k1' })]
+    TOWNS.set('39999', townRow({ code: '39999', label: '高知県試験市', lines, districts }))
+    const said = textOf(await line('12番', null, { openCode: '39999', onBusScreen: true }))
+    expect(said).toContain(
+      '「12番」に当たるのは 2 路線あります：高知西南交通「12循環」（平日は片道 9 本）・高知西南交通「12山手」（本数は分からない）。',
+    )
+  })
+
   it('番号で聞かれても探せる。番号がぴったりのものがあれば、聞き返さない', async () => {
     await line('王40甲系統')
     expect(db.transitLine).toHaveBeenLastCalledWith('ou400')

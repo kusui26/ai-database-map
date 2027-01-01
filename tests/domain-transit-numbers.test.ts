@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   aboutPeopleJa,
   afterShare,
+  afterWordJa,
   dateJa,
   hoursJa,
   peopleJa,
@@ -55,6 +56,11 @@ describe('人の数', () => {
     [12_340, '約 1,234 万人'],
   ])('国の一覧表の千人の数：%s → %s', (thousand, expected) => {
     expect(thousandPeopleJa(thousand)).toBe(expected)
+  })
+
+  it('言葉のあとに続けるとき、数字の前は空け、「約」の前は空けない', () => {
+    expect(`場所に${afterWordJa(peopleJa(300))}`).toBe('場所に 300 人')
+    expect(`場所に${afterWordJa(aboutPeopleJa(330_000))}`).toBe('場所に約 33 万人')
   })
 })
 

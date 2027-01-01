@@ -5,7 +5,7 @@
 
 import { dateJa } from '@/domain/transit/numbers'
 import { type TransitClassId, type TransitMunicipality, type TransitNation } from '@/shared/transit'
-import { leaderLineJa, weekendLinesJa } from './facts'
+import { leaderLineJa, weekendLinesJa, weekendScopeJa } from './facts'
 
 /** 手本を作るもと。 */
 export type TopicScene = {
@@ -91,10 +91,8 @@ export function daysOffJa({ town, nation }: TopicScene): readonly string[] {
 function weekendSharesJa({ oneLine }: TransitMunicipality): readonly string[] {
   const { trips } = oneLine
   if (trips === null) return []
-  const scope =
-    trips.timed.people < oneLine.people ? '時刻表のある所では、' : 'バスが 1 路線だけの場所のうち、'
   return [
-    `${scope}日曜に 1 本も来ない所に住む人は ${trips.noSunday.shareJa}、土曜に 1 本も来ない所に住む人は ${trips.noSaturday.shareJa} です。`,
+    `${weekendScopeJa(oneLine)}日曜に 1 本も来ない所に住む人は ${trips.noSunday.shareJa}、土曜に 1 本も来ない所に住む人は ${trips.noSaturday.shareJa} です。`,
   ]
 }
 

@@ -153,10 +153,8 @@ function isSameAnswer(a: BusAnswer, b: BusAnswer): boolean {
 /** 下書きを頼まれていないのに、AI が下書きを作ったか（「デマンドを入れるなら、どの地区から？」）。表だけ使い、答えは AI に書かせる。 */
 const ASKS_DRAFT = /下書き|たたき台|候補|リスト|一覧|作って|作成|まとめ|届け|提出|調査/
 function isUnaskedDraft(question: string, answers: readonly BusAnswer[]): boolean {
-  const { panel } = answers.at(-1)?.effect ?? { panel: null }
-  return (
-    panel?.type === 'busDistricts' && panel.draft && !ASKS_DRAFT.test(question.normalize('NFKC'))
-  )
+  const isList = answers.at(-1)?.effect.panel?.type === 'busDistricts'
+  return isList && !ASKS_DRAFT.test(question.normalize('NFKC'))
 }
 
 /** AI への頼み方。道具が作った答えは `answers` に足し、表は、できたところで画面に出す。 */

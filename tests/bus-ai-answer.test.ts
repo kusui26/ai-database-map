@@ -747,6 +747,26 @@ describe('AI に渡す値', () => {
   })
 })
 
+describe('条件に合う地区が無いときの、名前で聞かれた地区と路線', () => {
+  it('その地区と路線の値も渡す（サーバの文が言う「日曜は来ない」を、値に無いことにしない）', async () => {
+    const lines = [townLine({ saturday: 9, sunday: 0 })]
+    TOWNS.set('39213', townRow({ code: '39213', lines, districts: [townDistrict({ sunday: 0 })] }))
+    const open = { openCode: '39213', onBusScreen: true }
+    for (const query of [
+      { line: '足摺線', maxTrips: 1 },
+      { districts: ['中浜'], maxTrips: 1 },
+    ]) {
+      const answer = await answerBus(ask({ query }), open)
+      expect(textOf(answer)).toContain('日曜は来ない')
+      const said = { question: '', facts: answer.facts, language: 'ja' as const }
+      expect(checkAnswer({ ...said, answer: textOf(answer) })).toEqual([])
+      expect(
+        checkAnswer({ ...said, answer: '足摺線は、日曜も来ます。' }).map(({ kind }) => kind),
+      ).toEqual(['service'])
+    }
+  })
+})
+
 describe('地区の一部の人だけを数えた地区', () => {
   const mixed = { code: '39212', name: '大月町', label: '高知県大月町' }
   const open = { openCode: '39212', onBusScreen: true }

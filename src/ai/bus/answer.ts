@@ -5,7 +5,7 @@
  * 渡すと、文・表か図・AI に渡す値を、共通 API と同じ `src/domain/transit/` の値から作る。**AI は、聞かれたことを `BusAsk` に直すだけ。**
  */
 
-import { isNarrowed } from '@/domain/transit/district-conditions'
+import { districtNamed, isNarrowed, lineNamed } from '@/domain/transit/district-conditions'
 import { districtListOf } from '@/domain/transit/district-list'
 import { leaderJa } from '@/domain/transit/district-sentences'
 import { districtsPanel } from '@/domain/transit/district-panel'
@@ -32,6 +32,7 @@ import {
   officialFacts,
   ofTown,
   overviewFacts,
+  townLineFacts,
   withNames,
   yearFacts,
 } from './facts'
@@ -105,6 +106,18 @@ function focusedDistrict(list: TransitDistrictList, { districts }: DistrictQuery
   return districts?.length === 1 && only !== undefined && others.length === 0 ? only.nameJa : null
 }
 
+/** 名前で聞かれた地区と路線の値（条件に合う地区が無いときの文は、その地区と路線の、本当の数と本数を言う）。 */
+function namedFacts({ municipality }: Town, { districts = [], line }: DistrictQuery): FactLine[] {
+  const named = municipality.districts.filter(({ nameJa }) =>
+    districts.some((part) => districtNamed(nameJa, part)),
+  )
+  const lines = municipality.lines.filter(
+    ({ operatorJa, nameJa }) =>
+      line !== undefined && lineNamed({ operator: operatorJa, name: nameJa }, line),
+  )
+  return [...districtFacts(named), ...townLineFacts(lines)]
+}
+
 function listFacts(list: TransitDistrictList, { municipality }: Town): FactLine[] {
   const { order, districts } = list
   return [
@@ -126,7 +139,11 @@ function listShown(
   const sentencesJa = sentencesOf(list)
   return {
     sentencesJa,
-    facts: [...listFacts(list, town), ...generalFacts(sentencesJa)],
+    facts: [
+      ...listFacts(list, town),
+      ...(list.districts.length === 0 ? namedFacts(town, query) : []),
+      ...generalFacts(sentencesJa),
+    ],
     panel: list.districts.length === 0 ? null : districtsPanel(list, query, draft),
     districtJa: focusedDistrict(list, query),
   }

@@ -14,6 +14,7 @@ import {
   namedDistrictsJa,
   startingWith,
 } from '@/domain/transit/district-conditions'
+import { districtListOf } from '@/domain/transit/district-list'
 import {
   coreOf,
   districtsOfOldTown,
@@ -25,6 +26,7 @@ import {
   districtQueryOf,
   districtQueryString,
 } from '@/shared/transit-query'
+import { townRow } from './fixtures/transit'
 
 /** 緯度 0.01 度は、およそ 1.1km。 */
 const KM = 0.01 / 1.112
@@ -92,6 +94,8 @@ describe('旧町村の名前で聞かれた地区', () => {
     const districts = [
       ...[districtAt('田原字大日', 2), districtAt('田原字土公', 1), districtAt('伊手字御堂', 7)],
       ...[districtAt('佐倉河字竃神', 3), districtAt('江刺大通り', 1), districtAt('羽田町', 1)],
+      // 一覧の名前にも呼び名が付いていれば、名前で当たるので、ここでは数えない
+      districtAt('伊手字江刺境', 6),
     ]
     expect(await found('江刺', ESASHI, districts)).toEqual([
       ...['田原字大日（田原）', '田原字土公（田原）', '伊手字御堂（伊手）'],
@@ -106,6 +110,12 @@ describe('旧町村の名前で聞かれた地区', () => {
     const nitta = [townAt('南方町新田', 0), townAt('新田字東坂戸', 5), townAt('新田前', 4)]
     expect(await found('南方', nitta, [districtAt('新田字東坂戸', 4)])).toEqual([])
     expect(await found('南方', nitta, [districtAt('新田字西', 4)])).toEqual(['新田字西（新田）'])
+  })
+
+  it('その名前の町が近くにあっても、当てた言葉より短い名前なら、別の町（「佐倉」と「佐倉河」）', async () => {
+    const towns = [townAt('水沢佐倉河', 0), townAt('水沢佐倉', 6), townAt('佐倉', 2.9)]
+    const districts = [districtAt('佐倉河字竃神', 3), districtAt('佐倉字上', 3)]
+    expect(await found('水沢', towns, districts)).toEqual(['佐倉河字竃神（佐倉河）'])
   })
 
   it('名前だけでは、よその地区と分けられないものは、入れない（「新田」で始まる、よその「新田字東坂戸」がある）', async () => {
@@ -167,6 +177,11 @@ describe('「で始まる」の条件', () => {
     // 1 字でも、始まりで当てる。言葉が無ければ、どれにも当てない
     expect(districtNamed('崎山', startingWith('崎'))).toBe(true)
     expect(districtNamed('崎山', startingWith(''))).toBe(false)
+  })
+
+  it('一覧に無いときの文にも、印を出さない', () => {
+    const { summaryJa } = districtListOf(townRow(), { districts: ['^田原', '伊手'] })
+    expect(summaryJa[0]).toMatch(/^「田原・伊手」は、高知県土佐清水市の、/)
   })
 
   it('言い方に、印を出さない', () => {

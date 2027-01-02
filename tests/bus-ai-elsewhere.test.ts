@@ -20,6 +20,7 @@ import { townKey } from '@/domain/towns/key'
 import { municipalityOf } from '@/domain/transit/municipality'
 import { clearMunicipalityCache } from '@/domain/transit/search'
 import { type DistrictQuery } from '@/shared/transit'
+import { DISTRICT_NAMES_MAX } from '@/shared/transit-query'
 import { pointLine, pointRow, townDistrict, townRow } from './fixtures/transit'
 
 const TOWN = municipalityOf(townRow())
@@ -185,6 +186,34 @@ describe('一覧に無い町の値', () => {
     expect(found?.sentencesJa[0]).toBe(
       '「足摺」の地区には、一覧では「中浜」で始まる名前のもの（「足摺」は付きません）もあり、一緒に数えました。住所の町の名前から当てました。',
     )
+    // 言い方を外して当たった名前（「足摺区」→「足摺」）も、条件に残す
+    const spoken = await elsewhereOf(mixed, { districts: ['足摺区'] })
+    expect(spoken?.query).toEqual({ districts: ['足摺', '^中浜'] })
+  })
+
+  it('1 路線だけの地区が無いまちなら、まちの文を先に言う', async () => {
+    const none = municipalityOf(townRow({ districts: [], zero: 'served' }))
+    withTowns([town('本通')])
+    const found = await elsewhereOf(none, { districts: ['本通'] })
+    expect(found?.sentencesJa[0]).toBe(none.summaryJa[0])
+    expect(found?.sentencesJa.join('')).not.toContain('一覧にはありません')
+    expect(found?.sentencesJa.join('')).toContain('本通のまん中あたりでは、')
+  })
+
+  it('一覧にある名前を、4 つ以上と一緒に聞かれても、その名前を落とさない。名前は、CSV のリンクに書ける数まで', async () => {
+    withTowns([town('足摺町松尾', at('松尾'))])
+    const names = ['グリーンハイツ', '中浜', 'グリーン', '松']
+    const found = await elsewhereOf(TOWN, { districts: [...names, '足摺'] })
+    expect(found?.query).toEqual({ districts: ['グリーンハイツ', '中浜', 'グリーン', '^松尾'] })
+    const islands = Array.from({ length: 70 }, (_, index) =>
+      townDistrict({ district: `松尾字第${index}` }),
+    )
+    const wide = municipalityOf(
+      townRow({ districts: [...islands, townDistrict({ district: '松尾台', row: 1, col: 1 })] }),
+    )
+    withTowns([town('足摺町松尾', at('中浜'))])
+    const many = await elsewhereOf(wide, { districts: ['足摺'] })
+    expect(many?.query?.districts).toHaveLength(DISTRICT_NAMES_MAX)
   })
 
   it('条件をつけて聞かれても、旧町村の地区に当てる。町のまん中の様子は言わない', async () => {
@@ -218,6 +247,17 @@ describe('一覧に無い町の値', () => {
     queries.searchTowns.mockClear()
     expect(await placed('足摺', null)).toContain('「足摺」という市区町村は見つかりません')
     expect(queries.searchTowns).not.toHaveBeenCalled()
+    // 名前の似たまちがあっても、開いているまちの中の町が先。同じ名前のまちがいくつもあれば、聞き返す
+    const listed = (code: string, prefecture: string, name: string) => ({
+      ...{ code, name, label: `${prefecture}${name}`, prefecture, people: 10_000, one: 1_000 },
+    })
+    const near = [listed('39209', '高知県', '土佐清水市'), listed('39999', '高知県', '足摺岬町')]
+    const same = [listed('13206', '東京都', '府中市'), listed('34208', '広島県', '府中市')]
+    clearMunicipalityCache()
+    db.transitMunicipalityList.mockResolvedValue([...near, ...same])
+    expect(await placed('足摺', '39209')).toContain('「足摺」の地区は、一覧では「中浜」で始まる')
+    withTowns([town('府中市場')])
+    expect(await placed('府中市', '39209')).toContain('府中市があります')
   })
 
   it('町が多くて、はじめの 50 だけから探したら、そう断る', async () => {

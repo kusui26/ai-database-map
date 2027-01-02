@@ -104,6 +104,7 @@ describe('一覧に無い町の値', () => {
       '「足摺」で始まる町の地区は、一覧では「中浜」「松尾」という名前です。',
     )
     expect(found?.sentencesJa.join('')).not.toContain('一覧にはありません')
+    expect(found?.notesJa[0]).toBe(found?.sentencesJa[0])
     const ask = { view: 'districts' as const, placeJa: null, year: null }
     const answer = await answerBus(
       { ...ask, query: { districts: ['足摺'] } },

@@ -168,23 +168,25 @@ export type Elsewhere = {
   readonly sentencesJa: readonly string[]
   readonly facts: readonly FactLine[]
   readonly names: Parameters<typeof namesOfTown>[0]
-  /** AI が落とせない文（その町の様子と、点 1 つで見たという断り）。 */
+  /** AI が落とせない文（一覧での名前・その町の様子・点 1 つで見たという断り）。 */
   readonly notesJa: readonly string[]
   /** 聞かれた名前を、一覧の地区の名前に直した条件。一覧に当たるものが 1 つも無ければ null。 */
   readonly query: DistrictQuery | null
 }
 
-/** その町の文と値（`before` は、先に言うこと）。 */
+/** その町の文と値（`renamed`・`lead` は、先に言うこと）。 */
 function aboutTowns(
-  before: readonly string[],
+  renamed: readonly string[],
+  lead: readonly string[],
   found: readonly TownPlaces[],
 ): Omit<Elsewhere, 'query'> {
   const places = found.flatMap((each) => each.places)
-  const sentences = [...before, ...found.flatMap(townPlaceSentences)]
+  const aboutPlaces = found.flatMap(townPlaceSentences)
+  const sentences = [...renamed, ...lead, ...aboutPlaces]
   const notesJa = townPlaceNotes(found)
   return {
-    // その町がどうなのかを、AI が短くするときに落としたことがある
-    notesJa: [...sentences.slice(before.length), ...notesJa],
+    // 何という名前の地区か・その町がどうなのかを、AI が短くするときに落としたことがある
+    notesJa: [...renamed, ...aboutPlaces, ...notesJa],
     sentencesJa: [...sentences, ...notesJa],
     facts: [
       ...generalFacts(sentences),
@@ -203,8 +205,9 @@ export async function elsewhereOf(
   const wider = await widerPlaces(municipality, query)
   if (missing.length + wider.length === 0) return null
   const resolved = missing.map((found) => ({ found, listedJa: listedBy(municipality, found) }))
-  const before = [...renamedSentences(resolved), ...leadSentences(municipality, resolved)]
   const names = resolvedQuery(municipality, query, resolved)
   const isListed = names.districts?.some((part) => isListedIn(municipality, part)) === true
-  return { ...aboutTowns(before, [...missing, ...wider]), query: isListed ? names : null }
+  const lead = leadSentences(municipality, resolved)
+  const about = aboutTowns(renamedSentences(resolved), lead, [...missing, ...wider])
+  return { ...about, query: isListed ? names : null }
 }

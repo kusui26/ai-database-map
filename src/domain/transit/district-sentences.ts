@@ -20,8 +20,8 @@ import {
   type TransitDistrictList,
   type TransitPeople,
 } from '@/shared/transit'
-import { conditionsJa } from './district-conditions'
-import { eitherJa, missingSentences } from './district-missing'
+import { conditionsJa, namedDistrictsJa } from './district-conditions'
+import { missingSentences } from './district-missing'
 import { declineOf, DISTRICT_ORDER_LABELS_JA, fewestTripsOf } from './district-order'
 import { onlyLinesJa, topDistrictJa } from './districts'
 import { shortLineNameJa } from './lines'
@@ -303,7 +303,7 @@ function namedSentences(
   asked: readonly string[],
 ): string[] {
   return [
-    `${label}で、名前に${eitherJa(asked)}の付く、バスが 1 路線だけの地区は ${total} か所あり、合わせて ${matched.peopleJa}が住んでいます。`,
+    `${label}で、${namedDistrictsJa(asked)}、バスが 1 路線だけの地区は ${total} か所あり、合わせて ${matched.peopleJa}が住んでいます。`,
     `来るのは、${onlyLinesJa(linesOfAll(districts))}です（${weekdayOfAllJa(districts)}）。`,
     `${TRANSIT_FUTURE_YEAR} 年の推計は、合わせて ${peopleJa(exact.people2050)}です。`,
   ]

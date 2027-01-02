@@ -388,7 +388,7 @@ export type DistrictOrder = z.infer<typeof districtOrderSchema>
  * 絞り込みも、合計も、文も、サーバが作る。本数・日曜・路線は、地区の中の「その路線が来る所」ごとに見る。
  */
 export const districtConditionsSchema = z.object({
-  /** 地区の名前（一部でもよい。いくつか並べると、どれかに当たる地区）。 */
+  /** 地区の名前（一部でもよい。頭に `^` を付けると、その言葉で始まる地区だけ。いくつか並べると、どれかに当たる地区）。 */
   districts: z.array(z.string()).optional(),
   /** 来る路線の名前（一部でもよい）。 */
   line: z.string().optional(),

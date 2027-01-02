@@ -15,7 +15,9 @@ const TRIPS_MAX = 1_000
 const PERCENT_MAX = 100
 export const DISTRICT_LIMIT_MAX = 500
 
-const nameSchema = z.string().trim().min(1).max(MUNICIPALITY_QUERY_MAX_CHARS)
+/** 1 つの名前の長さの上限。 */
+export const DISTRICT_NAME_MAX_CHARS = MUNICIPALITY_QUERY_MAX_CHARS
+const nameSchema = z.string().trim().min(1).max(DISTRICT_NAME_MAX_CHARS)
 
 /** 1 度に名前で聞ける地区の数の上限（AI の道具も同じ。地域の呼び名を、そこにある地区の名前の全部に直すことがある）。 */
 export const DISTRICT_NAMES_MAX = 60

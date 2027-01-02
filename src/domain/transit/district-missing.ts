@@ -6,7 +6,7 @@
  */
 
 import { type TransitMunicipalityRow } from '@/db/transit'
-import { conditionsJa, namesSaidJa } from './district-conditions'
+import { conditionsJa, namesSaidJa, spokenName } from './district-conditions'
 import { type ListFacts, type NamedOnly } from './district-sentences'
 import { linesAsked } from './line-name'
 import { namedLineJa } from './lines'
@@ -20,7 +20,7 @@ export function eitherJa(asked: readonly string[]): string {
 /** 名前で聞かれた地区が、一覧に無い。 */
 function unlistedDistrict(row: TransitMunicipalityRow, asked: readonly string[]): string[] {
   return [
-    `「${asked.join('・')}」は、${row.label}の、バスが 1 路線だけの地区の一覧に見つかりません。`,
+    `「${asked.map(spokenName).join('・')}」は、${row.label}の、バスが 1 路線だけの地区の一覧に見つかりません。`,
     '駅の近く・2 路線以上のバスが来る・予約制の交通がある・バス停が見つからない、のどれかの所か、地区の名前の書き方が違うのかもしれません。建物や施設のまわりのことは、ふだんの地図でその場所を押してから「ここに来るバスは？」と聞くと分かります。',
   ]
 }

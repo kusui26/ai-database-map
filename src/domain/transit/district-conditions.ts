@@ -24,12 +24,35 @@ export function isDistrictName(nameJa: string, asked: string): boolean {
 }
 
 /**
+ * 「この言葉で**始まる**名前の地区だけ」の印（`?district=^飯田`）。ふつうは名前の一部でも当てるので、「飯田」で「八本松町飯田」も出る。旧町村の名前で
+ * 聞かれて、どの地区のことかが決まっているとき（`town-districts.ts`）は、よその町が入らないように、始まりで当てる。
+ */
+const STARTS_WITH = '^'
+export function startingWith(nameJa: string): string {
+  return `${STARTS_WITH}${nameJa}`
+}
+
+/** 聞かれた名前を、言葉と、始まりで当てるかに分ける。 */
+type NamePart = { readonly textJa: string; readonly isStart: boolean }
+function partOf(asked: string): NamePart {
+  const isStart = asked.startsWith(STARTS_WITH)
+  return { textJa: isStart ? asked.slice(STARTS_WITH.length) : asked, isStart }
+}
+
+/** 聞かれた名前の言葉（印は外す）。 */
+export function spokenName(asked: string): string {
+  return partOf(asked).textJa
+}
+
+/**
  * 地区の名前の一部が当たるか。住所を探すときと同じそろえ方をする——データの名前は「豊島五丁目」「大字中浜」で、聞く人は「豊島５丁目」
  * 「中浜」と書く。**1 字の言葉は、その名前の地区だけ**（「山のほう」を、切山のことにしない）。
  */
-export function districtNamed(nameJa: string, part: string): boolean {
-  const key = townKey(part)
-  return key.length > 1 ? townKey(nameJa).includes(key) : isDistrictName(nameJa, part)
+export function districtNamed(nameJa: string, asked: string): boolean {
+  const { textJa, isStart } = partOf(asked)
+  const key = townKey(textJa)
+  if (isStart) return key !== '' && townKey(nameJa).startsWith(key)
+  return key.length > 1 ? townKey(nameJa).includes(key) : isDistrictName(nameJa, textJa)
 }
 
 /** 本数か日曜で絞っているか（時刻表が要る）。 */
@@ -77,16 +100,43 @@ function tripsJa(trips: number | undefined, bound: '以下' | '以上'): string[
 const NAMES_SHOWN = 6
 
 /** 名前を並べる（「「中浜」「松尾」」。多ければ「…など 39」）。 */
-export function namesSaidJa(names: readonly string[], joiner = ''): string {
-  const shown = names.slice(0, NAMES_SHOWN).map((each) => `「${each}」`)
-  const rest = names.length > NAMES_SHOWN ? `など ${names.length} のどれか` : ''
+export function namesSaidJa(names: readonly string[], joiner = '', max = NAMES_SHOWN): string {
+  const shown = names.slice(0, max).map((each) => `「${spokenName(each)}」`)
+  const rest = names.length > max ? `など ${names.length} のどれか` : ''
   return `${shown.join(joiner)}${rest}`
+}
+
+/** 旧町村の地区の、名前の始まりを並べる（27 になる旧町村もある。知らない名前が多いので、少なめに）。 */
+const STARTS_SHOWN = 4
+export function startsSaidJa(starts: readonly string[], joiner: string): string {
+  return namesSaidJa(starts, joiner, STARTS_SHOWN)
+}
+
+/** 聞かれた名前を、名前の一部で当てるものと、始まりで当てるものに分けて並べる（無ければ空の文字）。 */
+function namesByKind(asked: readonly string[], joiner: string): readonly [string, string] {
+  const starts = asked.filter((each) => partOf(each).isStart)
+  const partly = asked.filter((each) => !partOf(each).isStart)
+  return [namesSaidJa(partly, joiner), startsSaidJa(starts, joiner)]
+}
+
+/** どの名前の地区か（「名前に「中浜」か「松尾」の付く」・「名前が「田原」か「伊手」で始まる」）。 */
+export function namedDistrictsJa(asked: readonly string[]): string {
+  const [partly, starts] = namesByKind(asked, 'か')
+  if (starts === '') return `名前に${partly}の付く`
+  return partly === '' ? `名前が${starts}で始まる` : `名前に${partly}が付くか、${starts}で始まる`
+}
+
+/** 地区の名前の条件の言い方。 */
+function districtNamesJa(asked: readonly string[]): string {
+  const [partly, starts] = namesByKind(asked, '')
+  if (starts === '') return `地区の名前が${partly}`
+  return `地区の名前が${partly === '' ? '' : `${partly}か、`}${starts}で始まる`
 }
 
 /** 名前の条件の言い方。 */
 function namesJa({ districts, line }: DistrictConditions): string[] {
   return [
-    ...(districts === undefined ? [] : [`地区の名前が${namesSaidJa(districts)}`]),
+    ...(districts === undefined ? [] : [districtNamesJa(districts)]),
     ...(line === undefined ? [] : [`「${line}」が来る`]),
   ]
 }

@@ -13,7 +13,7 @@ import {
   type TransitMunicipality,
   type TransitYear,
 } from '@/shared/transit'
-import { eitherJa } from './district-missing'
+import { namedDistrictsJa } from './district-conditions'
 import { DISTRICT_ORDER_LABELS_JA } from './district-order'
 import { asksOnlyNames, type ListFacts, listSentences, scopeSentences } from './district-sentences'
 import { afterShare, peopleJa, shareJa } from './numbers'
@@ -86,7 +86,7 @@ function whoseJa({ label }: TransitMunicipalityRow, facts: ListFacts): string {
     const [only, ...others] = districts
     return others.length === 0
       ? `${label}の${only?.nameJa ?? ''}で、${places}`
-      : `${label}で、名前に${eitherJa(query.districts ?? [])}の付く ${total} 地区の、${places}`
+      : `${label}で、${namedDistrictsJa(query.districts ?? [])} ${total} 地区の、${places}`
   }
   const among = words === null ? '' : `条件（${words}）に合う`
   if (shown !== null) {

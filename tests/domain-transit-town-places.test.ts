@@ -12,11 +12,12 @@ vi.mock('@/db/transit', () => transit)
 
 import { type TransitPointRow } from '@/db/transit'
 import {
-  isTownOfDistrict,
+  placesOfTowns,
   stationPlaceNamed,
   townPlaceNotes,
-  townPlacesNamed,
+  type TownPlaces,
   townPlaceSentences,
+  townsNamed,
 } from '@/domain/transit/town-places'
 import { pointLine, pointRow } from './fixtures/transit'
 
@@ -33,6 +34,10 @@ const cellOf = (kind: Kind, lines: number): TransitPointRow =>
     ),
     stations: [{ grp: '島田#0', stationName: '島田', prefecture: '静岡県', distM: 320 }],
   })
+
+/** その言葉で始まる町を探して、値を見る。 */
+const townPlacesNamed = async (code: string, asked: string): Promise<TownPlaces | null> =>
+  placesOfTowns(asked, await townsNamed(code, asked))
 
 beforeEach(() => {
   queries.searchTowns.mockReset()
@@ -54,7 +59,7 @@ describe('まちの中の町を探す', () => {
     queries.searchTowns.mockResolvedValue([town('泊川町', 138), town('大字泊', 139)])
     const found = await townPlacesNamed('02411', '大字泊')
     expect(found?.places.map(({ nameJa }) => nameJa)).toEqual(['大字泊'])
-    expect(found?.namesJa).toHaveLength(1)
+    expect(found?.total).toBe(1)
     queries.searchTowns.mockResolvedValue([town('上町', 138), town('上本町', 139)])
     expect(await townPlacesNamed('22209', '上')).toBeNull()
   })
@@ -83,13 +88,23 @@ describe('まちの中の町を探す', () => {
     expect(transit.transitPoint).toHaveBeenCalledTimes(1)
   })
 
-  it('住所の町の名前が、地区の名前のことか（旧町村の名前が付いていても、同じ町）', () => {
-    expect(isTownOfDistrict('宇奈月町愛本新', '愛本新')).toBe(true)
-    expect(isTownOfDistrict('大字中浜', '中浜')).toBe(true)
-    expect(isTownOfDistrict('宇奈月町愛本新', '愛本')).toBe(false)
-    // 1 字の地区は、そのものの名前のときだけ
-    expect(isTownOfDistrict('三国町崎', '崎')).toBe(false)
-    expect(isTownOfDistrict('字崎', '崎')).toBe(true)
+  it('家のある地区の名前の、後ろに字の名前が付いていても、同じ町（1 字の町は、見分けられない）', async () => {
+    const homeIn = (district: string) => ({
+      ...{ code: '33214', name: '真庭市', label: '岡山県真庭市', district },
+      ...{ row: 14_100, col: 12_000 },
+    })
+    const classAt = async (name: string, district: string): Promise<string | undefined> => {
+      queries.searchTowns.mockResolvedValue([town(name, 133.5)])
+      const forest = { ...cellOf('none', 0), cell: null, nearestHome: homeIn(district) }
+      transit.transitPoint.mockImplementation(async (lon: number) =>
+        lon === 133.5 ? forest : cellOf('one', 1),
+      )
+      return (await townPlacesNamed('33214', name))?.places[0]?.point.class.id
+    }
+    expect(await classAt('蒜山下見', '蒜山下見大下見')).toBe('one')
+    expect(await classAt('大字白石', '白石甲')).toBe('one')
+    expect(await classAt('蒜山下見', '蒜山下')).toBe('none')
+    expect(await classAt('泊', '泊川')).toBe('none')
   })
 
   it('値を見るのは 12 か所まで。全部の数も持つ。値の無い所は外す', async () => {
@@ -102,7 +117,7 @@ describe('まちの中の町を探す', () => {
     const found = await townPlacesNamed('18210', '三国')
     expect(transit.transitPoint).toHaveBeenCalledTimes(12)
     expect(found?.askedJa).toBe('三国')
-    expect(found?.namesJa).toHaveLength(20)
+    expect(found?.total).toBe(20)
     expect(found?.places).toHaveLength(11)
   })
 })

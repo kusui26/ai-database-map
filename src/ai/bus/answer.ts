@@ -24,6 +24,7 @@ import {
 import { type BusEffect } from '@/ai/types'
 import { type AskedPlace, askedPlaceOf, districtsAskedOf, type Town, townAt } from './asked-place'
 import { nationEn, townEn } from './english'
+import { type Elsewhere, elsewhereOf } from './elsewhere'
 import {
   districtFacts,
   type FactLine,
@@ -49,7 +50,7 @@ import {
 } from './place-answer'
 import { nationOutlookSentences, nationSentences } from './nation-sentences'
 import { answeredBy, followUpsJa, nationFollowUpsJa } from './suggestions'
-import { type Elsewhere, elsewhereOf, PICK_NAMES_JA, unlistedFacts } from './unlisted'
+import { PICK_NAMES_JA, unlistedFacts } from './unlisted'
 
 /** 何を答えるか：地区の一覧・候補の下書き・年ごとの推計・まちの内訳・国への届け。 */
 export const BUS_VIEWS = ['districts', 'draft', 'outlook', 'overview', 'official'] as const

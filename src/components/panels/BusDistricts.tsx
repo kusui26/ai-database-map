@@ -167,10 +167,14 @@ function ListRow({ row, onFocus }: RowProps) {
   )
 }
 
-/** 地区の一覧。平日の列は、いちばん長い「分からない」が入る幅（まちの札の一覧と同じ）。 */
+/**
+ * 地区の一覧。平日の列は、いちばん長い「分からない」が入る幅（まちの札の一覧と同じ）。75 歳以上の列は、割合（「46%」）なら狭く、人数
+ * （「1,168 人」・人数の多い順で頼まれたとき）なら広く。
+ */
 function ListTable({ rows, onFocus }: TableProps) {
+  const over75Width = rows.some(({ over75Ja }) => over75Ja.endsWith('人')) ? 'w-15' : 'w-12'
   return (
-    <TableFrame widths={['w-[26%]', null, 'w-12', 'w-12', 'w-17']} headers={LIST_HEADERS}>
+    <TableFrame widths={['w-[26%]', null, 'w-12', over75Width, 'w-17']} headers={LIST_HEADERS}>
       <tbody>
         {rows.map((row) => (
           <ListRow key={row.nameJa} row={row} onFocus={onFocus} />

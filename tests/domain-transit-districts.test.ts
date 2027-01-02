@@ -614,10 +614,10 @@ describe('会話の中の表', () => {
     ])
   })
 
-  it('75 歳以上の人の多い順で頼まれたら、表に人数も出す（ほかの順では、割合だけ）', () => {
+  it('75 歳以上の人の多い順で頼まれたら、表には人数を出す（ほかの順では、割合）', () => {
     const over75 = (query: DistrictQuery): readonly string[] =>
       districtsPanel(listOf(query), query, false).rows.map((each) => each.over75Ja)
-    expect(over75({ order: 'over75People' })[0]).toBe('168 人（46%）')
+    expect(over75({ order: 'over75People' })[0]).toBe('168 人')
     expect(over75({ order: 'over75' })[0]).toBe('50%')
   })
 

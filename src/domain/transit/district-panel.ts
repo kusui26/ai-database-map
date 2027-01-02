@@ -18,9 +18,9 @@ import { shortLineNameJa } from './lines'
 /** 会話の中の表に載せる地区の数の上限（いちばん多いまちは 416 地区）。 */
 export const PANEL_ROWS_MAX = 60
 
-/** 75 歳以上の欄：ふつうは割合だけ。人数の多い順で頼まれたら、人数も（並んだわけが分かるように）。 */
+/** 75 歳以上の欄：ふつうは割合。人数の多い順で頼まれたら、人数（並んだわけが分かるように。両方は、携帯の列に入らない）。 */
 function over75Ja({ over75 }: ListedDistrict, order: DistrictOrder): string {
-  return order === 'over75People' ? `${over75.peopleJa}（${over75.shareJa}）` : over75.shareJa
+  return order === 'over75People' ? over75.peopleJa : over75.shareJa
 }
 
 function rowOf(district: ListedDistrict, order: DistrictOrder): BusDistrictsPanel['rows'][number] {

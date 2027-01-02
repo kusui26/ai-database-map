@@ -10,6 +10,7 @@ import { type TransitMunicipalityListRow } from '@/db/transit'
 import {
   callNameOf,
   namedPlaceIn,
+  prefectureIn,
   placeNameIn,
   placeNamesIn,
   resolveAskedPlace,
@@ -293,6 +294,17 @@ describe('文の中の名前', () => {
   it('人の名前や、「市」の付かない言葉は読まない', () => {
     for (const text of ['島田さんの町は？', 'この市町村は？', '清水の舞台', '国の一覧表は？']) {
       expect(placeNameIn(text, ROWS), text).toBeNull()
+    }
+  })
+
+  it('文の中の都道府県を、短い名前でも読む。人の名前や、ほかの名前の一部は読まない', () => {
+    const shizuoka = ROWS.filter(({ prefecture }) => prefecture === '静岡県')
+    const rows = [...shizuoka, ...shizuoka.map((each) => ({ ...each, prefecture: '京都府' }))]
+    expect(prefectureIn('うちは静岡なんですが、どこを見ればいい？', rows)).toBe('静岡県')
+    expect(prefectureIn('静岡県はどう？', rows)).toBe('静岡県')
+    expect(prefectureIn('京都だと？', rows)).toBe('京都府')
+    for (const text of ['静岡さんの町は？', '静岡市は？', '東京都は？', 'どこの県が多い？']) {
+      expect(prefectureIn(text, rows), text).toBeNull()
     }
   })
 

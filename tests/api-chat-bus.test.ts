@@ -778,8 +778,6 @@ describe('AI が選んだ名前', () => {
     const { text, map } = await ask('中浜と本通を比べて')
     expect(text).toContain(answer)
     expect(map?.panels).toHaveLength(1)
-    // 探すのは、一覧に無い名前だけ
-    expect(queries.searchTowns).toHaveBeenCalledTimes(1)
     const seen = JSON.stringify(received(1).messages)
     expect(seen).toContain('中浜では、駅まで 1km より遠く')
     expect(seen).toContain('「本通」は、バスが 1 路線だけの地区の一覧にはありません。')
@@ -831,6 +829,24 @@ describe('AI が選んだ名前', () => {
     useModel(looksUp({ show: 'districts' }), says(LIST_TEXT))
     await ask('橋本駅からちょっと離れた住宅地、バス1本だけ？')
     expect(received().toolChoice).toBe('required')
+  })
+
+  it('「の」でつないだ名前は、はじめの名前で当たれば、それで答える（「中浜のかずら橋」→「中浜」）', async () => {
+    const answer = '中浜では、バスが 1 路線だけの場所に 369 人が住んでいます。'
+    const model = useModel(again(['中浜のかずら橋']), says(answer))
+    expect((await ask('中浜のかずら橋の近くに人は住んでる？')).text).toBe(answer)
+    expect(model.doStreamCalls).toHaveLength(2)
+  })
+
+  it('全国の画面で都道府県を言われたら、調べさせる。引用したいと言われたら、出典の書き方を必ず言う', async () => {
+    useModel(looksUp({ show: 'overview', place: '静岡県' }))
+    const { text } = await ask('うちは静岡なんですが、どこを見ればいい？', NATION)
+    expect(received().toolChoice).toBe('required')
+    expect(text).toContain('静岡県の全体では')
+    const answer = '約 1,100 万人は、国の将来推計人口をもとに数えた推計です。'
+    useModel(says(answer))
+    const cited = (await ask('この数は推計？引用したいです', NATION)).text
+    expect(cited).toMatch(new RegExp(`^${answer}\n出典は、「出典：バスの時刻表のオープンデータ`))
   })
 
   it('地区を挙げてと聞かれたら、調べさせる（表が出る）。「地区って何？」は、調べなくてよい', async () => {

@@ -289,13 +289,40 @@ describe('一覧の文', () => {
     ])
   })
 
-  it('どの地区の本数も分からなければ、いちばんを言わない', () => {
+  it('どの地区の本数も分からなければ、本数の順と言わず、人の多い順に並べたと断る', () => {
     const only = rowOf({
-      districts: [district('西町', UNTIMED, {}), district('東町', UNTIMED, {})],
+      districts: [
+        district('西町', UNTIMED, { people: 50 }),
+        district('東町', UNTIMED, { people: 90 }),
+      ],
     })
-    expect(districtListOf(only, { order: 'trips' }).summaryJa[1]).toBe(
-      '平日の本数は、どの地区も分かりません（時刻表のオープンデータが見つからないため）。',
-    )
+    for (const order of ['trips', 'mostTrips'] as const) {
+      const list = districtListOf(only, { order, limit: 1 })
+      expect(list).toMatchObject({ order: 'people', orderJa: '人の多い順' })
+      expect(list.districts.map(({ nameJa }) => nameJa)).toEqual(['東町'])
+      const text = list.summaryJa.join('')
+      expect(text).toContain('人の多い順の上から 1 地区に住む人は')
+      expect(text).not.toMatch(/本数の(?:少な|多)い順/)
+      expect(list.caveatsJa).toEqual([
+        '平日の本数は、どの地区も分からないので、人の多い順に並べました（時刻表のオープンデータが見つからないため）。',
+      ])
+    }
+  })
+
+  it('「本数の少ない順に 3 つ」に、本数の分からない地区を数えない（最後に並ぶだけで、少ないわけではない）', () => {
+    const some = rowOf({
+      districts: [
+        district('西町', UNTIMED, { people: 900 }),
+        district('中浜', ASHIZURI, { people: 90 }),
+        district('松尾', ASHIZURI, { people: 80 }),
+      ],
+    })
+    const list = districtListOf(some, { order: 'trips', limit: 3 })
+    expect(list.districts.map(({ nameJa }) => nameJa)).toEqual(['中浜', '松尾'])
+    expect(list.summaryJa.join('')).toContain('平日の本数の少ない順の上から 2 地区に住む人は')
+    expect(list.total).toBe(3)
+    // 数を言われていなければ、分からない地区も、最後に並べる
+    expect(districtListOf(some, { order: 'trips' }).districts).toHaveLength(3)
   })
 
   it('洪水の区域に住む人がどの地区にもいなければ、「0 人の地区がいちばん多い」と言わない', () => {

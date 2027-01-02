@@ -21,6 +21,7 @@ import {
   HOW_TO_USE_JA,
   livingHereJa,
   MERGED_JA,
+  MOUNTAIN_JA,
   moveJa,
   myPlaceJa,
   nationFutureJa,
@@ -39,6 +40,7 @@ import {
   timesJa,
   type TopicScene,
   tripsHereJa,
+  TYPE_IN_KANJI_JA,
   undecidedJa,
   UNLISTED_JA,
   visitJa,
@@ -200,6 +202,16 @@ const TOPICS: readonly Topic[] = [
     linesJa: () => [
       '駅のまわりの人口や地価は、ふだんの地図で、バスのことと分けて聞くと分かります（「渋谷駅のまわりの人口は？」のように）。',
     ],
+  },
+  {
+    asks: /(?:ひらがな|カタカナ|平仮名|片仮名|かな|ローマ字)(?:で|でも|入力|じゃ|は)/,
+    isWhole: true,
+    linesJa: () => TYPE_IN_KANJI_JA,
+  },
+  {
+    asks: /山(?:の(?:ほう|方|中|上|奥|人)|奥|間|あい|手)[^。?]{0,12}(?:人|住|数|入)/,
+    wholeTown: true,
+    linesJa: () => MOUNTAIN_JA,
   },
   {
     asks: /(?:名前|市区?町村|まち|町名|文字)を?[^。?]{0,4}(?:入れ|入力|打っ|検索)[^。?]{0,16}(?:変わら|出(?:て)?(?:こ)?ない|開か|開け|動か|反応|だめ|ダメ)|(?:まち|市区?町村|町|市)の名前(?:が|も)[^。?]{0,4}(?:出(?:て)?(?:こ)?ない|見つから)|(?:画面|まち|地図)[^。?]{0,8}(?:変わらない|開かない|開けない|動かない)/,

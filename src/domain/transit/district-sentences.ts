@@ -94,15 +94,12 @@ function knownScopeJa(all: readonly TransitDistrict[]): string {
   return known === all.length ? '' : `本数の分かる ${known} 地区の中で、`
 }
 
-/** 平日の本数で並べたときの、いちばんの地区。同じ本数の地区がほかにもあれば、その数を言う。 */
+/** 平日の本数で並べたときの、いちばんの地区（本数の分かる地区が 1 つはある）。同じ本数の地区がほかにもあれば、その数を言う。 */
 function tripsLeaderJa(
   word: string,
   top: TransitDistrict,
   all: readonly TransitDistrict[],
 ): string {
-  if (fewestTripsOf(top) === null) {
-    return '平日の本数は、どの地区も分かりません（時刻表のオープンデータが見つからないため）。'
-  }
   const same = all.filter((each) => each.weekdayTripsJa === top.weekdayTripsJa).length
   const names = same === 1 ? top.nameJa : `${top.nameJa}など ${same} 地区`
   const line = same === 1 ? `・${onlyLinesJa(top.lines)}` : ''
@@ -188,9 +185,24 @@ function averageSentences({ query, districts }: ListFacts): string[] {
     : []
 }
 
-/** 何を数えたかの断り（地区の一部だけを数えた地区・平均で比べた本数・本数が分からずに外した地区）。 */
+/** 本数の順で頼まれたが、本数がどの地区も分からず、人の多い順に並べたときの断り。 */
+function orderSentences({ query, order, districts }: ListFacts): string[] {
+  const asked = query.order ?? 'people'
+  return asked === order || districts.length === 0
+    ? []
+    : [
+        '平日の本数は、どの地区も分からないので、人の多い順に並べました（時刻表のオープンデータが見つからないため）。',
+      ]
+}
+
+/** 何を数えたかの断り（地区の一部だけを数えた地区・平均で比べた本数・本数が分からずに外した地区・頼まれた順に並べられないとき）。 */
 export function scopeSentences(facts: ListFacts): string[] {
-  return [...partlySentences(facts), ...averageSentences(facts), ...unknownSentences(facts)]
+  return [
+    ...partlySentences(facts),
+    ...averageSentences(facts),
+    ...unknownSentences(facts),
+    ...orderSentences(facts),
+  ]
 }
 
 /** 地区の数と、そこに住む人（割合の分母は、絞っていなければ人口、絞っていれば 1 路線だけの場所の人）。 */

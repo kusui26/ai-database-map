@@ -28,12 +28,15 @@ const FACILITY =
 export const PICK_NAMES_JA =
   '聞かれた名前の地区は、一覧にありません。聞かれたのが島・旧町村・地域の呼び名で、factsJa の「地区の名前（のはじめ）の全部」の中に、そこに当たるものがあると分かるなら、**答える前に、当たる名前の全部を districts に入れて、getBusMunicipality をもう一度使う**。当たるものが無いか、分からなければ、districts を入れずに show を overview にして使い、はじめの answerJa の文で答える（当てずっぽうの名前は入れない）。'
 
+type Listed = Pick<TransitMunicipality, 'districts'>
+
+function isListedIn({ districts }: Listed, part: string): boolean {
+  return districts.some(({ nameJa }) => districtNamed(nameJa, part))
+}
+
 /** 聞かれた名前のうち、一覧に当たる地区が 1 つも無いもの。 */
-function missingNames(
-  { districts: listed }: Pick<TransitMunicipality, 'districts'>,
-  { districts: asked = [] }: DistrictQuery,
-): readonly string[] {
-  return asked.filter((part) => !listed.some(({ nameJa }) => districtNamed(nameJa, part)))
+function missingNames(listed: Listed, { districts: asked = [] }: DistrictQuery): readonly string[] {
+  return asked.filter((part) => !isListedIn(listed, part))
 }
 
 /** 合併する前の町や村の名前が頭に付いた地区（「上甑町平良」「川根町笹間上」）の、町や村の名前まで。 */
@@ -77,6 +80,29 @@ async function placesElsewhere(
   return found.flatMap((each) => each ?? [])
 }
 
+/** 地区の名前だけで聞かれたか（本数や 75 歳以上の条件で絞っていない）。 */
+function asksOnlyNames({ districts, ...rest }: DistrictQuery): boolean {
+  return districts !== undefined && Object.values(rest).every((each) => each === undefined)
+}
+
+/**
+ * 一覧にもある名前のうち、**町のまん中は 1 路線だけではない**もの。「足助のあたりは？」に、はずれの 1 地区（8 人）だけを答えると、足助の全部の
+ * ことに読める。
+ */
+async function widerPlaces(
+  municipality: TransitMunicipality,
+  query: DistrictQuery,
+): Promise<readonly TownPlaces[]> {
+  if (!asksOnlyNames(query)) return []
+  const listed = (query.districts ?? []).filter((part) => isListedIn(municipality, part))
+  const found = await Promise.all(
+    listed.map((each) => townPlacesNamed(municipality.code, each).catch(() => null)),
+  )
+  return found
+    .flatMap((each) => each ?? [])
+    .filter(({ places }) => places.every(({ point }) => point.class.id !== 'one'))
+}
+
 /** 町 1 つの値の行。来る路線の 1 つ 1 つは、1 つの町だけを聞かれたときだけ渡す（12 の町の分を渡すと、長すぎる）。 */
 function placeFacts({ nameJa, point }: TownPlace, isOnly: boolean): FactLine[] {
   const facts = isOnly ? pointFacts(point) : generalFacts([point.summaryJa.join('')])
@@ -97,27 +123,29 @@ export type Elsewhere = {
   readonly isAll: boolean
 }
 
-/** 一覧には無いこと（1 路線だけの地区が無いまちなら、まちの文）。 */
+/** 一覧には無いこと（1 路線だけの地区が無いまちなら、まちの文。どの名前も一覧にあれば空）。 */
 function leadSentences(
   { labelJa, zeroReason, summaryJa }: TransitMunicipality,
   found: readonly TownPlaces[],
 ): readonly string[] {
+  if (found.length === 0) return []
   const asked = found.map(({ askedJa }) => `「${askedJa}」`).join('と')
   return zeroReason === null
     ? [`${labelJa}の${asked}は、バスが 1 路線だけの地区の一覧にはありません。`]
     : summaryJa
 }
 
-/** 一覧に無い名前で聞かれた町のうち、本当にあるものの、まん中あたりの値（無ければ null）。 */
+/** 聞かれた町のうち、一覧に無いものと、はずれだけが一覧にあるものの、まん中あたりの値（無ければ null）。 */
 export async function elsewhereOf(
   municipality: TransitMunicipality,
   query: DistrictQuery,
 ): Promise<Elsewhere | null> {
-  const found = await placesElsewhere(municipality, query)
+  const missing = await placesElsewhere(municipality, query)
+  const found = [...missing, ...(await widerPlaces(municipality, query))]
   if (found.length === 0) return null
   const places = found.flatMap((each) => each.places)
   const aboutPlaces = found.flatMap(townPlaceSentences)
-  const sentences = [...leadSentences(municipality, found), ...aboutPlaces]
+  const sentences = [...leadSentences(municipality, missing), ...aboutPlaces]
   const notesJa = townPlaceNotes(found)
   return {
     // その町がどうなのかを、AI が短くするときに落としたことがある

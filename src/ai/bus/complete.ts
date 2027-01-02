@@ -19,6 +19,7 @@ import { type BusContext } from './context'
 import { ASSUMPTION_EN, FLOOD_NOTE_EN, nationEn, townEn } from './english'
 import { placeSentences } from './fallback'
 import { ABOUT_FUTURE } from './hints'
+import { creditJa } from './knowledge'
 import { numbersIn, type NumberToken, plainText } from './text-numbers'
 import { livingHereJa } from './topic-sentences'
 import { type AnswerLanguage } from './violation'
@@ -143,17 +144,27 @@ function sameNameNotes({ stations }: BusContext): readonly string[] {
     )
 }
 
+/** 数を引用したい・載せたい、と言っている。 */
+const ABOUT_CITING = /引用|掲載|転載|載せ(?:たい|ても|る|ます)|記事に|\b(?:cite|quote|publish)\b/i
+
 /** その回の答えに、足すことがあれば足すもの。断りは日本語の文なので、英語の答えには足さない。 */
 export function extrasOf(completing: Completing): Extras {
   const { question, answers, context, language } = completing
-  const { town } = context.values
+  const { town, nation } = context.values
   const isJa = language === 'ja'
-  const isFuture = ABOUT_FUTURE.test(question.normalize('NFKC'))
+  const [isFuture, isCiting] = [ABOUT_FUTURE, ABOUT_CITING].map((each) =>
+    each.test(question.normalize('NFKC')),
+  )
+  const notesJa = [
+    ...answers.flatMap((each) => each.notesJa),
+    ...sameNameNotes(context),
+    ...(isCiting === true ? [creditJa(nation)] : []),
+  ]
   return {
-    notesJa: isJa ? [...answers.flatMap(({ notesJa }) => notesJa), ...sameNameNotes(context)] : [],
+    notesJa: isJa ? notesJa : [],
     whyNoneJa: isJa && town !== null ? whyNoneJa(town) : null,
     floodNote: isJa ? FLOOD_NOTE_JA : FLOOD_NOTE_EN,
-    futureNote: isFuture ? (isJa ? ASSUMPTION_JA : ASSUMPTION_EN) : null,
+    futureNote: isFuture === true ? (isJa ? ASSUMPTION_JA : ASSUMPTION_EN) : null,
     // 表や図が出ていれば、それが代わりになる
     instead: answers.some(({ effect }) => effect.panel !== null) ? [] : insteadOf(completing),
   }

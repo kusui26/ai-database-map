@@ -267,6 +267,10 @@ const LIVING_JA: Readonly<Record<TransitClassId, string>> = {
   none: '歩いて行けるバス停が見つからない場所に住む人',
 }
 
+/** 予約制の乗り場も船の港も無いときは、「0 人」と言わせない（公開データに無いだけかもしれない）。 */
+const NO_BOOKED_JA =
+  '公開データで分かる予約制の交通の乗り場や船の港は、このまちでは見つかっていません（公開データに無いだけかもしれません）。'
+
 /** 分け方ごとの人と、駅から遠い人・歩ける人の合計。`write` は人の数の書き方（全国は、おおよその数）。 */
 function groupFacts(
   { classes, coverage, population }: Pick<TransitNation, 'classes' | 'coverage' | 'population'>,
@@ -275,8 +279,13 @@ function groupFacts(
   const rail = classes.find(({ id }) => id === 'rail')?.people ?? 0
   const far = population - rail
   return [
-    ...classes.map(({ id, peopleJa: people, shareJa: share }) =>
-      ofGroup(id, `${LIVING_JA[id]}は${afterWordJa(people)}（人口の ${share}）です。`),
+    ...classes.map(({ id, people, peopleJa: wordsJa, shareJa: share }) =>
+      ofGroup(
+        id,
+        id === 'booked' && people === 0
+          ? NO_BOOKED_JA
+          : `${LIVING_JA[id]}は${afterWordJa(wordsJa)}（人口の ${share}）です。`,
+      ),
     ),
     ofGroup(
       'far',

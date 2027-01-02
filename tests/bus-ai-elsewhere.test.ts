@@ -79,8 +79,21 @@ describe('一覧に無い町の値', () => {
     expect(found?.sentencesJa.at(-1)).toMatch(/^清水港駅のまわりでは、駅は遠く/)
   })
 
-  it('一覧にある名前・名前を言っていない質問では、探さない', async () => {
+  it('一覧にある名前でも、町のまん中が 1 路線だけでなければ、そのことも言う（はずれの 8 人を、足助の全部のように答えた）', async () => {
+    queries.searchTowns.mockResolvedValue([town('中浜')])
+    const wider = await elsewhereOf(TOWN, { districts: ['中浜'] })
+    expect(wider).toMatchObject({ isAll: false })
+    expect(wider?.sentencesJa[0]).toMatch(
+      /^中浜のまん中あたりでは、駅は遠く、歩いて行けるバスは 2 路線/,
+    )
+    // まん中も 1 路線だけなら、一覧の数で足りる
+    const cell = { kind: 'one' as const, lines: 1, booked: false, inhabited: true }
+    db.transitPoint.mockResolvedValue(pointRow({ cell, lines: [pointLine()] }))
     expect(await elsewhereOf(TOWN, { districts: ['中浜'] })).toBeNull()
+  })
+
+  it('条件で絞っているか、名前を言っていない質問では、探さない', async () => {
+    expect(await elsewhereOf(TOWN, { districts: ['中浜'], maxTrips: 5 })).toBeNull()
     expect(await elsewhereOf(TOWN, {})).toBeNull()
     expect(queries.searchTowns).not.toHaveBeenCalled()
   })

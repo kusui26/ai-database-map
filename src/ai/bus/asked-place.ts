@@ -77,9 +77,15 @@ export function districtsAskedOf(asked: readonly string[], town: Town): readonly
     .filter((part) => isListedIn(town, part) || !isNamedBy(part, town.row))
 }
 
+/** 「の」でつないだ言葉の、はじめの名前（「祖谷のかずら橋」→「祖谷」）。1 字なら使わない（「山の手」）。 */
+function headPart(text: string): string {
+  const [head = ''] = text.split('の')
+  return head !== text && head.length > 1 ? head : ''
+}
+
 /**
  * 聞かれた地区の名前を、このまちの地区の名前と比べられる形にする：頭のまちの名前（「島田市東町」）と、終わりの「地区」「のほう」などを外す。
- * そのままで当たる地区があれば、外さない（「北地区」という名前の地区もある）。
+ * そのままで当たる地区があれば、外さない（「北地区」という名前の地区もある）。どれも当たらなければ、「の」の前の名前で当たるかを見る。
  */
 function districtPartOf(asked: string, town: Town): string {
   const { row } = town
@@ -88,7 +94,8 @@ function districtPartOf(asked: string, town: Town): string {
   const own = [row.label, row.name].find((name) => text.startsWith(name) && text !== name) ?? ''
   const inside = text.slice(own.length).replace(/^の/, '').trim()
   const bare = inside.replace(AREA_ENDING, '')
-  return [text, inside].find(isListed) ?? (bare !== '' && isListed(bare) ? bare : inside)
+  const found = [text, inside, bare, headPart(inside)].find((part) => part !== '' && isListed(part))
+  return found ?? inside
 }
 
 /**

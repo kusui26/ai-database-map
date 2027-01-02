@@ -211,7 +211,9 @@ export function daysOffJa({ town, nation }: TopicScene): readonly string[] {
       `${nameJa}に来るバスは、時刻表のオープンデータが見つからないので、土曜や日曜に来るかどうかは分かりません。`,
     ]
   }
-  return [...lines, ...weekendSharesJa(town), ...askByLineJa(town)]
+  return [[...lines, ...askByLineJa(town)].join(''), ...weekendSharesJa(town)].filter(
+    (each) => each !== '',
+  )
 }
 
 /** 路線ごとの曜日の本数は、路線の名前で聞ける（例には、番号ではなく名前のある路線を出す）。 */
@@ -339,7 +341,17 @@ export function undecidedJa(aboutJa: string): (scene: TopicScene) => readonly st
 
 /** 条件でまちを探すことは、できない。 */
 export const FIND_TOWNS_JA: readonly string[] = [
-  '人口や割合の条件で、まちを探したり、並べたりすることはできません。見たいまちの名前を言うと、そのまちの数をお答えします。',
+  '人口や割合の条件で、まちを探したり、並べたりすることはできません。バスの画面の全国の地図で、オレンジの濃い所ほど、バスが 1 路線だけの場所に住む人の割合が高い所です。そこを押すか、まちの名前を言うと、そのまちの数が分かります。',
+]
+
+/** 市区町村の名前の入れ方（読みがなでは探せない）。 */
+export const TYPE_IN_KANJI_JA: readonly string[] = [
+  '市区町村の名前は、漢字で入れてください。ひらがなやローマ字では、候補が出ません。',
+]
+
+/** 山のほうに住む人。 */
+export const MOUNTAIN_JA: readonly string[] = [
+  '山の中でも、人の住む所なら数えています。山か平地かは分けていないので、地区の名前で聞くと、そこに住む人の数と、来るバスが分かります。',
 ]
 
 /** 自分の家や地区のこと。どこかは分からないので、聞き方を言う。 */

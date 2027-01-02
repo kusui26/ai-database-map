@@ -43,6 +43,27 @@ function byTrips(sign: 1 | -1): (a: TransitDistrict, b: TransitDistrict) => numb
   }
 }
 
+/** 本数で並べるか。 */
+function needsTrips(order: DistrictOrder | undefined): boolean {
+  return order === 'trips' || order === 'mostTrips'
+}
+
+/** 使える並べ方：本数で並べたくても、本数の分かる地区が 1 つも無ければ、人の多い順。 */
+export function usableOrder(
+  asked: DistrictOrder | undefined,
+  districts: readonly TransitDistrict[],
+): DistrictOrder {
+  const isUnknown = districts.every((each) => fewestTripsOf(each) === null)
+  return asked === undefined || (needsTrips(asked) && isUnknown) ? 'people' : asked
+}
+
+/** その並べ方で、順番の言える地区の数（本数で並べたとき、分からない地区は最後に並ぶだけで、順番ではない）。 */
+export function rankedCount(order: DistrictOrder, districts: readonly TransitDistrict[]): number {
+  return needsTrips(order)
+    ? districts.filter((each) => fewestTripsOf(each) !== null).length
+    : districts.length
+}
+
 /** 2050 年までに減る人（増えるなら負）。 */
 export function declineOf({ people, people2050 }: TransitDistrict): number {
   return people - people2050

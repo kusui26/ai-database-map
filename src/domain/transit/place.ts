@@ -273,6 +273,17 @@ export function placeNameIn(sentence: string, rows: readonly Row[]): string | nu
   return placeNamesIn(sentence, rows)[0] ?? null
 }
 
+/** 文の中に出てくる都道府県（「うちは愛知なんですが」）。人の名前（「山口さん」）や、ほかの名前の一部（「東京都」の「京都」）は読まない。 */
+export function prefectureIn(sentence: string, rows: readonly Row[]): string | null {
+  const text = sentence.normalize('NFKC')
+  const names = [...new Set(rows.map(({ prefecture }) => prefecture))]
+  const spoken = names.find((name) => {
+    const short = name.replace(PREFECTURE_ENDING, '')
+    return new RegExp(`(?<![一-龠])${short}(?:[都府県](?![一-龠])|(?![一-龠さ]))`).test(text)
+  })
+  return spoken ?? null
+}
+
 /** 名前だけの質問（「大阪は？」「浜松だと？」）の、名前のうしろの言葉。 */
 const AFTER_NAME = /(?:は|って|だと|では|なら|の場合は?|も)?[?!。、\s]*$/
 /** 文の終わりに添えた、名前だけの質問（「…の順に出して。大阪は？」）。 */

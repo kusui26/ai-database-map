@@ -13,7 +13,12 @@ import {
   type TransitDistrictList,
 } from '@/shared/transit'
 import { conditionsJa, districtMatches, tripsMatch } from './district-conditions'
-import { DISTRICT_ORDER_LABELS_JA, districtsInOrder } from './district-order'
+import {
+  DISTRICT_ORDER_LABELS_JA,
+  districtsInOrder,
+  rankedCount,
+  usableOrder,
+} from './district-order'
 import {
   caveatSentences,
   draftSentences,
@@ -64,17 +69,19 @@ function wholePeopleOf(all: Rows, { nameJa, people: counted }: TransitDistrict):
   return Math.round(whole) === counted ? null : Math.round(whole)
 }
 
-/** 条件に合う地区（並べた順）。 */
+/** 条件に合う地区（並べた順）と、その並べ方。 */
 function matchingOf(
   row: TransitMunicipalityRow,
   kept: Rows,
   query: DistrictQuery,
-): NarrowedDistrict[] {
+): Pick<ListFacts, 'districts' | 'order'> {
   const matching = districtsOf(kept, row.lines).filter((each) => districtMatches(each, query))
-  return districtsInOrder(matching, query.order ?? 'people').map((each) => ({
+  const order = usableOrder(query.order, matching)
+  const districts: readonly NarrowedDistrict[] = districtsInOrder(matching, order).map((each) => ({
     ...each,
     wholePeople: wholePeopleOf(row.districts, each),
   }))
+  return { districts, order }
 }
 
 /**
@@ -143,14 +150,15 @@ function exactOf(
   return { ...exact, people: row.byClass.one, people2050 }
 }
 
-/** 数を決めて頼まれたとき（`limit`）の、はじめからの地区。全部なら null。 */
+/** 数を決めて頼まれたとき（`limit`）の、はじめからの地区（順番の言えるものだけ）。全部なら null。 */
 function shownOf(
   row: TransitMunicipalityRow,
   kept: Rows,
-  districts: readonly TransitDistrict[],
+  { districts, order }: Pick<ListFacts, 'districts' | 'order'>,
   limit: number | undefined,
 ): ListFacts['shown'] {
-  const shown = districts.slice(0, limit)
+  if (limit === undefined) return null
+  const shown = districts.slice(0, Math.min(limit, rankedCount(order, districts)))
   if (shown.length === districts.length) return null
   const exact = peopleIn(kept, shown)
   return { count: shown.length, exact, people: peopleOf(exact.people, row.byClass.one) }
@@ -160,15 +168,14 @@ function shownOf(
 function factsOf(row: TransitMunicipalityRow, query: DistrictQuery): ListFacts {
   const rows = rowsOfLine(row, query.line)
   const kept = rows.filter((each) => tripsMatch(each, query) === true)
-  const districts = matchingOf(row, kept, query)
+  const { districts, order } = matchingOf(row, kept, query)
   const words = conditionsJa(query)
   const exact = exactOf(row, kept, districts, words !== null)
   return {
-    ...{ query, districts, exact, conditionsJa: words },
-    order: query.order ?? 'people',
+    ...{ query, districts, order, exact, conditionsJa: words },
     total: districts.length,
     matched: peopleOf(exact.people, row.byClass.one),
-    shown: shownOf(row, kept, districts, query.limit),
+    shown: shownOf(row, kept, { districts, order }, query.limit),
     unknownTrips: unknownTripsOf(row, rows, query, districts),
     byName: districts.length > 0 ? null : byNameOf(row, query),
   }
@@ -207,7 +214,7 @@ export function districtListOf(
     noticesJa: odptNoticesJa(row.takenOn),
     sources: municipalitySources(row),
     districts: districts
-      .slice(0, query.limit)
+      .slice(0, shown?.count)
       .map((each) => ({ ...each, reasonJa: reasonJa(each) })),
   }
 }

@@ -12,7 +12,7 @@
 
 import { type ModelMessage } from 'ai'
 import { municipalityRows } from '@/domain/transit/search'
-import { namedPlaceIn, placeNamesIn } from '@/domain/transit/place'
+import { namedPlaceIn, placeNamesIn, prefectureIn } from '@/domain/transit/place'
 import { type AnswerOrigin } from '@/shared/answer-origin'
 import { type BusEffect } from '../types'
 import { logFailures, logToolFailures } from '../chat-log'
@@ -147,8 +147,11 @@ async function placesAsked(question: string): Promise<number> {
 async function modeOf({ turn, context }: Scene, hints: Hints): Promise<SpeakInput['mode']> {
   const question = turn.question.normalize('NFKC')
   const { town, townNames } = context
-  const named = namedPlaceIn(question, await municipalityRows())
+  const rows = await municipalityRows()
+  const named = namedPlaceIn(question, rows)
   if (named !== null && town?.nameJa.endsWith(named) !== true) return 'lookUp'
+  // 全国の画面で「うちは愛知なんですが」：県の合計と、中のまちを見せる
+  if (town === null && prefectureIn(question, rows) !== null) return 'lookUp'
   if ((WRITING.test(question) && town !== null) || hints.isWhole) return 'write'
   // 名前の出てくる駅の値は、もう渡してある（「橋本駅から離れた住宅地」は、まちの地区のこと）
   if (context.stations.length > 0 && !ABOUT_DISTRICTS.test(question)) return 'auto'

@@ -21,15 +21,18 @@ import {
   HOW_TO_USE_JA,
   livingHereJa,
   MERGED_JA,
+  moveJa,
   myPlaceJa,
+  nationFutureJa,
   nearRailJa,
   noneHereJa,
   noStopJa,
+  NOT_OPENING_JA,
   notGapJa,
   oneInJa,
-  outsideJa,
   rankingJa,
   ROLE_OF_AI_JA,
+  routeJa,
   sharesJa,
   sinceJa,
   staleJa,
@@ -40,6 +43,7 @@ import {
   visitJa,
   WHAT_IS_THIS_JA,
   whyManyJa,
+  whyOneLineJa,
 } from './topic-sentences'
 
 /** よく聞かれること 1 つ。上にあるものほど、先に見る。 */
@@ -145,7 +149,7 @@ const TOPICS: readonly Topic[] = [
     linesJa: oneInJa,
   },
   {
-    asks: /全国(?:と|平均|に比べ|より|の中)|日本(?:全体|平均)|平均(?:と|より|に比べ)|national average|rest of (?:japan|the country)/i,
+    asks: /全国(?:と|平均|に比べ|より|の中)|日本(?:全体|平均)|平均(?:と|より|に比べ)|(?:多|少な)い(?:方|ほう)(?:です|なの|なん|かな|[?？]|$)|national average|rest of (?:japan|the country)/i,
     linesJa: againstNationJa,
   },
   {
@@ -190,6 +194,19 @@ const TOPICS: readonly Topic[] = [
     ],
   },
   {
+    asks: /(?:名前|市区?町村|まち|町名|文字)を?[^。?]{0,4}(?:入れ|入力|打っ|検索)[^。?]{0,16}(?:変わら|出(?:て)?(?:こ)?ない|開か|開け|動か|反応|だめ|ダメ)|(?:画面|まち|地図)[^。?]{0,8}(?:変わらない|開かない|開けない|動かない)/,
+    isWhole: true,
+    linesJa: () => NOT_OPENING_JA,
+  },
+  {
+    asks: /引っ?越|ひっこし|移住|住むなら|どこ(?:が|に)?(?:いい|良い|よい|住)|(?:おすすめ|オススメ|お勧め)の(?:まち|町|市|地区|所|場所)/,
+    unless: /候補|一覧|デマンド|入れるなら|優先|置(?:く|き|い)/,
+    wholeTown: true,
+    isWhole: true,
+    isUnknown: true,
+    linesJa: moveJa,
+  },
+  {
     asks: /使い方|使いかた|操作|どうやって(?:使|見|開)|how (?:do|can) i use|how to use/i,
     isWhole: true,
     linesJa: () => HOW_TO_USE_JA,
@@ -223,6 +240,20 @@ const TOPICS: readonly Topic[] = [
       town === null ? [COLORS_OF_NATION_JA, ...COLORS_JA] : [...COLORS_JA, ...colorsOfTownJa(town)],
   },
   {
+    asks: /(?:なぜ|なんで|何で|どうして)[^。?]{0,8}(?:1 ?路線|一路線|バス(?:が)? ?1 ?本)|(?:1 ?路線|一路線)(?:だけ)?(?:の(?:場所|所|ところ))?(?:を|に|だと|って|は)[^。?]{0,10}(?:なぜ|なんで|どうして|何が(?:問題|困|まず|大事)|注目|わけ|理由)|why (?:only )?(?:one|a single) (?:bus|line|route)/i,
+    unless: /多い|少ない|こんな|増え|わか(?:る|った)|分か(?:る|った)/,
+    wholeTown: true,
+    isWhole: true,
+    linesJa: whyOneLineJa,
+  },
+  {
+    // 昔とくらべる話は、上の「◯ 年前より」が先に受ける
+    asks: /将来|これから|この先|今後|増え(?:る|てい[くき])|減(?:る|ってい[くき])|20[345]\d|\bfuture\b/i,
+    unless: /年前|昔|以前|地区|廃止|減便|本数|便が|バスが/,
+    isWhole: true,
+    linesJa: nationFutureJa,
+  },
+  {
     asks: /(?:なん|何)で[^。?]{0,16}(?:多|少な|こんな)|(?:なぜ|どうして)[^。?]{0,16}(?:多|少な|こんな)|(?:多い|少ない)(?:の)?(?:は)?、?(?:なぜ|なんで|何で|どうして)|(?:多い|少ない)(?:理由|わけ|原因)|\bwhy\b[^.?]{0,30}(?:many|much|few|high|low)/i,
     unless: /本数|便|減便|廃止|日曜|土曜|高齢|75/,
     wholeTown: true,
@@ -253,16 +284,19 @@ const TOPICS: readonly Topic[] = [
     linesJa: bookedJa,
   },
   {
-    asks: /(?:島|市|町|村|区|県|まち)の?(?:外|そと)(?:から|まで|へ|に|と)|(?:隣|となり|よそ)の(?:市|町|村|まち|県)(?:から|まで|へ|に(?:行|い|も))|(?:市外|町外|村外|県外|島外)/,
+    // 路線の名前の「北ルート」は違う
+    asks: /一周|(?<![一-龠ァ-ヶA-Za-z0-9])ルート|経路|道順|どこを(?:通|走|回|まわ)|(?:島|市|町|村|区|県|まち)の?(?:外|そと)(?:から|まで|へ|に|と)|(?:隣|となり|よそ)の(?:市|町|村|まち|県)(?:から|まで|へ|に(?:行|い|も))|(?:市外|町外|村外|県外|島外)/,
     wholeTown: true,
     isWhole: true,
-    linesJa: outsideJa,
+    linesJa: routeJa,
   },
   {
     asks: /船|フェリー|島(?:は|に|の|で|も|って|だけ)|\bisland|ferry|\bboat/i,
     unless: /離島は|島の?(?:外|そと)/,
     wholeTown: true,
-    linesJa: (scene) => ['島に住む人も、そのまちに住む人として数えています。', ...bookedJa(scene)],
+    linesJa: (scene) => [
+      ['島に住む人も、そのまちに住む人として数えています。', ...bookedJa(scene)].join(''),
+    ],
   },
   {
     asks: /バリアフリー|リフト|ノンステップ|車(?:い|椅)す|車椅子|障害|wheelchair|accessib/i,

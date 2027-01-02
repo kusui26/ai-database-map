@@ -136,7 +136,7 @@ function sundayOf(trips: readonly (number | null)[]): Sunday {
 }
 
 /** 地区か路線 1 つの、来る路線と、日曜に来るか。 */
-function serviceOf(
+export function serviceOf(
   of: Service['of'],
   lines: readonly (NamedLine & { readonly trips: { readonly sunday: number | null } })[],
 ): Service {
@@ -387,8 +387,8 @@ export function nationFacts(nation: TransitNation): FactLine[] {
       ...nation.summaryJa,
       `うち 75 歳以上は${afterWordJa(oneLine.over75.peopleJa)}（1 路線だけの場所の人の ${oneLine.over75.shareJa}）です。`,
       ...oneLine.byYear.map(
-        ({ year, people }) =>
-          `${year} 年の推計：1 路線だけの場所に住む人は${afterWordJa(aboutPeopleJa(people))}`,
+        ({ year, people, over75 }) =>
+          `${year} 年の推計：1 路線だけの場所に住む人は${afterWordJa(aboutPeopleJa(people))}（うち 75 歳以上は${afterWordJa(aboutPeopleJa(over75))}）`,
       ),
       changes.since2010.noSunday.textJa,
       changes.since2010.noWeekend.textJa,

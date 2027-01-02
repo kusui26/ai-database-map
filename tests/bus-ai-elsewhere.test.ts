@@ -1,0 +1,103 @@
+/**
+ * 1 路線だけの地区の一覧に無い町を聞かれたとき、AI と照合に渡す値（`src/ai/bus/unlisted.ts` の `elsewhereOf`・2027-01-02・PR-4）。
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const queries = vi.hoisted(() => ({ searchTowns: vi.fn(), searchStations: vi.fn() }))
+vi.mock('@/db/queries', () => queries)
+const db = vi.hoisted(() => ({
+  transitMunicipality: vi.fn(),
+  transitMunicipalityList: vi.fn(),
+  transitPoint: vi.fn(),
+}))
+vi.mock('@/db/transit', () => db)
+
+import { answerBus } from '@/ai/bus/answer'
+import { checkAnswer } from '@/ai/bus/check'
+import { elsewhereOf } from '@/ai/bus/unlisted'
+import { municipalityOf } from '@/domain/transit/municipality'
+import { clearMunicipalityCache } from '@/domain/transit/search'
+import { pointLine, pointRow, townRow } from './fixtures/transit'
+
+const TOWN = municipalityOf(townRow())
+const town = (name: string) => ({
+  ...{ code: '392090001001', prefName: '高知県', muniCode: '39209', muniName: '土佐清水市' },
+  ...{ name, lon: 132.9, lat: 32.8 },
+})
+const POINT = pointRow({
+  cell: { kind: 'many', lines: 2, booked: false, inhabited: true },
+  lines: [pointLine({ id: 'a', name: '205系統' }), pointLine({ id: 'b', name: '足摺線' })],
+})
+
+beforeEach(() => {
+  clearMunicipalityCache()
+  for (const each of [...Object.values(queries), ...Object.values(db)]) each.mockReset()
+  queries.searchStations.mockResolvedValue([])
+  db.transitMunicipality.mockResolvedValue(townRow())
+  db.transitMunicipalityList.mockResolvedValue([])
+  db.transitPoint.mockResolvedValue(POINT)
+})
+
+describe('一覧に無い町の値', () => {
+  it('1 つの町なら、来る路線の 1 つ 1 つまで渡す。値は、その町のもの', async () => {
+    queries.searchTowns.mockResolvedValue([town('本通')])
+    const found = await elsewhereOf(TOWN, { districts: ['本通'] })
+    const texts = found?.facts.map(({ textJa }) => textJa) ?? []
+    expect(texts.some((each) => each.includes('「205系統」：'))).toBe(true)
+    const subjects = new Set(found?.facts.map(({ subjectJa }) => subjectJa))
+    expect(subjects).toEqual(new Set([null, '本通', '205系統', '足摺線']))
+  })
+
+  it('いくつもの町なら、町ごとの 1 行だけ（路線を全部渡すと、長すぎる）', async () => {
+    queries.searchTowns.mockResolvedValue([town('本通一丁目'), town('本通二丁目')])
+    const found = await elsewhereOf(TOWN, { districts: ['本通'] })
+    expect(found?.facts.filter(({ subjectJa }) => subjectJa !== null)).toHaveLength(2)
+    expect(found?.facts.some(({ textJa }) => textJa.includes('「205系統」：'))).toBe(false)
+  })
+
+  it('一覧にある名前・名前を言っていない質問では、探さない', async () => {
+    expect(await elsewhereOf(TOWN, { districts: ['中浜'] })).toBeNull()
+    expect(await elsewhereOf(TOWN, {})).toBeNull()
+    expect(queries.searchTowns).not.toHaveBeenCalled()
+  })
+
+  it('町や路線の名前の中の数字を、値と取り違えずに照らす', async () => {
+    queries.searchTowns.mockResolvedValue([town('西8条')])
+    const ask = {
+      view: 'districts' as const,
+      placeJa: null,
+      year: null,
+      query: { districts: ['西8条'] },
+    }
+    const { facts, sentencesJa } = await answerBus(ask, { openCode: '39209', onBusScreen: true })
+    const kinds = (answer: string): readonly string[] =>
+      checkAnswer({ answer, question: '西8条は？', facts, language: 'ja' }).map(({ kind }) => kind)
+    expect(kinds(sentencesJa.join(''))).toEqual([])
+    expect(kinds('西8条には、高知西南交通「205系統」と「足摺線」が来ます。')).toEqual([])
+    expect(kinds('西8条では、歩いて行けるバスは 2 路線です。')).toEqual([])
+    expect(kinds('西8条では、歩いて行けるバスは 9 路線です。')).toEqual(['number'])
+  })
+
+  it('その町に来る路線と、日曜に来るかも照らす', async () => {
+    queries.searchTowns.mockResolvedValue([town('本通')])
+    const lineOf = (sunday: number) => pointLine({ id: 'c', name: '北回り線', sunday })
+    const kinds = async (sunday: number, answer: string): Promise<readonly string[]> => {
+      const cell = { kind: 'one' as const, lines: 1, booked: false, inhabited: true }
+      db.transitPoint.mockResolvedValue(pointRow({ cell, lines: [lineOf(sunday)] }))
+      const ask = { view: 'districts' as const, placeJa: null, year: null }
+      const { facts, sentencesJa } = await answerBus(
+        { ...ask, query: { districts: ['本通'] } },
+        { openCode: '39209', onBusScreen: true },
+      )
+      const check = (text: string) =>
+        checkAnswer({ answer: text, question: '本通は？', facts, language: 'ja' })
+      expect(check(sentencesJa.join(''))).toEqual([])
+      return check(answer).map(({ kind }) => kind)
+    }
+    expect(await kinds(0, '本通には、日曜にバスが来ません。')).toEqual([])
+    expect(await kinds(0, '本通は、日曜も来ます。')).toEqual(['service'])
+    expect(await kinds(4, '本通は、日曜も来ます。')).toEqual([])
+    expect(await kinds(4, '本通に来るのは「足摺線」です。')).toEqual(['line'])
+  })
+})

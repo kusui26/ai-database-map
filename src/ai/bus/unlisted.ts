@@ -1,7 +1,8 @@
 /**
  * 一覧に無い名前で地区を聞かれたとき、AI に渡す値（2027-01-02・PR-4・`docs/transit_data.md` §12.3）。
  *
- * - **本当にある町の名前**（「本通」。駅の近くや、2 路線以上のバスが来る町は、一覧に無い）：その町のまん中あたりの値で答える
+ * - **本当にある町や駅の名前**（「本通」「浦和美園」。駅の近くや、2 路線以上のバスが来る町は、一覧に無い）：その町のまん中あたりか、駅のまわりの
+ *   値で答える
  * - **地域の呼び名**（「甑島」「五箇山」。一覧にあるのは「上甑町中甑」「下甑町手打」のような町丁目の名前）：本当の名前の一覧を見せて、当たるもの
  *   を選ばせ、もう一度調べさせる（何という名前で調べたかは、`asked-names.ts` が答えに添える）
  * - **施設や店**：場所はデータに無いので、一覧を見せない——見せると、覚えていることで、近くの町を選ぶ
@@ -9,14 +10,15 @@
 
 import { districtNamed } from '@/domain/transit/district-conditions'
 import {
-  TOWN_PLACE_NOTE_JA,
+  stationPlaceNamed,
   type TownPlace,
+  townPlaceNotes,
   type TownPlaces,
   townPlaceSentences,
   townPlacesNamed,
 } from '@/domain/transit/town-places'
 import { type DistrictQuery, type TransitMunicipality } from '@/shared/transit'
-import { type FactLine, generalFacts, type namesOfTown, pointFacts } from './facts'
+import { type FactLine, generalFacts, type namesOfTown, pointFacts, serviceOf } from './facts'
 
 /** 施設や店の名前らしい言葉。 */
 const FACILITY =
@@ -24,7 +26,7 @@ const FACILITY =
 
 /** 一覧を見せたときの、道具の返り値の使い方。 */
 export const PICK_NAMES_JA =
-  '聞かれた名前の地区は、一覧にありません。聞かれたのが島・旧町村・地域の呼び名で、factsJa の「地区の名前（のはじめ）の全部」の中に、そこに当たるものがあると分かるなら、**答える前に、当たる名前の全部を districts に入れて、getBusMunicipality をもう一度使う**。分からなければ、answerJa の文で答える。'
+  '聞かれた名前の地区は、一覧にありません。聞かれたのが島・旧町村・地域の呼び名で、factsJa の「地区の名前（のはじめ）の全部」の中に、そこに当たるものがあると分かるなら、**答える前に、当たる名前の全部を districts に入れて、getBusMunicipality をもう一度使う**。当たるものが無いか、分からなければ、districts を入れずに show を overview にして使い、はじめの answerJa の文で答える（当てずっぽうの名前は入れない）。'
 
 /** 聞かれた名前のうち、一覧に当たる地区が 1 つも無いもの。 */
 function missingNames(
@@ -56,23 +58,32 @@ export function unlistedFacts(
     : generalFacts([`この一覧にある地区の名前（のはじめ）の全部：${names.join('・')}`])
 }
 
-/** 一覧に無い名前のうち、本当にある町（1 つも無ければ空。調べられなければ、無いものとして答える）。 */
+/** 一覧に無い名前 1 つの、本当の町か駅（無ければ null。調べられなければ、無いものとして答える）。 */
+async function placeElsewhere(
+  { code, nameJa }: Pick<TransitMunicipality, 'code' | 'nameJa'>,
+  askedJa: string,
+): Promise<TownPlaces | null> {
+  const towns = await townPlacesNamed(code, askedJa).catch(() => null)
+  return towns ?? (await stationPlaceNamed(nameJa, askedJa).catch(() => null))
+}
+
+/** 一覧に無い名前のうち、本当にある町か駅（1 つも無ければ空）。 */
 async function placesElsewhere(
-  municipality: Pick<TransitMunicipality, 'code' | 'districts'>,
+  municipality: TransitMunicipality,
   query: DistrictQuery,
 ): Promise<readonly TownPlaces[]> {
-  const found = await Promise.all(
-    missingNames(municipality, query).map((each) =>
-      townPlacesNamed(municipality.code, each).catch(() => null),
-    ),
-  )
+  const missing = missingNames(municipality, query)
+  const found = await Promise.all(missing.map((each) => placeElsewhere(municipality, each)))
   return found.flatMap((each) => each ?? [])
 }
 
 /** 町 1 つの値の行。来る路線の 1 つ 1 つは、1 つの町だけを聞かれたときだけ渡す（12 の町の分を渡すと、長すぎる）。 */
 function placeFacts({ nameJa, point }: TownPlace, isOnly: boolean): FactLine[] {
   const facts = isOnly ? pointFacts(point) : generalFacts([point.summaryJa.join('')])
-  return facts.map((fact) => ({ ...fact, subjectJa: fact.subjectJa ?? nameJa }))
+  const service = serviceOf('district', point.lines)
+  return facts.map((fact) =>
+    fact.subjectJa === null ? { ...fact, subjectJa: nameJa, service } : fact,
+  )
 }
 
 /** 一覧に無い町の、文と値と名前。 */
@@ -80,6 +91,8 @@ export type Elsewhere = {
   readonly sentencesJa: readonly string[]
   readonly facts: readonly FactLine[]
   readonly names: Parameters<typeof namesOfTown>[0]
+  /** AI が落とせない文（その町の様子と、点 1 つで見たという断り）。 */
+  readonly notesJa: readonly string[]
   /** 聞かれた名前が、どれも一覧に無い。 */
   readonly isAll: boolean
 }
@@ -103,9 +116,13 @@ export async function elsewhereOf(
   const found = await placesElsewhere(municipality, query)
   if (found.length === 0) return null
   const places = found.flatMap((each) => each.places)
-  const sentences = [...leadSentences(municipality, found), ...found.flatMap(townPlaceSentences)]
+  const aboutPlaces = found.flatMap(townPlaceSentences)
+  const sentences = [...leadSentences(municipality, found), ...aboutPlaces]
+  const notesJa = townPlaceNotes(found)
   return {
-    sentencesJa: [...sentences, TOWN_PLACE_NOTE_JA],
+    // その町がどうなのかを、AI が短くするときに落としたことがある
+    notesJa: [...aboutPlaces, ...notesJa],
+    sentencesJa: [...sentences, ...notesJa],
     facts: [
       ...generalFacts(sentences),
       ...places.flatMap((each) => placeFacts(each, places.length === 1)),

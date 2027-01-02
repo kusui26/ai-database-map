@@ -106,6 +106,16 @@ describe('同じ名前の駅', () => {
     expect(await at('横浜駅のバスは？')).toEqual({ prefecture: '神奈川県', othersJa: [] })
   })
 
+  it('質問の都道府県に 2 つ以上あれば、それだけでは決めない', async () => {
+    queries.searchStations.mockResolvedValue([
+      { stationName: '平野', prefecture: '大阪府', lon: 135.55, lat: 34.62 },
+      { stationName: '平野', prefecture: '大阪府', lon: 135.54, lat: 34.63 },
+      { stationName: '平野', prefecture: '兵庫県', lon: 135.41, lat: 34.84 },
+    ])
+    const [spot] = await stationsIn('大阪の平野駅のバスは？', null)
+    expect(spot?.othersJa).toEqual(['大阪府', '兵庫県'])
+  })
+
   it('開いているまちを読めなければ、決め手が無いものとして答える', async () => {
     db.transitMunicipality.mockResolvedValue(null)
     expect((await at('橋本駅のバスは？', '39209')).othersJa).toEqual(['和歌山県', '京都府'])

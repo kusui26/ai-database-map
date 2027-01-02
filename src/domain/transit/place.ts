@@ -275,15 +275,19 @@ export function placeNameIn(sentence: string, rows: readonly Row[]): string | nu
 
 /** 名前だけの質問（「大阪は？」「浜松だと？」）の、名前のうしろの言葉。 */
 const AFTER_NAME = /(?:は|って|だと|では|なら|の場合は?|も)?[?!。、\s]*$/
+/** 文の終わりに添えた、名前だけの質問（「…の順に出して。大阪は？」）。 */
+const LAST_NAME = /[。?!\n]\s*([^。?!、\s]{2,8}?)(?:は|だと|なら|の場合は?)[?!。\s]*$/
 
 /**
  * 質問に出てくるまちの名前。文の中では「市」などの付いた名前だけを読み（「島田さん」を島田市にしない）、名前だけの質問では、省いた
- * 名前（「大阪は？」）も読む。名前の一部だけが当たるもの（「東町は？」と玉東町）は、まちの名前とみない。無ければ null。
+ * 名前（「大阪は？」。終わりの文だけでもよい）も読む。名前の一部だけが当たるもの（「東町は？」と玉東町）は、まちの名前とみない。無ければ
+ * null。
  */
 export function namedPlaceIn(question: string, rows: readonly Row[]): string | null {
   const spoken = placeNameIn(question, rows)
   if (spoken !== null) return spoken
-  const name = question.normalize('NFKC').trim().replace(AFTER_NAME, '')
+  const text = question.normalize('NFKC').trim()
+  const name = LAST_NAME.exec(text)?.[1] ?? text.replace(AFTER_NAME, '')
   const { kind } = resolveTransitPlace(name, rows)
   return kind === 'none' || kind === 'near' ? null : name
 }

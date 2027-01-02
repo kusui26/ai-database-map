@@ -25,6 +25,10 @@ const PLACE_EN =
   'places that are more than 1 km from a train station and where only one bus route comes within 500 m'
 const NOT_RIDERS_EN = 'These are the people who live there, not bus passengers.'
 
+/** 先の年の数を言ったとき、添えること。 */
+export const ASSUMPTION_EN =
+  'Projections for future years assume that every bus line stays as it is today.'
+
 /** 洪水の数を言ったとき、添えること。 */
 export const FLOOD_NOTE_EN =
   'This counts river flooding only (not tsunami, storm surge or landslides), and it does not mean that a place is safe.'

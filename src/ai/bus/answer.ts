@@ -13,7 +13,6 @@ import { linesAsked } from '@/domain/transit/line-name'
 import { loadTransitNation } from '@/domain/transit/nation'
 import { outlookPanel, outlookSentences } from '@/domain/transit/outlook'
 import { municipalityRows } from '@/domain/transit/search'
-import { TOWN_PLACE_NOTE_JA } from '@/domain/transit/town-places'
 import { callNameOf } from '@/domain/transit/place'
 import { type BusPresetId } from '@/shared/bus-questions'
 import {
@@ -234,13 +233,13 @@ async function answerShown(town: Town, ask: BusAsk): Promise<Shown> {
   const shown = shownOf(town, ask)
   const found = await elsewhereOf(town.municipality, ask.query)
   if (found === null) return shown
-  const { sentencesJa, facts, names, isAll } = found
+  const { sentencesJa, facts, names, notesJa, isAll } = found
   const first = isAll ? null : shown
   return {
     sentencesJa: [...(first?.sentencesJa ?? []), ...sentencesJa],
     facts: [...(first?.facts ?? []), ...facts],
     elsewhere: names,
-    notesJa: [...(first?.notesJa ?? []), TOWN_PLACE_NOTE_JA],
+    notesJa: [...(first?.notesJa ?? []), ...notesJa],
     panel: first?.panel ?? null,
   }
 }

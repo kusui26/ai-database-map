@@ -5,14 +5,19 @@
  * （住所の検索と同じもの）のマスで、駅の近くか・何路線来るかを答える。点 1 つで見るので、町の中の場所によっては違う——そう断る。
  */
 
-import { searchTowns } from '@/db/queries'
-import { townKey } from '@/domain/towns/key'
+import { searchStations, searchTowns } from '@/db/queries'
+import { foldedText, townKey } from '@/domain/towns/key'
 import { type TransitClassId, type TransitPoint } from '@/shared/transit'
+import { isDistrictName } from './district-conditions'
 import { CLASS_PLACES_JA } from './one-line'
 import { loadTransitPoint } from './point'
 
-/** 町 1 つと、そのまん中あたりの値。 */
-export type TownPlace = { readonly nameJa: string; readonly point: TransitPoint }
+/** 町か駅 1 つと、どこを見たかと、そこの値。 */
+export type TownPlace = {
+  readonly nameJa: string
+  readonly whereJa: 'まん中あたり' | 'まわり'
+  readonly point: TransitPoint
+}
 
 /** ある言葉で始まる名前の町。`total` は全部の数、`places` は、そのうち値を見たもの。 */
 export type TownPlaces = {
@@ -25,26 +30,47 @@ export type TownPlaces = {
 const PLACES_MAX = 12
 const TOTAL_MAX = 50
 
-/** まちの中の、その言葉で始まる名前の町（無ければ null）。1 字の言葉では探さない。 */
+/** まちの中の、その言葉で始まる名前の町（無ければ null）。1 字の言葉なら、名前がそのものの町だけ（「泊」を、泊川町のことにしない）。 */
 export async function townPlacesNamed(code: string, askedJa: string): Promise<TownPlaces | null> {
   const key = townKey(askedJa)
-  if (key.length < 2) return null
+  if (key === '') return null
   const search = { key, muniCodes: [code], prefCode: null, center: null, limit: TOTAL_MAX }
-  const rows = await searchTowns(search)
+  const found = await searchTowns(search)
+  const rows = key.length > 1 ? found : found.filter(({ name }) => isDistrictName(name, askedJa))
   const places = await Promise.all(
     rows.slice(0, PLACES_MAX).map(async ({ name, lon, lat }) => {
       const point = await loadTransitPoint(lon, lat)
-      return point === null ? [] : [{ nameJa: name, point }]
+      return point === null ? [] : [{ nameJa: name, whereJa: 'まん中あたり' as const, point }]
     }),
   )
-  const found = places.flat()
-  return found.length === 0 ? null : { askedJa, total: rows.length, places: found }
+  const known = places.flat()
+  return known.length === 0 ? null : { askedJa, total: rows.length, places: known }
 }
 
-/** 町 1 つの文（「本通一丁目のまん中あたりは、駅の近くです。歩いて行けるバス停には、平日に 5 路線が来ます。」）。 */
-function onePlaceJa({ nameJa, point }: TownPlace): string {
+/** まちの中の、その名前の駅のまわり（「浦和美園の近くは？」と、「駅」を付けずに聞かれたとき）。無ければ null。 */
+export async function stationPlaceNamed(
+  municipalityJa: string,
+  askedJa: string,
+): Promise<TownPlaces | null> {
+  const name = askedJa.replace(/駅$/, '')
+  const found = await searchStations(name)
+  const station = found.find(
+    ({ stationName, municipality }) =>
+      municipality === municipalityJa && foldedText(stationName) === foldedText(name),
+  )
+  const point = station === undefined ? null : await loadTransitPoint(station.lon, station.lat)
+  if (station === undefined || point === null) return null
+  const place = { nameJa: `${station.stationName}駅`, whereJa: 'まわり' as const, point }
+  return { askedJa, total: 1, places: [place] }
+}
+
+/** 町か駅 1 つの文（「本通一丁目のまん中あたりは、駅の近くです。歩いて行けるバス停には、平日に 5 路線が来ます。」）。 */
+function onePlaceJa({ nameJa, whereJa, point }: TownPlace): string {
   const particle = point.class.id === 'rail' ? 'は' : 'では'
-  return `${nameJa}のまん中あたり${particle}、${point.summaryJa.join('')}`
+  const sentences = point.summaryJa.filter(
+    (each) => whereJa === 'まん中あたり' || !each.startsWith('いちばん近い駅は'),
+  )
+  return `${nameJa}の${whereJa}${particle}、${sentences.join('')}`
 }
 
 /** 分け方ごとの、町の数（多い順）。 */
@@ -80,6 +106,12 @@ export function townPlaceSentences({ askedJa, total, places }: TownPlaces): stri
   ]
 }
 
-/** 点 1 つで見たことの断り。 */
-export const TOWN_PLACE_NOTE_JA =
+/** 町を、点 1 つで見たことの断り（駅のまわりは、駅を押したときと同じ値なので要らない）。 */
+const TOWN_PLACE_NOTE_JA =
   '町のまん中あたりで見た答えなので、町の中の場所によっては違うことがあります。'
+export function townPlaceNotes(found: readonly TownPlaces[]): readonly string[] {
+  const isTown = found.some(({ places }) =>
+    places.some(({ whereJa }) => whereJa === 'まん中あたり'),
+  )
+  return isTown ? [TOWN_PLACE_NOTE_JA] : []
+}

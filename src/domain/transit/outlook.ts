@@ -52,7 +52,7 @@ function comparedJa(labelJa: string, now: TransitYear, then: TransitYear): strin
   ]
 }
 
-const ASSUMPTION_JA =
+export const ASSUMPTION_JA =
   '国の将来推計人口で、いまの路線が 1 本も変わらなかったときの数です（路線の先の予定は分かりません）。'
 
 /** 聞かれた年が推計の年と違うときの断り。 */

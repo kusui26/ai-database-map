@@ -14,8 +14,9 @@ import {
   shareJa,
 } from '@/domain/transit/numbers'
 import { CLASS_PLACES_JA } from '@/domain/transit/one-line'
-import { type TransitMunicipality, type TransitNation } from '@/shared/transit'
+import { TRANSIT_FUTURE_YEAR, type TransitMunicipality, type TransitNation } from '@/shared/transit'
 import { companiesJa, leaderLineJa, weekendLinesJa, weekendScopeJa } from './facts'
+import { nationOutlookSentences } from './nation-sentences'
 
 /** 手本を作るもと。 */
 export type TopicScene = {
@@ -78,16 +79,52 @@ export function visitJa({ town }: TopicScene): readonly string[] {
   return [[unknownJa, ...(town === null ? [] : leaderLineJa('mostTrips', town.districts))].join('')]
 }
 
-/** まちの外との行き来。どのまちを通るかは、路線ごとに持っている。 */
-export function outsideJa({ town }: TopicScene): readonly string[] {
+/** 道順と、まちの外との行き来。どのまちを通るかは、路線ごとに持っている。 */
+export function routeJa({ town }: TopicScene): readonly string[] {
   const line = exampleLineOf(town, () => true)
   const askJa =
     line === null
       ? '路線の名前で聞くと分かります。'
       : `「${line}はどこを通る？」のように、路線の名前で聞くと分かります。`
   return [
-    `まちの外から来るか、どのまちを通るかは、${askJa}高速バスと空港の直行バスは、数えていません。`,
+    `道順や停留所の並びは、このデータには入っていません。まちの外から来るか、どのまちを通るかは、${askJa}高速バスと空港の直行バスは、数えていません。`,
     ...(town === null ? [] : companiesJa(town)),
+  ]
+}
+
+/** 引っ越し先・おすすめ。よしあしは決めず、見られるものを言う。 */
+export function moveJa(scene: TopicScene): readonly string[] {
+  const { town } = scene
+  return town === null
+    ? [
+        'どのまちがよいかは、この数だけでは決められません。気になる市区町村の名前を言うと、駅やバス停まで歩ける人の割合と、地区ごとのバスの本数をお答えします。',
+      ]
+    : [
+        ['どの地区がよいかは、この数だけでは決められません。', ...sharesJa(town)].join(''),
+        ...leaderLineJa('mostTrips', town.districts),
+      ]
+}
+
+/** 全国の、これから（増えるか減るかを、はじめに言う）。まちを開いていれば、道具で調べる。 */
+export function nationFutureJa({ town, nation }: TopicScene): readonly string[] {
+  if (town !== null) return []
+  const [peopleLineJa = '', over75LineJa = '', assumptionJa = ''] = nationOutlookSentences(nation)
+  const future = nation.oneLine.byYear.find(({ year }) => year === TRANSIT_FUTURE_YEAR)
+  const isLess = future !== undefined && future.people < nation.oneLine.people
+  return [`${isLess ? '減る推計です。' : ''}${peopleLineJa}${assumptionJa}`, over75LineJa]
+}
+
+/** なぜ、1 路線だけの場所を見るのか。全国の過去の数で言い、1 つの路線やまちには当てはめない。 */
+export function whyOneLineJa({ nation }: TopicScene): readonly string[] {
+  const { weekdayMedian = null } = nation.oneLine.trips ?? {}
+  const fewJa =
+    weekdayMedian === null
+      ? ''
+      : `全国で見ると、バスが 1 路線だけの場所で、時刻表のある所に来るバスは、平日に片道 ${weekdayMedian} 本ほどです。`
+  return [
+    `${fewJa}全国で本数が減ったときは、もともと本数の少ない所ほど、1 本も来なくなっていました。だから、まず 1 路線だけの場所を見ています。`,
+    `全国では、${nation.changes.since2023.textJa}`,
+    '路線の数なら、時刻表が公開されていないまちでも、国のデータで分かります。',
   ]
 }
 
@@ -310,9 +347,15 @@ export function myPlaceJa({ town }: TopicScene): readonly string[] {
   ]
 }
 
+/** まちの名前を入れても、画面が変わらないとき。 */
+export const NOT_OPENING_JA: readonly string[] = [
+  '「自分のまちで見る」に市区町村の名前を漢字で入れると、下に候補が出ます。候補か「見る」を押すと、そのまちが開きます。',
+  '候補が出ないときは、「島田市」のように、終わりの「市」や「町」まで入れてみてください。全国の地図を押しても、まちを開けます。',
+]
+
 /** 画面の使い方。 */
 export const HOW_TO_USE_JA: readonly string[] = [
-  'まちを開くには、「自分のまちで見る」に市区町村の名前を入れるか、全国の地図を押します。',
+  'まちを開くには、「自分のまちで見る」に市区町村の名前を入れて候補を押すか、全国の地図を押します。',
   'まちを開くと、バスが 1 路線だけの地区の一覧が出ます。地区の名前を押すと、地図がそこへ寄ります。',
   'この欄では、「75 歳以上の割合が高い順に並べて」のように、言葉で頼めます。国の調査の下調べ用に、候補の一覧の下書きも作れます。',
 ]

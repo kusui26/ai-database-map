@@ -5,13 +5,18 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const queries = vi.hoisted(() => ({ searchTowns: vi.fn() }))
+const queries = vi.hoisted(() => ({ searchTowns: vi.fn(), searchStations: vi.fn() }))
 vi.mock('@/db/queries', () => queries)
 const transit = vi.hoisted(() => ({ transitPoint: vi.fn() }))
 vi.mock('@/db/transit', () => transit)
 
 import { type TransitPointRow } from '@/db/transit'
-import { townPlacesNamed, townPlaceSentences } from '@/domain/transit/town-places'
+import {
+  stationPlaceNamed,
+  townPlaceNotes,
+  townPlacesNamed,
+  townPlaceSentences,
+} from '@/domain/transit/town-places'
 import { pointLine, pointRow } from './fixtures/transit'
 
 const town = (name: string, lon: number) => ({
@@ -30,6 +35,7 @@ const cellOf = (kind: Kind, lines: number): TransitPointRow =>
 
 beforeEach(() => {
   queries.searchTowns.mockReset()
+  queries.searchStations.mockReset()
   transit.transitPoint.mockReset()
 })
 
@@ -42,8 +48,18 @@ describe('まちの中の町を探す', () => {
     )
   })
 
-  it('1 字の言葉では探さない（「上」で始まる町は、いくらでもある）', async () => {
+  it('1 字の言葉なら、名前がそのものの町だけ（「泊」を、泊川町のことにしない）', async () => {
+    transit.transitPoint.mockResolvedValue(cellOf('many', 2))
+    queries.searchTowns.mockResolvedValue([town('泊川町', 138), town('大字泊', 139)])
+    const found = await townPlacesNamed('02411', '大字泊')
+    expect(found?.places.map(({ nameJa }) => nameJa)).toEqual(['大字泊'])
+    expect(found?.total).toBe(1)
+    queries.searchTowns.mockResolvedValue([town('上町', 138), town('上本町', 139)])
     expect(await townPlacesNamed('22209', '上')).toBeNull()
+  })
+
+  it('空の言葉では探さない', async () => {
+    expect(await townPlacesNamed('22209', ' ')).toBeNull()
     expect(queries.searchTowns).not.toHaveBeenCalled()
   })
 
@@ -58,6 +74,39 @@ describe('まちの中の町を探す', () => {
     expect(transit.transitPoint).toHaveBeenCalledTimes(12)
     expect(found).toMatchObject({ askedJa: '三国', total: 20 })
     expect(found?.places).toHaveLength(11)
+  })
+})
+
+describe('「駅」を付けずに、駅の名前で聞かれたとき', () => {
+  const station = (stationName: string, municipality: string | null) => ({
+    ...{ stationName, municipality, prefecture: '埼玉県', lon: 139.72, lat: 35.89 },
+  })
+
+  it('そのまちの中の、同じ名前の駅のまわりで答える（駅まで 0m とは言わない）', async () => {
+    queries.searchStations.mockResolvedValue([station('浦和美園', 'さいたま市緑区')])
+    transit.transitPoint.mockResolvedValue(cellOf('rail', 4))
+    const found = await stationPlaceNamed('さいたま市緑区', '浦和美園')
+    expect(found === null ? [] : townPlaceSentences(found)).toEqual([
+      '浦和美園駅のまわりは、駅の近くです。歩いて行けるバス停には、平日に 4 路線が来ます。',
+    ])
+    expect(found === null ? null : townPlaceNotes([found])).toEqual([])
+  })
+
+  it('よそのまちの駅・似た名前の駅・まちの分からない駅は、使わない', async () => {
+    const others = [
+      station('浦和美園', '川口市'),
+      station('東浦和', 'さいたま市緑区'),
+      station('浦和美園', null),
+    ]
+    queries.searchStations.mockResolvedValue(others)
+    expect(await stationPlaceNamed('さいたま市緑区', '浦和美園')).toBeNull()
+    expect(transit.transitPoint).not.toHaveBeenCalled()
+  })
+
+  it('値が無ければ、駅も無いものとする', async () => {
+    queries.searchStations.mockResolvedValue([station('浦和美園', 'さいたま市緑区')])
+    transit.transitPoint.mockResolvedValue(null)
+    expect(await stationPlaceNamed('さいたま市緑区', '浦和美園')).toBeNull()
   })
 })
 
@@ -90,7 +139,7 @@ describe('町の文', () => {
   })
 
   it('いくつもあれば、分け方ごとの数（多い順）と、来る路線の数の幅', async () => {
-    const cells = [cellOf('rail', 5), cellOf('many', 2), cellOf('rail', 7)]
+    const cells = [cellOf('many', 2), cellOf('rail', 5), cellOf('rail', 7)]
     expect(await places('本通', cells)).toEqual([
       '名前が「本通」で始まる町は 3 か所あり、それぞれのまん中あたりで見ると、駅の近くが 2 か所・2 路線以上のバスが来る所が 1 か所です。歩いて行けるバス停に来るのは、平日に 2〜7 路線です。',
     ])

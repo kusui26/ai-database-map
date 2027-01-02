@@ -25,7 +25,14 @@ import { completedAnswer, extrasOf } from './complete'
 import { type BusContext, busContext, type BusSpot } from './context'
 import { type FactLine } from './facts'
 import { fallbackAnswer } from './fallback'
-import { ABOUT_DETAIL, ABOUT_DISTRICTS, hintsFor, namesDetail, WRITING } from './hints'
+import {
+  ABOUT_DETAIL,
+  ABOUT_DISTRICTS,
+  ABOUT_FUTURE,
+  hintsFor,
+  namesDetail,
+  WRITING,
+} from './hints'
 import { stationsIn } from './named-stations'
 import { presetAnswer } from './presets'
 import { busSystemPrompt } from './prompt'
@@ -131,9 +138,6 @@ async function placesAsked(question: string): Promise<number> {
   const named = placeNamesIn(question, await municipalityRows()).length
   return COMPARING.test(question.normalize('NFKC')) ? Math.max(named, 2) : named
 }
-
-/** 先の年を聞いているか（調べさせると、2025 年との比べと、年ごとの図が付く）。 */
-const ABOUT_FUTURE = /20[345]\d|将来|この先|これから|今後|何年後|年後/
 
 /**
  * 道具の使わせ方。開いているまちのほかのまち・そのまちの地区や路線が出てくる質問は、はじめに必ず調べさせる——調べずに「データにありません」と
@@ -253,7 +257,7 @@ async function checkedAnswer(
     })
   const byAi = (text: string, how: Settled['how'], found: readonly Violation[]): Settled => ({
     ...{ origin: 'ai', answers, how, violations: found },
-    text: completedAnswer(text, extrasOf({ answers, context, language })),
+    text: completedAnswer(text, extrasOf({ question: turn.question, answers, context, language })),
   })
   const violations = check(spoken.text)
   if (violations.length === 0) return byAi(spoken.text, 'ai', [])

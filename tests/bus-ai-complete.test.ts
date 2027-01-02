@@ -6,7 +6,10 @@
 import { describe, expect, it } from 'vitest'
 import { completedAnswer, type Extras, isOnlyUnknown, isSaid } from '@/ai/bus/complete'
 
-const NOTHING: Extras = { notesJa: [], whyNoneJa: null, floodNote: '洪水だけです。', instead: [] }
+const NOTHING: Extras = {
+  ...{ notesJa: [], whyNoneJa: null, floodNote: '洪水だけです。' },
+  ...{ futureNote: null, instead: [] },
+}
 const UNKNOWN_TRIPS_JA =
   '本数の分からない地区が 7 か所あり、この中には入っていません（時刻表のオープンデータが見つからないため）。'
 const WHY_JA = '住む人の 90% は、駅か、2 路線以上のバスまで歩けます。'
@@ -29,6 +32,10 @@ describe('「分かりません」だけの答えか', () => {
     '行き方は分かりません。地図で駅を選んで聞くと分かります。',
     '津波のことは入っていません。洪水の区域の数は、75 歳以上の数と一緒に見られます。',
     'いちばん多い地区は、グリーンハイツです。',
+    '廃止の予定は分かりません。いちばん多い地区は、グリーンハイツです。',
+    '市町村の案内を見てください、このデータには入っていません。',
+    '住んでいる人は 3,073 人ですが、乗っている人の数は分かりません。',
+    '数は、公開データを決まった手順で数えたもので、AI が作った数ではありません。',
     'Timetables are not included in this data. Please check with the bus company.',
     '',
   ])('「%s」は、違う', (answer) => expect(isOnlyUnknown(answer)).toBe(false))
@@ -40,6 +47,11 @@ describe('断りを、もう言っているか', () => {
     const near =
       '327 人です。時刻表のオープンデータが見つからないため、本数の分からない地区が 7 か所あり、入っていません。'
     expect(isSaid(UNKNOWN_TRIPS_JA, near)).toBe(true)
+  })
+
+  it('まちの名前を省いて言っていても、同じことを 2 度言わない', () => {
+    const lead = '高知県土佐清水市の「本通」は、バスが 1 路線だけの地区の一覧にはありません。'
+    expect(isSaid(lead, '「本通」は、1 路線だけの地区の一覧にはありません。')).toBe(true)
   })
 
   it('同じ言葉があるだけの、別のことは、言っているとみない', () => {
@@ -82,6 +94,28 @@ describe('足す文', () => {
     const without = '洪水のことは、ふだんの地図で見られます。'
     expect(completedAnswer(without, NOTHING)).toBe(without)
     expect(completedAnswer(text, NOTHING)).toBe(text)
+  })
+
+  it('先の年を聞かれて、先の数を言ったら、いまの路線のままなら、という前提を添える', () => {
+    const note = 'いまの路線が 1 本も変わらなかったときの数です。'
+    const asked = { ...NOTHING, futureNote: note }
+    const future = '2050 年には約 850 万人になる推計です。'
+    expect(completedAnswer(future, asked)).toBe(`${future}\n${note}`)
+    expect(completedAnswer(`${future}${note}`, asked)).toBe(`${future}${note}`)
+    // 先の年を聞かれていない・先の数を言っていない
+    expect(completedAnswer(future, NOTHING)).toBe(future)
+    expect(completedAnswer('路線の先の予定は、市町村に聞いてください。', asked)).not.toContain(note)
+  })
+
+  it('代わりに分かることが先で、断りはあと', () => {
+    const extras = {
+      ...NOTHING,
+      notesJa: ['まん中あたりで見ました。'],
+      instead: ['駅の近くです。'],
+    }
+    expect(completedAnswer('人数は、分かりません。', extras)).toBe(
+      '人数は、分かりません。\n駅の近くです。\nまん中あたりで見ました。',
+    )
   })
 
   it('「分かりません」だけなら、代わりに分かることを足す。同じことは 2 度言わない', () => {

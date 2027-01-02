@@ -614,6 +614,12 @@ describe('AI が言わなかったことを、サーバが足す', () => {
     expect((await ask('ここはどう？')).text).toMatch(why)
     useModel(looksUp({ show: 'districts', districts: ['三国'] }), says(none))
     expect((await ask('三国のほうはどう？')).text).toMatch(why)
+    // ほかのことも言っていて、「分かりません」だけの答えではないとき
+    const more = `${none}まちの人口は 10,962 人です。`
+    useModel(says(more))
+    expect((await ask('ここはどう？')).text).toMatch(why)
+    useModel(looksUp({ show: 'overview' }), says('まちの人口は 10,962 人です。'))
+    expect((await ask('土佐清水市の人口は？')).text).toMatch(why)
   })
 
   it('洪水の数を言ったら、安全という意味ではないと添える（英語でも）', async () => {
@@ -623,6 +629,23 @@ describe('AI が言わなかったことを、サーバが足す', () => {
       'Of the people in places with only one bus line, 101 live in an assumed flood area.'
     useModel(says(english))
     expect((await ask('How about floods?')).text).toContain('it does not mean that a place is safe')
+  })
+
+  it('先の年を聞かれて答えたら、いまの路線のままなら、という前提を添える（全国でも、英語でも）', async () => {
+    const answer =
+      '全国で、バスが 1 路線だけの場所に住む人は、2050 年には約 850 万人になる推計です。'
+    useModel(says(answer))
+    expect((await ask('将来はもっと増えるの？', NATION)).text).toContain(
+      'いまの路線が 1 本も変わらなかったときの数です',
+    )
+    const english =
+      'In Japan, about 8,500,000 people are projected to live in places with only one bus line in 2050.'
+    useModel(says(english))
+    expect((await ask('What about 2050 in Japan?', NATION)).text).toContain(
+      'assume that every bus line stays as it is today',
+    )
+    useModel(says(answer))
+    expect((await ask('全国は？', NATION)).text).not.toContain('1 本も変わらなかった')
   })
 
   it('「分かりません」だけなら、代わりに分かることを足す。続けて聞けることは、いつも出す', async () => {
@@ -639,6 +662,18 @@ describe('AI が言わなかったことを、サーバが足す', () => {
     expect(inJapan.suggestions).toContain(busQuestionJa('nation'))
     useModel(says('The color of the buses is not included in this data.'))
     expect((await ask('What color are the buses?')).text).toContain('In 高知県土佐清水市, 1,303')
+  })
+
+  it('場所を選んでいれば、代わりに言うのは、その場所のこと。表が出ていれば、それが代わりになる', async () => {
+    const unknown = 'バスの色は、このデータでは分かりません。'
+    queries.stationByGrp.mockResolvedValue({ stationName: '島田', lon: 138.17, lat: 34.83 })
+    transit.transitPoint.mockResolvedValue(pointRow())
+    useModel(says(unknown))
+    const here = await ask('この駅に来るバスは何色？', { ...TOWN, selectedGrp: '島田#0' })
+    expect(here.text).toContain(`${unknown}\n島田駅（高知県土佐清水市）：駅は遠く`)
+    expect(here.text).not.toContain('分かるのは住んでいる人の数で')
+    useModel(looksUp({ show: 'districts' }), says(unknown))
+    expect((await ask('地区ごとのバスの色は？')).text).toBe(unknown)
   })
 
   it('続けて聞けることを読めなくても、答えは出す', async () => {
@@ -674,6 +709,7 @@ describe('AI が選んだ名前', () => {
     expect(JSON.stringify(received(1).messages)).toContain(
       'この一覧にある地区の名前（のはじめ）の全部：グリーンハイツ・中浜・松尾',
     )
+    expect(JSON.stringify(received(1).messages)).toContain('getBusMunicipality をもう一度使う')
     expect(received(1).toolChoice).toBe('required')
     expect(received(2).toolChoice).toBe('auto')
     expect(text).toBe(
@@ -693,12 +729,17 @@ describe('AI が選んだ名前', () => {
     transit.transitPoint.mockResolvedValue(
       pointRow({ cell: { kind: 'many', lines: 3, booked: false, inhabited: true } }),
     )
-    const answer = '本通一丁目は、駅は遠く、歩いて行けるバスは 3 路線です。'
+    const note = '町のまん中あたりで見た答えなので、町の中の場所によっては違うことがあります。'
+    const answer = '「本通」は、1 路線だけの地区の一覧にはありません。'
     const model = useModel(again(['本通']), says(answer))
     const { text, map } = await ask('本通は？')
-    expect(text).toBe(
-      `${answer}\n町のまん中あたりで見た答えなので、町の中の場所によっては違うことがあります。`,
+    // その町がどうなのかを、AI が言わなくても言う
+    expect(text).toMatch(
+      new RegExp(
+        `^${answer}\n本通一丁目のまん中あたりでは、駅は遠く、歩いて行けるバスは 3 路線です。`,
+      ),
     )
+    expect(text.endsWith(note)).toBe(true)
     expect(map?.panels).toEqual([])
     // ほかの地区を選ばせない
     expect(model.doStreamCalls).toHaveLength(2)

@@ -8,7 +8,15 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { answerBus, type BusAnswer, type BusAsk, type BusAsker, isSettledBy } from '@/ai/bus/answer'
+import {
+  answerBus,
+  type BusAnswer,
+  type BusAsk,
+  type BusAsker,
+  isSettledBy,
+  townFacts,
+} from '@/ai/bus/answer'
+import { districtsAskedOf } from '@/ai/bus/asked-place'
 import { checkAnswer } from '@/ai/bus/check'
 import { nationFacts, pointFacts } from '@/ai/bus/facts'
 import { fallbackAnswer } from '@/ai/bus/fallback'
@@ -19,6 +27,7 @@ import { isPresetQuestion } from '@/ai/bus/receive'
 import { spokenQueryOf } from '@/ai/bus/spoken-query'
 import { askOf } from '@/ai/bus/tools'
 import { suggestionsFor } from '@/ai/assemble'
+import { municipalityOf } from '@/domain/transit/municipality'
 import { nationOf } from '@/domain/transit/nation'
 import { pointOf } from '@/domain/transit/point'
 import { BUS_PRESET_IDS, busQuestionJa } from '@/shared/bus-questions'
@@ -419,6 +428,36 @@ describe('AI の入力の読み方', () => {
     expect(queryOf({ minOver75: 30 }).minOver75).toBe(30)
     expect(queryOf({ minOver75: 1 }).minOver75).toBe(1)
     expect(queryOf({ minOver75: 0 }).minOver75).toBe(0)
+  })
+})
+
+describe('聞かれた地区の名前を、一覧の名前に合わせる', () => {
+  const asked = (name: string, districts: readonly string[]): readonly string[] => {
+    const row = townRow({ districts: districts.map((district) => townDistrict({ district })) })
+    return districtsAskedOf([name], { row, municipality: municipalityOf(row) })
+  }
+
+  it('地形の言葉と、「の」のあとを外して当てる。1 字になるなら、外さない（「山の手」を、山のことにしない）', () => {
+    expect(asked('蒜山高原', ['蒜山中福田原'])).toEqual(['蒜山'])
+    expect(asked('祖谷のかずら橋', ['西祖谷山村善徳'])).toEqual(['祖谷'])
+    expect(asked('山の手', ['山', '中浜'])).toEqual(['山の手'])
+    expect(asked('島海岸', ['島', '中浜'])).toEqual(['島海岸'])
+    // 当たらなければ、聞かれたまま
+    expect(asked('足摺半島', ['中浜'])).toEqual(['足摺半島'])
+  })
+})
+
+describe('予約制の乗り場や港が無いまち', () => {
+  it('「0 人」と言わせず、見つかっていないと言う（公開データに無いだけかもしれない）', () => {
+    const textsOf = (booked: number): string => {
+      const byClass = { ...townRow().byClass, booked }
+      return townFacts(municipalityOf(townRow({ byClass })))
+        .map(({ textJa }) => textJa)
+        .join('\n')
+    }
+    expect(textsOf(0)).toContain('予約制の交通の乗り場や船の港は、このまちでは見つかっていません')
+    expect(textsOf(0)).not.toContain('定期船のある場所に住む人は 0 人')
+    expect(textsOf(3_724)).toContain('予約制の乗り物か定期船のある場所に住む人は 3,724 人')
   })
 })
 

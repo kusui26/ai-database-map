@@ -116,6 +116,7 @@ describe('足す文', () => {
     expect(completedAnswer(future, NOTHING)).toBe(future)
     expect(completedAnswer('路線の先の予定は、市町村に聞いてください。', asked)).not.toContain(note)
     expect(completedAnswer('いまは 3,073 人です。', asked)).not.toContain(note)
+    expect(completedAnswer('2050 年の推計は、まちを開くと見られます。', asked)).not.toContain(note)
   })
 
   it('代わりに分かることが先で、断りはあと', () => {

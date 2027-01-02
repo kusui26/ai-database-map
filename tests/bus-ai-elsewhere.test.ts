@@ -67,8 +67,11 @@ describe('一覧に無い町の値', () => {
       { ...ask, query: { districts: ['本通'] } },
       { openCode: '39209', onBusScreen: true },
     )
-    const answer = '本通一丁目に来るのは、高知西南交通「205系統」だけです。'
-    expect(checkAnswer({ answer, question: '本通は？', facts, language: 'ja' })).toEqual([])
+    const kinds = (answer: string): readonly string[] =>
+      checkAnswer({ answer, question: '本通は？', facts, language: 'ja' }).map(({ kind }) => kind)
+    expect(kinds('本通一丁目に来るのは、高知西南交通「205系統」だけです。')).toEqual([])
+    // 名前の中の 205 は、値ではない
+    expect(kinds('本通一丁目には、205 路線が来ます。')).toEqual(['number'])
   })
 
   it('町の名前に無ければ、まちの中の駅の名前から探す（「浦和美園の近くは？」）', async () => {
@@ -105,6 +108,9 @@ describe('一覧に無い町の値', () => {
     )
     expect(found?.sentencesJa.join('')).not.toContain('一覧にはありません')
     expect(found?.notesJa[0]).toBe(found?.sentencesJa[0])
+    // 一覧にある名前と一緒に聞かれたら、両方
+    const both = await elsewhereOf(TOWN, { districts: ['グリーンハイツ', '足摺'] })
+    expect(both?.query).toEqual({ districts: ['グリーンハイツ', '中浜', '松尾'] })
     const ask = { view: 'districts' as const, placeJa: null, year: null }
     const answer = await answerBus(
       { ...ask, query: { districts: ['足摺'] } },

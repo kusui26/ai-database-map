@@ -42,6 +42,8 @@ export type SpeakInput = {
   readonly until: number
   /** もう書かなくてよいか（サーバの文で答えが決まったら、続きを書かせない）。 */
   readonly isSettled: () => boolean
+  /** 聞かれた名前が見つからず、本当の名前の一覧を渡したところか（答える前に、もう一度調べさせる）。 */
+  readonly needsNames: () => boolean
   /** 画面へ流す（道具を使ったこと）。 */
   readonly show: (chunk: ChatChunk) => void
 }
@@ -65,10 +67,14 @@ function isShown({ type }: ChatChunk): boolean {
   return type === 'start' || type.endsWith('-step') || type.startsWith('tool-')
 }
 
-/** その手順の、道具の使わせ方。 */
-function toolChoiceOf(mode: SpeakInput['mode'], stepNumber: number): 'required' | 'none' | 'auto' {
+/** その手順の、道具の使わせ方。名前を調べ直させるのは、2 つ目の手順の 1 度だけ（また見つからなければ、そう答える）。 */
+function toolChoiceOf(
+  { mode, needsNames }: SpeakInput,
+  stepNumber: number,
+): 'required' | 'none' | 'auto' {
   if (mode === 'write') return 'none'
-  return mode === 'lookUp' && stepNumber === 0 ? 'required' : 'auto'
+  const mustLookUp = (stepNumber === 0 && mode === 'lookUp') || (stepNumber === 1 && needsNames())
+  return mustLookUp ? 'required' : 'auto'
 }
 
 /** やりとりの途中で起きた失敗（モデルの失敗と、道具の失敗は別に数える）。 */
@@ -80,7 +86,7 @@ function startStream(input: SpeakInput, troubles: Troubles, abortSignal: AbortSi
     system: input.system,
     messages: [...input.messages],
     tools: input.tools,
-    prepareStep: ({ stepNumber }) => ({ toolChoice: toolChoiceOf(input.mode, stepNumber) }),
+    prepareStep: ({ stepNumber }) => ({ toolChoice: toolChoiceOf(input, stepNumber) }),
     stopWhen: [stepCountIs(MAX_STEPS), input.isSettled],
     temperature: CHAT_TEMPERATURE,
     // 上限（429）のときに、SDK が「待ってから聞き直す」を始めないように（サーバの文で、すぐ答えられる）。

@@ -1,12 +1,21 @@
 /**
  * 答えの手本（`topics.ts`）に使う文（純関数・2027-01-01・PR-4）。数字は、どれもまちと全国の値から作る。**そのまま答えにできる、短い「です・
- * ます」の文**で書く。
+ * ます」の文**で書く。**1 行だけ写しても答えになるように分ける**——「分かるのは、住んでいる人の数です。」と、その数とを別の行にすると、AI は
+ * 前の行だけを写した。
  */
 
 import { shortLineNameJa } from '@/domain/transit/lines'
-import { afterShare, dateJa } from '@/domain/transit/numbers'
-import { type TransitClassId, type TransitMunicipality, type TransitNation } from '@/shared/transit'
-import { leaderLineJa, weekendLinesJa, weekendScopeJa } from './facts'
+import {
+  aboutPeopleJa,
+  afterShare,
+  afterWordJa,
+  dateJa,
+  peopleJa,
+  shareJa,
+} from '@/domain/transit/numbers'
+import { CLASS_PLACES_JA } from '@/domain/transit/one-line'
+import { type TransitMunicipality, type TransitNation } from '@/shared/transit'
+import { companiesJa, leaderLineJa, weekendLinesJa, weekendScopeJa } from './facts'
 
 /** 手本を作るもと。 */
 export type TopicScene = {
@@ -15,10 +24,18 @@ export type TopicScene = {
   readonly nation: TransitNation
 }
 
+/** 1 路線だけの場所が無いまちで、無いことと、そのわけ（ほかのまちなら空）。 */
+export function noneHereJa({ town }: TopicScene): readonly string[] {
+  return town === null || town.zeroReason === null ? [] : [town.summaryJa.join('')]
+}
+
 /** そこに住んでいる人の数（聞かれたことがデータに無いとき、代わりに分かること）。 */
-export function livingHereJa({ town, nation }: TopicScene): readonly string[] {
-  const [firstJa = ''] = town === null ? nation.summaryJa : town.summaryJa
-  return ['分かるのは、そこに住んでいる人の数です。', firstJa]
+export function livingHereJa(scene: TopicScene): readonly string[] {
+  const { town, nation } = scene
+  const noneJa = noneHereJa(scene)
+  if (noneJa.length > 0) return noneJa
+  const [firstJa = ''] = (town ?? nation).summaryJa
+  return [`分かるのは住んでいる人の数で、${town === null ? '全国では、' : ''}${firstJa}`]
 }
 
 /** いつの、何のデータか。 */
@@ -27,6 +44,85 @@ export function staleJa({ nation }: TopicScene): readonly string[] {
     `時刻表は、${dateJa(nation.timetablesTakenOn)}に取ったものです。`,
     '時刻表が公開されていない路線は、国の 2022 年度のデータの路線名を使い、多くは市町村や会社の案内で、いまも走っているかを確かめました。',
     'そのあとに変わった路線や、確かめ切れなかった路線が、残っていることがあります。違う所に気づいたら、「数え方と出典・問い合わせ先」から知らせてください。',
+  ]
+}
+
+/** 例に出す路線（番号ではなく名前のあるもの。`isFit` に合うものから）。無ければ null。 */
+function exampleLineOf(
+  town: TransitMunicipality | null,
+  isFit: (line: TransitMunicipality['lines'][number]) => boolean,
+): string | null {
+  const found = town?.lines.find((line) => isFit(line) && !/\d/.test(line.nameJa.normalize('NFKC')))
+  return found === undefined ? null : shortLineNameJa(found.nameJa)
+}
+
+const NO_TIMES_JA = '1 便ずつの発車時刻は、このデータには入っていません。'
+/** 何時に来るか・始発と終バス。時刻表のある路線なら、路線の名前で聞くと、時間帯までは分かる。 */
+export function timesJa({ town }: TopicScene): readonly string[] {
+  const line = exampleLineOf(town, ({ trips }) => trips.weekday !== null)
+  if (town === null) {
+    return [
+      `${NO_TIMES_JA}まちの名前と路線の名前を言うと、平日の本数と、始発から終発までの時間帯をお答えします。`,
+    ]
+  }
+  return line === null
+    ? [`${NO_TIMES_JA}バス会社か市町村の案内で確かめてください。`, ...companiesJa(town)]
+    : [
+        `${NO_TIMES_JA}「${line}は何時まで？」のように、路線の名前で聞くと、平日の本数と、始発から終発までの時間帯が分かります。`,
+      ]
+}
+
+/** お店や名所をめぐること。場所も行き方もデータに無いので、本数の多い地区までを言う。 */
+export function visitJa({ town }: TopicScene): readonly string[] {
+  const unknownJa = 'お店や名所の場所と、そこへの行き方は、このデータには入っていません。'
+  return [[unknownJa, ...(town === null ? [] : leaderLineJa('mostTrips', town.districts))].join('')]
+}
+
+/** まちの外との行き来。どのまちを通るかは、路線ごとに持っている。 */
+export function outsideJa({ town }: TopicScene): readonly string[] {
+  const line = exampleLineOf(town, () => true)
+  const askJa =
+    line === null
+      ? '路線の名前で聞くと分かります。'
+      : `「${line}はどこを通る？」のように、路線の名前で聞くと分かります。`
+  return [
+    `まちの外から来るか、どのまちを通るかは、${askJa}高速バスと空港の直行バスは、数えていません。`,
+    ...(town === null ? [] : companiesJa(town)),
+  ]
+}
+
+/** 駅の近くに住む人（鉄道の路線ごとには、分けていない）。 */
+export function nearRailJa({ town, nation }: TopicScene): readonly string[] {
+  const rail = (town ?? nation).classes.find(({ id }) => id === 'rail')
+  const nameJa = town === null ? '全国' : town.nameJa
+  if (rail === undefined) return []
+  const livingJa =
+    rail.people === 0
+      ? `${nameJa}で、駅の近く（駅まで 1km 以内）に住む人は、見つかりません。`
+      : `${nameJa}で、駅の近く（駅まで 1km 以内）に住む人は${afterWordJa(rail.peopleJa)}（人口の ${rail.shareJa}）です。`
+  return [`${livingJa}鉄道の路線ごとの数は出していません。`]
+}
+
+/** 多い・少ないわけ。わけは分からないので、数で言えることまで。 */
+export function whyManyJa(scene: TopicScene): readonly string[] {
+  const { town, nation } = scene
+  const noneJa = noneHereJa(scene)
+  if (noneJa.length > 0) return noneJa
+  const { classes, population, oneLine } = town ?? nation
+  const far = population - (classes.find(({ id }) => id === 'rail')?.people ?? 0)
+  const farJa = town === null ? aboutPeopleJa(far) : peopleJa(far)
+  return [
+    `${town === null ? '全国' : town.nameJa}では、駅まで 1km より遠い場所に住む人が${afterWordJa(farJa)}（人口の ${shareJa(far, population)}）いて、そのうち${afterWordJa(oneLine.peopleJa)}の所は、歩いて行けるバスが 1 路線だけです。そうなったわけは、このデータでは分かりません。`,
+  ]
+}
+
+/** 「空白」と言われたとき：この地図の色は、国の「交通空白」とは別のもの。 */
+export function notGapJa(scene: TopicScene): readonly string[] {
+  const { town, nation } = scene
+  const [firstJa = ''] =
+    noneHereJa(scene).length > 0 ? noneHereJa(scene) : (town ?? nation).summaryJa
+  return [
+    `この地図で見ているのは「バスが 1 路線だけ」の場所で、国の「交通空白」とは考え方が違います。${town === null ? '全国では、' : ''}${firstJa}`,
   ]
 }
 
@@ -48,21 +144,13 @@ export const COLORS_JA: readonly string[] = [
   '薄い青は駅の近く、青は 2 路線以上のバスが来る所、薄いオレンジは予約制の乗り物か定期船のある所、灰色はバス停の見つからない所です。',
 ]
 export const COLORS_OF_NATION_JA =
-  '全国の地図では、四角の中に住む人のうち、バスが 1 路線だけの場所に住む人の割合が高いほど、オレンジが濃くなります。'
-
-const PLACES_JA: Readonly<Record<TransitClassId, string>> = {
-  rail: '駅の近く',
-  many: '2 路線以上のバスが来る所',
-  booked: '予約制の乗り物か定期船のある所',
-  one: 'バスが 1 路線だけの所',
-  none: 'バス停の見つからない所',
-}
+  '全国の地図のオレンジは、四角の中に住む人のうち、バスが 1 路線だけの場所に住む人の割合です。割合が高いほど、濃くなります。まちを開くと、どのまちも同じ 5 つの色分けに変わります。'
 
 /** 5 つの分け方の、人の割合（人のいるものだけ）。 */
 export function sharesJa({ nameJa, classes }: TransitMunicipality): readonly string[] {
   const parts = classes
     .filter(({ people }) => people > 0)
-    .map(({ id, shareJa }) => `${PLACES_JA[id]}が ${shareJa}`)
+    .map(({ id, shareJa }) => `${CLASS_PLACES_JA[id]}が ${shareJa}`)
   return parts.length === 0
     ? []
     : [`${nameJa}に住む人を、どこに住むかで分けると、${parts.join('・')}です。`]
@@ -70,9 +158,10 @@ export function sharesJa({ nameJa, classes }: TransitMunicipality): readonly str
 
 /** まちの色のわけ。オレンジの無いまちなら、そのわけ。 */
 export function colorsOfTownJa(town: TransitMunicipality): readonly string[] {
+  const [, whyJa = ''] = town.summaryJa
   return town.zeroReason === null
     ? sharesJa(town)
-    : [`${town.nameJa}に、オレンジの場所はありません。`, ...town.summaryJa.slice(1, 2)]
+    : [`${town.nameJa}に、オレンジの場所はありません。${whyJa}`]
 }
 
 /** 土曜・日曜のこと。時刻表が無ければ、分からないと言う。 */
@@ -89,14 +178,12 @@ export function daysOffJa({ town, nation }: TopicScene): readonly string[] {
 }
 
 /** 路線ごとの曜日の本数は、路線の名前で聞ける（例には、番号ではなく名前のある路線を出す）。 */
-function askByLineJa({ lines }: TransitMunicipality): readonly string[] {
-  const first = lines.find(
-    ({ nameJa, trips }) => trips.sunday !== null && !/\d/.test(nameJa.normalize('NFKC')),
-  )
-  return first === undefined
+function askByLineJa(town: TransitMunicipality): readonly string[] {
+  const line = exampleLineOf(town, ({ trips }) => trips.sunday !== null)
+  return line === null
     ? []
     : [
-        `路線ごとの平日・土曜・日曜の本数は、「${shortLineNameJa(first.nameJa)}は日曜も来る？」のように、路線の名前で聞くと分かります。`,
+        `路線ごとの平日・土曜・日曜の本数は、「${line}は日曜も来る？」のように、路線の名前で聞くと分かります。`,
       ]
 }
 
@@ -130,8 +217,7 @@ export function bookedJa({ town }: TopicScene): readonly string[] {
         `${town.nameJa}では、公開データで分かる予約制の乗り場や船の港は、見つかっていません。公開データに無いだけかもしれないので、市町村の案内で確かめてください。`,
       ]
     : [
-        aboutJa,
-        `${town.nameJa}で、予約制の乗り物か定期船のある場所に住む人は ${booked.peopleJa}（人口の ${booked.shareJa}）です。`,
+        `${aboutJa}${town.nameJa}で、予約制の乗り物か定期船のある場所に住む人は ${booked.peopleJa}（人口の ${booked.shareJa}）です。`,
       ]
 }
 
@@ -207,10 +293,10 @@ export function noStopJa({ town }: TopicScene): readonly string[] {
 
 /** 車なしで暮らせるか。 */
 export function carlessJa({ town }: TopicScene): readonly string[] {
-  return [
-    '車なしで暮らせるかは、この数だけでは決められません。',
-    ...(town === null ? [] : [...sharesJa(town), ...leaderLineJa('mostTrips', town.districts)]),
-  ]
+  const unsureJa = '車なしで暮らせるかは、この数だけでは決められません。'
+  return town === null
+    ? [unsureJa]
+    : [`${unsureJa}${sharesJa(town).join('')}`, ...leaderLineJa('mostTrips', town.districts)]
 }
 
 /** 自分の家や地区のこと。どこかは分からないので、聞き方を言う。 */

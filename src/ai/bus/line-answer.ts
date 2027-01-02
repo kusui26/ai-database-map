@@ -48,6 +48,7 @@ function lineAnswer(
   const { code } = municipality
   return {
     sentencesJa: lineSentences(line),
+    ...{ notesJa: [], guideJa: null },
     english: townEn(municipality),
     facts: withNames(namesOfTown(municipality), [...lineFacts(line), ...townFacts(municipality)]),
     effect: {

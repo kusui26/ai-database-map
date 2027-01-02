@@ -34,7 +34,8 @@ export function plainAnswer(
     ...{ kind: 'bus', code: null, districtJa: null, panel: null },
     suggestionsJa,
   }
-  return { sentencesJa, english, facts: generalFacts(sentencesJa), effect, final: 'alone' }
+  const facts = generalFacts(sentencesJa)
+  return { sentencesJa, notesJa: [], guideJa: null, english, facts, effect, final: 'alone' }
 }
 
 /** まちを言われていないし、開いてもいない。 */

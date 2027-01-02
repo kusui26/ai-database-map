@@ -15,6 +15,7 @@ import {
 import { conditionsJa, districtMatches, tripsMatch } from './district-conditions'
 import { DISTRICT_ORDER_LABELS_JA, districtsInOrder } from './district-order'
 import {
+  caveatSentences,
   draftSentences,
   type ExactPeople,
   type ListFacts,
@@ -177,9 +178,10 @@ function factsOf(row: TransitMunicipalityRow, query: DistrictQuery): ListFacts {
 function textsOf(
   row: TransitMunicipalityRow,
   facts: ListFacts,
-): Pick<TransitDistrictList, 'summaryJa' | 'draftJa' | 'futureJa' | 'notListedJa'> {
+): Pick<TransitDistrictList, 'summaryJa' | 'caveatsJa' | 'draftJa' | 'futureJa' | 'notListedJa'> {
   return {
     summaryJa: listSentences(row, facts),
+    caveatsJa: caveatSentences(facts),
     draftJa: draftSentences(row, facts),
     futureJa: futureSentences(row, facts),
     notListedJa: notListedJa(row),

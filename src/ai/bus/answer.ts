@@ -13,6 +13,7 @@ import { linesAsked } from '@/domain/transit/line-name'
 import { loadTransitNation } from '@/domain/transit/nation'
 import { outlookPanel, outlookSentences } from '@/domain/transit/outlook'
 import { municipalityRows } from '@/domain/transit/search'
+import { TOWN_PLACE_NOTE_JA } from '@/domain/transit/town-places'
 import { callNameOf } from '@/domain/transit/place'
 import { type BusPresetId } from '@/shared/bus-questions'
 import {
@@ -34,6 +35,7 @@ import {
   ofTown,
   overviewFacts,
   townLineFacts,
+  type TownNames,
   withNames,
   yearFacts,
 } from './facts'
@@ -48,6 +50,7 @@ import {
 } from './place-answer'
 import { nationOutlookSentences, nationSentences } from './nation-sentences'
 import { answeredBy, followUpsJa, nationFollowUpsJa } from './suggestions'
+import { type Elsewhere, elsewhereOf, PICK_NAMES_JA, unlistedFacts } from './unlisted'
 
 /** 何を答えるか：地区の一覧・候補の下書き・年ごとの推計・まちの内訳・国への届け。 */
 export const BUS_VIEWS = ['districts', 'draft', 'outlook', 'overview', 'official'] as const
@@ -78,6 +81,10 @@ export type BusAnswer = {
   readonly english: string
   /** AI に渡す値。 */
   readonly facts: readonly FactLine[]
+  /** AI が文を書くときも、落とせない断り（言っていなければ、サーバが足す・`complete.ts`）。 */
+  readonly notesJa: readonly string[]
+  /** AI への、返り値の使い方（ふつうの使い方なら null）。 */
+  readonly guideJa: string | null
   readonly effect: BusEffect
   /**
    * サーバの文をそのまま答えにするか（AI に言い直させないか）：`always` 下書きと先の年の推計（言い直すと、「いまの路線が変わらなかったときの
@@ -97,6 +104,10 @@ export function isSettledBy(answers: readonly BusAnswer[], places: number): bool
 type Shown = {
   readonly sentencesJa: readonly string[]
   readonly facts: readonly FactLine[]
+  /** 一覧に無い町の名前と、そこに来る路線（照合が、名前の中の数字を値と取り違えないため）。 */
+  readonly elsewhere?: Elsewhere['names']
+  readonly notesJa?: readonly string[]
+  readonly guideJa?: string | null
   readonly panel: BusEffect['panel']
   readonly districtJa?: string | null
 }
@@ -142,13 +153,17 @@ function listShown(
 ): Shown {
   const list = districtListOf(town.row, query)
   const sentencesJa = sentencesOf(list)
+  const unlisted = unlistedFacts(town.municipality, query)
   return {
     sentencesJa,
     facts: [
       ...listFacts(list, town),
       ...(list.districts.length === 0 ? namedFacts(town, query) : []),
       ...generalFacts(sentencesJa),
+      ...unlisted,
     ],
+    notesJa: list.caveatsJa,
+    guideJa: unlisted.length === 0 ? null : PICK_NAMES_JA,
     panel: list.districts.length === 0 ? null : districtsPanel(list, query, draft),
     districtJa: focusedDistrict(list, query),
   }
@@ -211,26 +226,71 @@ export function townFacts(municipality: TransitMunicipality): FactLine[] {
   ]
 }
 
+/**
+ * ビューごとの答えに、一覧に無い名前で聞かれた、本当にある町のことを足す。聞かれた名前がどれも一覧に無ければ、その町のことだけを答える
+ * （「見つかりません」とは言わない）。
+ */
+async function answerShown(town: Town, ask: BusAsk): Promise<Shown> {
+  const shown = shownOf(town, ask)
+  const found = await elsewhereOf(town.municipality, ask.query)
+  if (found === null) return shown
+  const { sentencesJa, facts, names, isAll } = found
+  const first = isAll ? null : shown
+  return {
+    sentencesJa: [...(first?.sentencesJa ?? []), ...sentencesJa],
+    facts: [...(first?.facts ?? []), ...facts],
+    elsewhere: names,
+    notesJa: [...(first?.notesJa ?? []), TOWN_PLACE_NOTE_JA],
+    panel: first?.panel ?? null,
+  }
+}
+
+/** 照合に渡す、まちの名前の全部（一覧に無い町を答えたときは、その名前も）。 */
+function namesFor({ districts, lines }: TransitMunicipality, { elsewhere }: Shown): TownNames {
+  return namesOfTown({
+    districts: [...districts, ...(elsewhere?.districts ?? [])],
+    lines: [...lines, ...(elsewhere?.lines ?? [])],
+  })
+}
+
 /** サーバの文をそのまま答えにするビュー。 */
 const SERVER_WRITES: ReadonlySet<BusView> = new Set(['draft', 'outlook'])
 
+/** バス停のデータがほとんど無いまちの断り（数より先に言う）。 */
+function fewStopsSentences({ fewStopsJa }: TransitMunicipality): readonly string[] {
+  return fewStopsJa === null ? [] : [fewStopsJa]
+}
+
+/** 1 路線だけの場所が無いまちで、そのわけ（ほかのまちなら null）。 */
+export function whyNoneJa({ zeroReason, summaryJa }: TransitMunicipality): string | null {
+  return zeroReason === null ? null : summaryJa.slice(1).join('')
+}
+
+/** 落とせない断り：バス停のデータの少ないまち・1 路線だけの場所が無いわけ・一覧の数えた範囲。 */
+function notesOf(municipality: TransitMunicipality, shown: Shown): readonly string[] {
+  const why = whyNoneJa(municipality)
+  return [
+    ...fewStopsSentences(municipality),
+    ...(why === null ? [] : [why]),
+    ...(shown.notesJa ?? []),
+  ]
+}
+
 async function answerForTown(town: Town, ask: BusAsk, asker: BusAsker): Promise<BusAnswer> {
   const { municipality } = town
-  const shown = shownOf(town, ask)
-  const { code, nameJa, fewStopsJa } = municipality
+  const shown = await answerShown(town, ask)
+  const { code, nameJa } = municipality
   return {
-    // バス停のデータがほとんど無いまちは、数より先に、そのことを言う。
-    sentencesJa: [...(fewStopsJa === null ? [] : [fewStopsJa]), ...shown.sentencesJa],
+    sentencesJa: [...fewStopsSentences(municipality), ...shown.sentencesJa],
+    notesJa: notesOf(municipality, shown),
+    guideJa: shown.guideJa ?? null,
     english: townEn(municipality),
     facts: ofTown(
       nameJa,
-      withNames(namesOfTown(municipality), [...shown.facts, ...townFacts(municipality)]),
+      withNames(namesFor(municipality, shown), [...shown.facts, ...townFacts(municipality)]),
     ),
     effect: {
-      kind: 'bus',
-      code,
-      districtJa: shown.districtJa ?? null,
-      panel: shown.panel,
+      ...{ kind: 'bus', code, panel: shown.panel, districtJa: shown.districtJa ?? null },
       suggestionsJa: await townFollowUps(answeredBy(ask), town, asker),
     },
     final: SERVER_WRITES.has(ask.view) ? 'always' : 'never',
@@ -248,9 +308,13 @@ export async function townFollowUps(
 }
 
 /** まちに限らない質問（全国の値・数え方）に答えたあと、続けて聞けること。まちを開いていれば、そのまちのこと。 */
-export async function generalFollowUps(answered: BusPresetId, asker: BusAsker): Promise<string[]> {
+export async function generalFollowUps(
+  answered: BusPresetId | null,
+  asker: BusAsker,
+): Promise<string[]> {
   const open = asker.openCode === null ? null : await townAt(asker.openCode)
-  return open === null ? nationFollowUpsJa(answered) : townFollowUps([answered], open, asker)
+  if (open === null) return nationFollowUpsJa(answered)
+  return townFollowUps(answered === null ? [] : [answered], open, asker)
 }
 
 /**

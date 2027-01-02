@@ -219,6 +219,9 @@ describe('一覧の文', () => {
     expect(leader('over75')).toBe(
       '75 歳以上の割合がいちばん高い地区は、川根町上の 50%（住んでいる人は 100 人）です。',
     )
+    expect(leader('over75People')).toBe(
+      '75 歳以上の人がいちばん多い地区は、中浜の 168 人（46%・住んでいる人は 369 人）です。',
+    )
     expect(leader('trips')).toBe(
       '本数の分かる 5 地区の中で、平日の本数がいちばん少ないのは、川根町下（平日は週 2 日・8 本・高知西南交通「奥山線」だけ）です。',
     )
@@ -556,6 +559,13 @@ describe('会話の中の表', () => {
       ['足摺岬', '地区の 121 人のうち、条件に合う路線の来る所の人だけ'],
     ])
     expect(panel.rows.map(({ wholePeople }) => wholePeople)).toEqual([null, null, 121])
+  })
+
+  it('75 歳以上の人の多い順で頼まれたら、表に人数も出す（ほかの順では、割合だけ）', () => {
+    const over75 = (query: DistrictQuery): readonly string[] =>
+      districtsPanel(listOf(query), query, false).rows.map((each) => each.over75Ja)
+    expect(over75({ order: 'over75People' })[0]).toBe('168 人（46%）')
+    expect(over75({ order: 'over75' })[0]).toBe('50%')
   })
 
   it('「2 地区だけ」と頼まれた一覧は、全部の数と、そこまでの数を言う', () => {

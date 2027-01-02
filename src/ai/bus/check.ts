@@ -10,7 +10,7 @@ import { claimViolations } from './check-claims'
 import { methodViolations } from './check-method'
 import { numberViolations } from './check-numbers'
 import { withLineNames } from './line-numbers'
-import { givenNames, listedNames, mentionsIn, withoutNames } from './names'
+import { givenNames, type Named, namedIn, withoutNames } from './names'
 import { plainText } from './text-numbers'
 import { type CheckInput, type Violation } from './violation'
 import { bannedWordsIn } from './words'
@@ -53,17 +53,17 @@ function besidesNames(text: string, facts: CheckInput['facts']): string {
     .reduce((rest, name) => rest.replaceAll(name, ''), text)
 }
 
-/** 地区か路線を並べすぎていないか・長い列挙になっていないか。 */
+/** 地区か路線を並べすぎていないか・長い列挙になっていないか。路線の名前の中の地名（「郊外線（吉野・養老）」）は、地区に数えない。 */
 function lengthViolations({ answer, facts }: CheckInput): Violation[] {
   const text = plainText(answer)
-  const lines = new Set(listedNames(facts, 'lines'))
-  const names = facts.flatMap(({ subjectJa }) => (subjectJa === null ? [] : [plainText(subjectJa)]))
-  const listed = [...new Set(mentionsIn(text, names).map(({ nameJa }) => nameJa))]
-  const lineCount = listed.filter((name) => lines.has(name)).length
-  return lineCount > LINES_IN_TEXT ||
-    listed.length - lineCount > DISTRICTS_IN_TEXT ||
+  const named = namedIn(text, facts)
+  const namesOf = (wanted: Named['kind']): number =>
+    new Set(named.filter(({ kind }) => kind === wanted).map(({ nameJa }) => nameJa)).size
+  const [districts, lines] = [namesOf('district'), namesOf('line')]
+  return lines > LINES_IN_TEXT ||
+    districts > DISTRICTS_IN_TEXT ||
     LONG_LIST.test(besidesNames(text, facts))
-    ? [{ kind: 'long', detail: String(listed.length) }]
+    ? [{ kind: 'long', detail: `地区 ${districts}・路線 ${lines}` }]
     : []
 }
 

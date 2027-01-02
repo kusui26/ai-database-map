@@ -9,6 +9,7 @@ import { tool } from 'ai'
 import { z } from 'zod'
 import { districtOrderSchema, type DistrictQuery } from '@/shared/transit'
 import { answerBus, BUS_VIEWS, type BusAnswer, type BusAsk, type BusAsker } from './answer'
+import { usedNames } from './asked-names'
 import { factTextJa } from './facts'
 import { type AnswerLanguage } from './violation'
 import { answerBusLine } from './line-answer'
@@ -17,10 +18,10 @@ const PLACE_DESCRIPTION =
   '市区町村の名前（「島田市」「横浜市港北区」「広島県府中市」。市や県の全体も「横浜市」「高知県」でよい）。質問に市区町村の名前が無ければ省く＝開いているまち。'
 const SHOW_DESCRIPTION = [
   '何を答えるか。',
-  'districts＝地区を聞かれたとき（どの地区・地区の名前・来る路線・本数・条件に合う地区）。',
+  'districts＝地区を聞かれたとき（どの地区・住宅地・集落・地区の名前・来る路線・本数・条件に合う地区）。',
   'draft＝国の調査に向けた候補の一覧・下書き・たたき台・リストを作ってと頼まれたとき。',
   'outlook＝先の年（2050 年など）・これからを聞かれたとき（「いちばん減る地区は？」は、districts で order に decline）。',
-  'overview＝まち全体の数（何人・何 %・内訳・人口）と、まちどうしの比べ。',
+  'overview＝まち全体の数だけを聞かれたとき（何人・何 %・内訳・人口）と、まちどうしの比べ。',
   'official＝国に「交通空白」をどう届けているかを聞かれたとき。',
 ].join('')
 
@@ -31,12 +32,14 @@ const districtsInput = z.object({
   districts: z
     .array(z.string())
     .optional()
-    .describe('地区の名前で聞かれたとき（「中浜」）。いくつでも'),
+    .describe(
+      '地区の名前で聞かれたとき（「中浜」）。質問に出てきた言葉を、そのまま入れる（知っている町の名前に言い換えたり、足したりしない）。いくつでも',
+    ),
   line: z
     .string()
     .optional()
     .describe(
-      '路線か会社の名前（「足摺線」「東急バス」）。その路線だけが来る地区と、そこに住む人に絞る',
+      '路線か会社の名前（「足摺線」「東急バス」）。その路線だけが来る地区と、そこに住む人に絞る。地域の名前（「◯◯のほう」）は入れない',
     ),
   minPeople: z.number().optional().describe('「100 人以上」→ 100'),
   maxPeople: z.number().optional().describe('「100 人以下」→ 100・「100 人未満」→ 99'),
@@ -55,7 +58,7 @@ const districtsInput = z.object({
   order: districtOrderSchema
     .optional()
     .describe(
-      '並べ方：people 人の多い順（既定）・fewPeople 人の少ない順・over75 75 歳以上の割合の高い順・trips 本数の少ない順・mostTrips 本数の多い順・future 2050 年の多い順・decline 2050 年までに減る人の多い順・flood 洪水の区域の人の多い順',
+      '並べ方：people 人の多い順（既定）・fewPeople 人の少ない順・over75 75 歳以上の割合の高い順・over75People 75 歳以上の人数の多い順・trips 本数の少ない順・mostTrips 本数の多い順・future 2050 年の多い順・decline 2050 年までに減る人の多い順・flood 洪水の区域の人の多い順',
     ),
   limit: z
     .number()
@@ -88,13 +91,13 @@ const GUIDES: Readonly<Record<AnswerLanguage, string>> = {
 }
 
 export function resultOf(
-  { sentencesJa, facts }: BusAnswer,
+  { sentencesJa, facts, guideJa }: BusAnswer,
   language: AnswerLanguage,
 ): BusToolResult {
   return {
     answerJa: sentencesJa.join(''),
     factsJa: facts.map(factTextJa),
-    guideJa: GUIDES[language],
+    guideJa: guideJa ?? GUIDES[language],
   }
 }
 
@@ -120,11 +123,10 @@ function percentOf(share: number | undefined): number | undefined {
   return share !== undefined && share > 0 && share < 1 ? share * PERCENT : share
 }
 
-function queryOf(input: DistrictsInput): DistrictQuery {
-  const { districts, line, minPeople, maxPeople, maxTrips, minTrips, minOver75, maxFuture } = input
-  const names = (districts ?? []).flatMap((each) => nameOrNull(each) ?? [])
+function queryOf(input: DistrictsInput, names: readonly string[]): DistrictQuery {
+  const { line, minPeople, maxPeople, maxTrips, minTrips, minOver75, maxFuture } = input
   return {
-    districts: names.length === 0 ? undefined : names,
+    districts: names.length === 0 ? undefined : [...names],
     line: nameOrNull(line) ?? undefined,
     ...{ minPeople, maxPeople, maxTrips, minTrips, minOver75: percentOf(minOver75), maxFuture },
     ...{ sunday: input.sunday, order: input.order, limit: input.limit },
@@ -133,39 +135,59 @@ function queryOf(input: DistrictsInput): DistrictQuery {
   }
 }
 
-/** 道具の入力 → 質問の中身。 */
-export function askOf(input: DistrictsInput): BusAsk {
-  return {
+/** 道具の入力 → 質問の中身と、答えに添える断り。`conversation` は、やりとりの全文（出てこない地区の名前を、黙って使わない）。 */
+export function askOf(
+  input: DistrictsInput,
+  conversation: string,
+): { readonly ask: BusAsk; readonly noteJa: string | null } {
+  const given = (input.districts ?? []).flatMap((each) => nameOrNull(each) ?? [])
+  const { names, noteJa } = usedNames(given, conversation)
+  const ask: BusAsk = {
     view: input.show,
     placeJa: saidOrNull(input.place),
     year: input.year ?? null,
-    query: queryOf(input),
+    query: queryOf(input, names),
   }
+  return { ask, noteJa }
+}
+
+/** まちの道具の答え（質問の言葉とは違う名前で調べたら、その断りを添える）。 */
+async function municipalityAnswer(
+  input: DistrictsInput,
+  { asker, conversation }: BusToolScene,
+): Promise<BusAnswer> {
+  const { ask, noteJa } = askOf(input, conversation)
+  const answer = await answerBus(ask, asker)
+  return noteJa === null ? answer : { ...answer, notesJa: [...answer.notesJa, noteJa] }
+}
+
+/** その回の道具を作るもと。 */
+export type BusToolScene = {
+  readonly asker: BusAsker
+  readonly language: AnswerLanguage
+  /** やりとりの全文。 */
+  readonly conversation: string
 }
 
 /** その回の道具。答えは `record` に渡す（文・値・表を、`turn.ts` がまとめる）。 */
-export function createBusTools(
-  asker: BusAsker,
-  language: AnswerLanguage,
-  record: (answer: BusAnswer) => void,
-) {
+export function createBusTools(scene: BusToolScene, record: (answer: BusAnswer) => void) {
   const answered = (answer: BusAnswer): BusToolResult => {
     record(answer)
-    return resultOf(answer, language)
+    return resultOf(answer, scene.language)
   }
   return {
     getBusMunicipality: tool({
       description:
         '市区町村の、バスが 1 路線だけの場所に住む人の数・地区の一覧・下書き・先の年の推計を調べる。表と図は画面に出る。',
       inputSchema: districtsInput,
-      execute: async (input) => answered(await answerBus(askOf(input), asker)),
+      execute: async (input) => answered(await municipalityAnswer(input, scene)),
     }),
     getBusLine: tool({
       description:
         'バスの路線 1 つを調べる：沿線に住む人・この路線だけが来る場所に住む人・本数・始発と終発・通るまち。',
       inputSchema: lineInput,
       execute: async ({ line, place }) =>
-        answered(await answerBusLine({ lineJa: line, placeJa: saidOrNull(place) }, asker)),
+        answered(await answerBusLine({ lineJa: line, placeJa: saidOrNull(place) }, scene.asker)),
     }),
   }
 }

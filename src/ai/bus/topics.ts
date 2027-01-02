@@ -22,17 +22,24 @@ import {
   livingHereJa,
   MERGED_JA,
   myPlaceJa,
+  nearRailJa,
+  noneHereJa,
   noStopJa,
+  notGapJa,
   oneInJa,
+  outsideJa,
   rankingJa,
   ROLE_OF_AI_JA,
   sharesJa,
   sinceJa,
   staleJa,
+  timesJa,
   type TopicScene,
   tripsHereJa,
   UNLISTED_JA,
+  visitJa,
   WHAT_IS_THIS_JA,
+  whyManyJa,
 } from './topic-sentences'
 
 /** よく聞かれること 1 つ。上にあるものほど、先に見る。 */
@@ -81,12 +88,19 @@ const TOPICS: readonly Topic[] = [
     linesJa: () => METHOD_ANSWER_JA,
   },
   {
+    // オレンジの所を「空白」と呼んでいる（国の届け出や、ことばの意味を聞かれたときは違う）
+    asks: /空白/,
+    unless:
+      /届|国の|国が|国土|定義|調査|リスト|一覧|候補|同じ|違|入って|該当|当た|とは|って何|意味/,
+    wholeTown: true,
+    linesJa: notGapJa,
+  },
+  {
     asks: /乗って(?:い)?る(?:人|の)|利用者(?!さん)|乗客|乗降|(?:何人|人数|どのくらいの人|どれくらいの人)[^。]{0,14}(?:乗|使|利用)|(?:乗|使|利用)[^。]{0,10}(?:何人|人数)|ridership|passengers?|riders?\b|how many[^.?]{0,24}(?:ride|use|take)/i,
     isWhole: true,
     isUnknown: true,
     linesJa: (scene) => [
-      '乗っている人の数は、このデータでは分かりません。',
-      ...livingHereJa(scene),
+      ['乗っている人の数は、このデータでは分かりません。', ...livingHereJa(scene)].join(''),
     ],
   },
   {
@@ -105,7 +119,15 @@ const TOPICS: readonly Topic[] = [
     ],
   },
   {
-    asks: /運賃|料金|いくら|半額|割引|定期券|終バス|最終(?:の)?(?:バス|便)|始発|乗り?換え|乗りかえ|行き方|(?<!歩いて)(?:行|い)け(?:る|ます)|何時|時刻表(?:を|は|見)|バス停(?:は|って)?(?:どこ|の場所|の名前)|遅れ|遅延|混(?:ん|雑)|買い?物|病院|通院|通学|通勤|\bfare|ticket|how much (?:is|does)|timetable|last bus|first bus|\b(?:get|go|travel) to\b/i,
+    asks: /終バス|最終(?:の)?(?:バス|便)|始発|何時|時刻(?:を|は|が)|時刻表(?:を|は|って|が|見)|timetable|(?:last|first) bus|what time/i,
+    unless: /いつの|古い|最新|更新|公開|地区|一覧|候補/,
+    wholeTown: true,
+    isWhole: true,
+    isUnknown: true,
+    linesJa: timesJa,
+  },
+  {
+    asks: /運賃|料金|いくら|半額|割引|定期券|乗り?換え|乗りかえ|行き方|(?<!歩いて)(?:行|い)け(?:る|ます)|バス停(?:は|って)?(?:どこ|の場所|の名前)|遅れ|遅延|混(?:ん|雑)|買い?物|病院|通院|通学|通勤|\bfare|ticket|how much (?:is|does)|\b(?:get|go|travel) to\b/i,
     unless: /地区|一覧|候補/,
     wholeTown: true,
     isWhole: true,
@@ -152,6 +174,16 @@ const TOPICS: readonly Topic[] = [
     linesJa: myPlaceJa,
   },
   {
+    asks: /観光|旅行|(?:めぐ|巡)り|ラーメン|グルメ|名所|sightsee|tourist/i,
+    wholeTown: true,
+    isUnknown: true,
+    linesJa: visitJa,
+  },
+  {
+    asks: /(?:鉄道|電車|線路|新幹線|地下鉄)(?:の|から)?(?:近く|そば|沿い|沿線|周り|まわり|周辺)[^。]{0,10}(?:人|住)/,
+    linesJa: nearRailJa,
+  },
+  {
     asks: /駅[^。]{0,10}(?:人口|地価|マンション|家賃|乗降|売上)/,
     linesJa: () => [
       '駅のまわりの人口や地価は、ふだんの地図で、バスのことと分けて聞くと分かります（「渋谷駅のまわりの人口は？」のように）。',
@@ -187,10 +219,14 @@ const TOPICS: readonly Topic[] = [
   },
   {
     asks: /オレンジ|(?<!景|々)色(?!々)|塗|水色|グレー|(?:青|赤)(?:い|く|の|っぽ)|orange|colou?r|\bblue\b|\bgr[ae]y\b/i,
-    linesJa: ({ town }) => [
-      ...COLORS_JA,
-      ...(town === null ? [COLORS_OF_NATION_JA] : colorsOfTownJa(town)),
-    ],
+    linesJa: ({ town }) =>
+      town === null ? [COLORS_OF_NATION_JA, ...COLORS_JA] : [...COLORS_JA, ...colorsOfTownJa(town)],
+  },
+  {
+    asks: /(?:なん|何)で[^。?]{0,16}(?:多|少な|こんな)|(?:なぜ|どうして)[^。?]{0,16}(?:多|少な|こんな)|(?:多い|少ない)(?:の)?(?:は)?、?(?:なぜ|なんで|何で|どうして)|(?:多い|少ない)(?:理由|わけ|原因)|\bwhy\b[^.?]{0,30}(?:many|much|few|high|low)/i,
+    unless: /本数|便|減便|廃止|日曜|土曜|高齢|75/,
+    wholeTown: true,
+    linesJa: whyManyJa,
   },
   {
     asks: /日曜|土曜|土日|週末|休日|祝日|にちよう|どよう|sunday|saturday|weekend|holiday/i,
@@ -217,8 +253,14 @@ const TOPICS: readonly Topic[] = [
     linesJa: bookedJa,
   },
   {
+    asks: /(?:島|市|町|村|区|県|まち)の?(?:外|そと)(?:から|まで|へ|に|と)|(?:隣|となり|よそ)の(?:市|町|村|まち|県)(?:から|まで|へ|に(?:行|い|も))|(?:市外|町外|村外|県外|島外)/,
+    wholeTown: true,
+    isWhole: true,
+    linesJa: outsideJa,
+  },
+  {
     asks: /船|フェリー|島(?:は|に|の|で|も|って|だけ)|\bisland|ferry|\bboat/i,
-    unless: /離島は/,
+    unless: /離島は|島の?(?:外|そと)/,
     wholeTown: true,
     linesJa: (scene) => ['島に住む人も、そのまちに住む人として数えています。', ...bookedJa(scene)],
   },
@@ -263,6 +305,11 @@ const TOPICS: readonly Topic[] = [
       '駅に来るバスの路線と本数は、地図でその駅を選んでから「ここに来るバスは？」と聞くと分かります。',
     ],
   },
+  {
+    // 1 路線だけの場所が無いまちで、有るか・何人かを聞かれたとき（値の行だけを渡すと、「見つかりませんでした」で終わり、わけを言わなかった）
+    asks: /1 ?(?:路線|本)|一路線|オレンジ|何人|人数|only one|how many/i,
+    linesJa: noneHereJa,
+  },
 ]
 
 function companiesOf({ town }: TopicScene): readonly string[] {
@@ -282,6 +329,12 @@ export type Hints = {
 }
 export const NO_HINTS: Hints = { linesJa: [], isWhole: false, isKnown: false }
 
+/** 同じ文を 2 度渡さない（ほかの行に、まるごと入っている行も外す）。 */
+function withoutRepeats(lines: readonly string[]): string[] {
+  const unique = [...new Set(lines)]
+  return unique.filter((line) => !unique.some((other) => other !== line && other.includes(line)))
+}
+
 /** 質問の言葉に当たる手本。`isDetail` は、地区・路線・地図で選んだ場所のことを聞いているか。 */
 export function topicHints(question: string, scene: TopicScene, isDetail: boolean): Hints {
   const text = question.normalize('NFKC')
@@ -291,7 +344,7 @@ export function topicHints(question: string, scene: TopicScene, isDetail: boolea
     .filter(({ linesJa }) => linesJa.length > 0)
     .slice(0, TOPICS_MAX)
   return {
-    linesJa: [...new Set(found.flatMap(({ linesJa }) => linesJa))],
+    linesJa: withoutRepeats(found.flatMap(({ linesJa }) => linesJa)),
     isWhole: !isDetail && found[0]?.isWhole === true,
     isKnown: found.length > 0 && found.every(({ isUnknown }) => isUnknown !== true),
   }

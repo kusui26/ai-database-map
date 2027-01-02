@@ -141,8 +141,25 @@ function singleTrendViolations(
 /** 「いちばん多い」「最も高く」。何がいちばんか（多・高・少・低）まで読む。 */
 const TOP = /(?:いちばん|一番|最も|もっとも)(?<how>[多高少低])?/
 
-/** 「いちばん」の地区と、どういちばんか（多・高…。言っていなければ null）・本数の話か（人のいちばん多い地区と、本数のいちばん多い地区は別）。 */
-type Leader = { readonly nameJa: string; readonly how: string | null; readonly ofTrips: boolean }
+/** 何のいちばんか（人のいちばん多い地区・75 歳以上の人のいちばん多い地区・本数のいちばん多い地区は、別の地区のことがある）。 */
+type LeaderOf = 'trips' | 'over75' | 'decline' | 'future' | 'flood' | 'people'
+
+/** 「いちばん」のすぐ前の言葉 → 何のいちばんか（上から順に見る）。 */
+const LEADER_WORDS: readonly (readonly [RegExp, LeaderOf])[] = [
+  [/本数|便数/, 'trips'],
+  [/75 ?歳|高齢/, 'over75'],
+  [/減る|減り|減少/, 'decline'],
+  [/20[345]\d ?年|推計/, 'future'],
+  [/洪水|浸水/, 'flood'],
+  [/人(?:の|が|口)/, 'people'],
+]
+
+/** 「いちばん」の地区と、どういちばんか（多・高…）と、何のいちばんか（言っていなければ、どちらも null）。 */
+type Leader = {
+  readonly nameJa: string
+  readonly how: string | null
+  readonly of: LeaderOf | null
+}
 
 /**
  * 文が「いちばん」と言っている地区：同じ節の、言葉の前の地区（「中浜がいちばん多く、次が…」）。無ければ、あとにはじめて出てくる地区
@@ -156,8 +173,9 @@ function leaderSaid(sentence: string, facts: readonly FactLine[]): Leader | null
   const before = districts.findLast(({ start }) => start >= clauseStart && start < top.index)
   const said = before ?? districts.find(({ start }) => start > top.index)
   if (said === undefined) return null
-  const ofTrips = /本数|便数/.test(sentence.slice(clauseStart, top.index))
-  return { nameJa: said.nameJa, how: top.groups?.how ?? null, ofTrips }
+  const words = sentence.slice(clauseStart, top.index)
+  const of = LEADER_WORDS.find(([pattern]) => pattern.test(words))?.[1] ?? null
+  return { nameJa: said.nameJa, how: top.groups?.how ?? null, of }
 }
 
 /** 値の行が「いちばん」と言っている地区。 */
@@ -167,18 +185,23 @@ function leadersIn(facts: readonly FactLine[]): Leader[] {
     .flatMap((sentence) => leaderSaid(sentence, facts) ?? [])
 }
 
+/** 何のいちばんかが合うか。値の行が言っていなければ人の数。答えが言っていなければ、本数のほかなら、どれでもよい。 */
+function isSameLead(said: Leader, { of }: Leader): boolean {
+  const known = of ?? 'people'
+  return said.of === null ? known !== 'trips' : said.of === known
+}
+
 function leaderViolations(
   sentence: string,
   facts: readonly FactLine[],
   leaders: readonly Leader[],
 ): Violation[] {
   const said = leaderSaid(sentence, facts)
-  const known = leaders.some(
-    ({ nameJa, how, ofTrips }) =>
-      nameJa === said?.nameJa &&
-      (said.how === null || (how === said.how && ofTrips === said.ofTrips)),
-  )
-  return said === null || known
+  if (said === null) return []
+  const isKnown = leaders
+    .filter(({ nameJa }) => nameJa === said.nameJa)
+    .some((each) => said.how === null || (each.how === said.how && isSameLead(said, each)))
+  return isKnown
     ? []
     : [{ kind: 'leader', detail: `いちばん${said.how ?? ''}…を「${said.nameJa}」` }]
 }

@@ -51,6 +51,11 @@ describe('数え方の言い違い', () => {
     'We measure from the center of each 250 m cell: a station within 1 km, a bus stop within 500 m.',
   ])('「%s」は止めない', (answer) => expect(details(answer)).toEqual([]))
 
+  it('決まった答えは、距離を言う文の中で、直線で測ったと言う（ほかの文が落ちても、残るように）', () => {
+    const [distance] = METHOD_ANSWER_JA.filter((text) => text.includes('500m 以内'))
+    expect(distance).toMatch(/^直線で測って、駅が 1km より遠く、500m 以内に/)
+  })
+
   it('AI に渡す説明と、決まった答えは、どれも止めない', () => {
     const given = knowledgeFacts(nationOf(overviewRow())).map(({ textJa }) => textJa)
     for (const text of [...given, ...METHOD_ANSWER_JA]) expect(details(text), text).toEqual([])

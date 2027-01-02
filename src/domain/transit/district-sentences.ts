@@ -126,6 +126,8 @@ const LEADERS: Readonly<
   people: (top) => topDistrictJa(top, livingJa(top)),
   fewPeople: (top) => `人がいちばん少ない地区は、${top.nameJa}の ${livingJa(top)}です。`,
   over75: over75LeaderJa,
+  over75People: (top) =>
+    `75 歳以上の人がいちばん多い地区は、${top.nameJa}の ${top.over75.peopleJa}（${top.over75.shareJa}・住んでいる人は ${livingJa(top)}）です。`,
   trips: (top, all) => tripsLeaderJa('少ない', top, all),
   mostTrips: (top, all) => tripsLeaderJa('多い', top, all),
   future: (top) =>
@@ -215,8 +217,7 @@ function noMatchSentences(row: TransitMunicipalityRow, facts: ListFacts): string
   if (districts !== undefined || line !== undefined) return missingSentences(row, facts)
   return [
     `${row.label}では、条件（${facts.conditionsJa ?? ''}）に合う地区は見つかりませんでした。`,
-    ...unknownSentences(facts),
-    ...floodSentences(facts),
+    ...caveatSentences(facts),
   ]
 }
 
@@ -226,10 +227,15 @@ function asksFlood({ query, order }: ListFacts): boolean {
 }
 
 /** 洪水を聞かれたときの断り（ほかの災害は数えていない・見つからないことは、安全という意味ではない）。 */
+export const FLOOD_NOTE_JA =
+  '数えたのは洪水だけです。津波・高潮・土砂災害はふくまず、安全という意味ではありません。'
 function floodSentences(facts: ListFacts): string[] {
-  return asksFlood(facts)
-    ? ['数えたのは洪水だけです。津波・高潮・土砂災害はふくまず、安全という意味ではありません。']
-    : []
+  return asksFlood(facts) ? [FLOOD_NOTE_JA] : []
+}
+
+/** 短く言い直すときも落とせない断り（何を数えたか・洪水のほかの災害のこと）。 */
+export function caveatSentences(facts: ListFacts): string[] {
+  return [...scopeSentences(facts), ...floodSentences(facts)]
 }
 
 /** 洪水を聞かれたときの、想定区域の中に住む人。 */
@@ -317,8 +323,7 @@ export function listSentences(row: TransitMunicipalityRow, facts: ListFacts): st
     ...shownSentences(facts),
     ...floodPeopleSentences(facts),
     ...leaderSentences(facts),
-    ...scopeSentences(facts),
-    ...floodSentences(facts),
+    ...caveatSentences(facts),
   ]
 }
 

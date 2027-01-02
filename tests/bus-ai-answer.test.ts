@@ -397,7 +397,7 @@ describe('続けて聞ける候補', () => {
 
 describe('AI の入力の読み方', () => {
   const queryOf = (over: Partial<Parameters<typeof askOf>[0]>) =>
-    askOf({ show: 'districts', ...over }).query
+    askOf({ show: 'districts', ...over }, '中浜と全州は？').ask.query
 
   it('名前ではない言葉（全部・バス・空）は、言われていないのと同じ', () => {
     expect(queryOf({ districts: ['全部'], line: 'バス' })).toMatchObject({
@@ -424,7 +424,7 @@ describe('AI の入力の読み方', () => {
 
 describe('サーバの文で終わりにするか', () => {
   const answer = (final: BusAnswer['final']): BusAnswer => ({
-    ...{ sentencesJa: [], english: '', facts: [], final },
+    ...{ sentencesJa: [], notesJa: [], guideJa: null, english: '', facts: [], final },
     effect: { kind: 'bus', code: null, districtJa: null, panel: null, suggestionsJa: [] },
   })
 

@@ -5,7 +5,12 @@
  */
 
 import { type BusDistrictsPanel } from '@/shared/protocol'
-import { type DistrictQuery, type ListedDistrict, type TransitDistrictList } from '@/shared/transit'
+import {
+  type DistrictOrder,
+  type DistrictQuery,
+  type ListedDistrict,
+  type TransitDistrictList,
+} from '@/shared/transit'
 import { districtQueryString } from '@/shared/transit-query'
 import { CHOICE_JA, listCountJa, partlyJa } from './district-sentences'
 import { shortLineNameJa } from './lines'
@@ -13,12 +18,17 @@ import { shortLineNameJa } from './lines'
 /** 会話の中の表に載せる地区の数の上限（いちばん多いまちは 416 地区）。 */
 export const PANEL_ROWS_MAX = 60
 
-function rowOf(district: ListedDistrict): BusDistrictsPanel['rows'][number] {
-  const { nameJa, people, over75, areaKm2, lines, weekdayTripsJa, reasonJa, lon, lat } = district
+/** 75 歳以上の欄：ふつうは割合だけ。人数の多い順で頼まれたら、人数も（並んだわけが分かるように）。 */
+function over75Ja({ over75 }: ListedDistrict, order: DistrictOrder): string {
+  return order === 'over75People' ? `${over75.peopleJa}（${over75.shareJa}）` : over75.shareJa
+}
+
+function rowOf(district: ListedDistrict, order: DistrictOrder): BusDistrictsPanel['rows'][number] {
+  const { nameJa, people, areaKm2, lines, weekdayTripsJa, reasonJa, lon, lat } = district
   const { wholePeople } = district
   return {
     ...{ nameJa, people, areaKm2, weekdayTripsJa, reasonJa, lon, lat },
-    over75Ja: over75.shareJa,
+    over75Ja: over75Ja(district, order),
     linesJa: lines.map((line) => shortLineNameJa(line.nameJa)),
     ...{ wholePeople, partlyJa: partlyJa(district) },
   }
@@ -30,7 +40,7 @@ export function districtsPanel(
   query: DistrictQuery,
   draft: boolean,
 ): BusDistrictsPanel {
-  const { code, nameJa, conditionsJa, orderJa, total, notListedJa, districts } = list
+  const { code, nameJa, conditionsJa, order, orderJa, total, notListedJa, districts } = list
   return {
     type: 'busDistricts',
     title: draft ? `${nameJa}：候補の一覧（下書き）` : `${nameJa}：バスが 1 路線だけの地区`,
@@ -38,7 +48,7 @@ export function districtsPanel(
     ...{ code, nameJa, conditionsJa, orderJa, total },
     countJa: listCountJa(list),
     listed: districts.length,
-    rows: districts.slice(0, PANEL_ROWS_MAX).map(rowOf),
+    rows: districts.slice(0, PANEL_ROWS_MAX).map((each) => rowOf(each, order)),
     notesJa: [...(notListedJa === null ? [] : [notListedJa]), ...(draft ? [CHOICE_JA] : [])],
     queryString: districtQueryString(query),
     size: 'compact',

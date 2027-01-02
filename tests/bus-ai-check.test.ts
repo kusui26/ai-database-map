@@ -289,10 +289,26 @@ describe('書き方', () => {
       townDistrict({ district: `東${index + 1}番町`, people: 100 + index }),
     )
     const list = districtListOf(townRow({ districts }))
-    const facts = [...generalFacts(list.summaryJa), ...districtFacts(list.districts)]
+    const listed = [...generalFacts(list.summaryJa), ...districtFacts(list.districts)]
+    const facts = withNames(namesOfTown({ districts: list.districts, lines: [] }), listed)
     const names = list.districts.map(({ nameJa, people }) => `${nameJa} ${people} 人`)
     expect(kinds(`${names.join('、')}です。`, { facts })).toEqual(['long'])
     expect(violations(`${names.slice(0, 3).join('、')}です。`, { facts })).toEqual([])
+    // 数を渡していない地区の名前だけを並べても、並べすぎ
+    const only = withNames(
+      namesOfTown({ districts: list.districts, lines: [] }),
+      generalFacts(['']),
+    )
+    const bare = list.districts.map(({ nameJa }) => `「${nameJa}」`)
+    expect(kinds(`${bare.join('、')}が入っています。`, { facts: only })).toEqual(['long'])
+  })
+
+  it('路線の名前の中の地名は、地区を並べたとみない', () => {
+    const places = ['吉野', '愛牛', '豊北', '養老', '朝日', '静内', '十勝太']
+    const line = { operatorJa: '浦幌町', nameJa: `うらバス郊外部（${places.join('・')}）` }
+    const names = namesOfTown({ districts: places.map((nameJa) => ({ nameJa })), lines: [line] })
+    const facts = withNames(names, generalFacts(['']))
+    expect(kinds(`来るのは、浦幌町「${line.nameJa}」だけです。`, { facts })).toEqual([])
   })
 
   it.each([

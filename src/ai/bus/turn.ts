@@ -14,21 +14,25 @@ import { type ModelMessage } from 'ai'
 import { municipalityRows } from '@/domain/transit/search'
 import { namedPlaceIn, placeNamesIn } from '@/domain/transit/place'
 import { type AnswerOrigin } from '@/shared/answer-origin'
+import { type BusEffect } from '../types'
 import { logFailures, logToolFailures } from '../chat-log'
 import { type ChatWriter, writeAnswer, writeMap } from '../chat-parts'
 import { isChatConfigured } from '../client'
-import { type BusAnswer, type BusAsker, isSettledBy } from './answer'
+import { type BusAnswer, type BusAsker, generalFollowUps, isSettledBy } from './answer'
+import { conversationText } from './asked-names'
 import { checkAnswer } from './check'
+import { completedAnswer, extrasOf } from './complete'
 import { type BusContext, busContext, type BusSpot } from './context'
 import { type FactLine } from './facts'
 import { fallbackAnswer } from './fallback'
-import { ABOUT_DETAIL, hintsFor, namesDetail, WRITING } from './hints'
+import { ABOUT_DETAIL, ABOUT_DISTRICTS, hintsFor, namesDetail, WRITING } from './hints'
 import { stationsIn } from './named-stations'
 import { presetAnswer } from './presets'
 import { busSystemPrompt } from './prompt'
 import { rewriteRequest, speak, type SpeakInput, type Spoken } from './speak'
 import { createBusTools } from './tools'
 import { type Hints } from './topics'
+import { PICK_NAMES_JA } from './unlisted'
 import { type AnswerLanguage, type Violation } from './violation'
 
 export type BusTurn = {
@@ -142,10 +146,10 @@ async function modeOf({ turn, context }: Scene, hints: Hints): Promise<SpeakInpu
   const named = namedPlaceIn(question, await municipalityRows())
   if (named !== null && town?.nameJa.endsWith(named) !== true) return 'lookUp'
   if ((WRITING.test(question) && town !== null) || hints.isWhole) return 'write'
-  // 名前の出てくる駅の値は、もう渡してある
-  if (context.stations.length > 0) return 'auto'
+  // 名前の出てくる駅の値は、もう渡してある（「橋本駅から離れた住宅地」は、まちの地区のこと）
+  if (context.stations.length > 0 && !ABOUT_DISTRICTS.test(question)) return 'auto'
   const detailed =
-    [ABOUT_DETAIL, ABOUT_FUTURE].some((words) => words.test(question)) ||
+    [ABOUT_DETAIL, ABOUT_DISTRICTS, ABOUT_FUTURE].some((words) => words.test(question)) ||
     namesDetail(question, townNames)
   return town !== null && detailed ? 'lookUp' : 'auto'
 }
@@ -184,8 +188,12 @@ function shownTo(question: string, context: BusContext): BusContext {
 }
 
 /** この回の道具。作った答えは `answers` に足し、表は、できたところで画面に出す。 */
-function toolsFor({ writer, asker, language }: Scene, answers: BusAnswer[]): SpeakInput['tools'] {
-  return createBusTools(asker, language, (answer) => {
+function toolsFor(
+  { writer, turn, asker, language }: Scene,
+  answers: BusAnswer[],
+): SpeakInput['tools'] {
+  const conversation = conversationText(turn.messages)
+  return createBusTools({ asker, language, conversation }, (answer) => {
     if (answers.some((each) => isSameAnswer(each, answer))) return
     answers.push(answer)
     writeMap(writer, effectsOf(answers), '')
@@ -210,6 +218,7 @@ async function speakInputOf(scene: Scene, answers: BusAnswer[]): Promise<SpeakIn
       !WRITING.test(turn.question) &&
       !isUnasked(turn.question, answers) &&
       isSettledBy(answers, places),
+    needsNames: () => answers.at(-1)?.guideJa === PICK_NAMES_JA,
     show: (chunk) => writer.write(chunk),
   }
 }
@@ -242,15 +251,17 @@ async function checkedAnswer(
       ...{ answer, question: turn.question, facts, language, hasPanel },
       hereJa: turn.spot?.nameJa,
     })
+  const byAi = (text: string, how: Settled['how'], found: readonly Violation[]): Settled => ({
+    ...{ origin: 'ai', answers, how, violations: found },
+    text: completedAnswer(text, extrasOf({ answers, context, language })),
+  })
   const violations = check(spoken.text)
-  if (violations.length === 0) {
-    return { text: spoken.text, origin: 'ai', answers, how: 'ai', violations }
-  }
+  if (violations.length === 0) return byAi(spoken.text, 'ai', [])
   const messages = [...turn.messages, ...spoken.exchange, rewriteRequest(violations, language)]
   const again = await speak({ ...input, mode: 'write', messages })
   record(scene, again)
   return check(again.text).length === 0
-    ? { text: again.text, origin: 'ai', answers, how: 'rewritten', violations }
+    ? byAi(again.text, 'rewritten', violations)
     : fromServer('replaced', await serverAnswers(scene, answers, false), scene, violations)
 }
 
@@ -276,18 +287,26 @@ function logTurn({ startedAt }: Scene, { how, answers, violations }: Settled): v
   console.info(`[api/chat] bus ${how} ${Date.now() - startedAt}ms answers=${answers.length}${tail}`)
 }
 
+/** 答えと一緒に画面へ送るもの。道具を使わずに答えた回も、続けて聞けることは出す（「分かりません」で行き止まりにしない）。 */
+async function effectsFor({ asker }: Scene, { answers }: Settled): Promise<BusEffect[]> {
+  if (answers.length > 0) return effectsOf(answers)
+  const suggestionsJa = await generalFollowUps(null, asker).catch(() => [])
+  return [{ kind: 'bus', code: null, districtJa: null, panel: null, suggestionsJa }]
+}
+
 /** バスの質問に答えて、画面へ送る。元のデータを読めなければ投げる（呼び手が、読めなかったと知らせる）。 */
 export async function runBusTurn(
   writer: ChatWriter,
   turn: BusTurn,
   startedAt: number,
 ): Promise<void> {
-  const context = await busContext(turn.openCode, turn.spot, await stationsIn(turn.question))
+  const stations = await stationsIn(turn.question, turn.openCode)
+  const context = await busContext(turn.openCode, turn.spot, stations)
   const asker = { openCode: context.openCode, onBusScreen: turn.onBusScreen }
   const language = languageOf(turn.question)
   const scene: Scene = { writer, turn, context, asker, language, startedAt }
   const settled = await answered(scene)
-  writeMap(writer, effectsOf(settled.answers), settled.text)
+  writeMap(writer, await effectsFor(scene, settled), settled.text)
   writeAnswer(writer, settled.text, settled.origin)
   writer.write({ type: 'finish' })
   logTurn(scene, settled)

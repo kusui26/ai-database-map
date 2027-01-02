@@ -24,7 +24,7 @@ import { BUS_DATA_FAILURE_JA } from '@/shared/chat-errors'
 import { type MapResponse, mapResponseSchema } from '@/shared/protocol'
 import { answerSuggestionsSchema } from '@/shared/suggestions'
 import { AREA_STATIONS } from './fixtures/area-catalog'
-import { overviewRow, pointRow, townRow } from './fixtures/transit'
+import { overviewRow, pointRow, townDistrict, townRow } from './fixtures/transit'
 
 const current: { model: MockLanguageModelV3 | null; configured: boolean } = {
   model: null,
@@ -52,6 +52,7 @@ const queries = vi.hoisted(() => ({
   stationByGrp: vi.fn(),
   nearestStations: vi.fn(),
   searchStations: vi.fn(),
+  searchTowns: vi.fn(),
 }))
 vi.mock('@/db/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/db/queries')>()
@@ -237,6 +238,7 @@ beforeEach(() => {
   queries.stationByGrp.mockResolvedValue(null)
   queries.nearestStations.mockResolvedValue([])
   queries.searchStations.mockResolvedValue([])
+  queries.searchTowns.mockResolvedValue([])
   vi.spyOn(console, 'info').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -452,7 +454,9 @@ describe('AI が答える質問', () => {
     useModel(looksUp({ show: 'districts', districts: ['八千代座'] }), says(LIST_TEXT))
     await ask('八千代座の周りはバス多い方？')
     expect(received().toolChoice).toBe('required')
-    queries.searchStations.mockResolvedValue([{ stationName: '横浜', lon: 139.62, lat: 35.46 }])
+    queries.searchStations.mockResolvedValue([
+      { stationName: '横浜', prefecture: '神奈川県', lon: 139.62, lat: 35.46 },
+    ])
     transit.transitPoint.mockResolvedValueOnce(pointRow())
     useModel(says('横浜駅には、日曜もバスが来る路線があります。'))
     await ask('横浜駅から出る循環線のバスはある？')
@@ -460,7 +464,9 @@ describe('AI が答える質問', () => {
   })
 
   it('駅の名前で聞かれたら、その駅の値を渡し、まち全体の手本は付けない', async () => {
-    queries.searchStations.mockResolvedValue([{ stationName: '横浜', lon: 139.62, lat: 35.46 }])
+    queries.searchStations.mockResolvedValue([
+      { stationName: '横浜', prefecture: '神奈川県', lon: 139.62, lat: 35.46 },
+    ])
     transit.transitPoint.mockResolvedValueOnce(pointRow())
     useModel(says('横浜駅には、日曜もバスが来る路線があります。'))
     await ask('横浜駅のバスは日曜も来る？')
@@ -485,7 +491,7 @@ describe('AI が答える質問', () => {
   it('「分かりません」だけの答えは、書き直させる', async () => {
     const better = 'バスの色は、このデータには入っていません。'
     const model = useModel(says('このデータでは分かりません。'), says(better))
-    expect((await ask('バスは何色？')).text).toBe(better)
+    expect((await ask('バスは何色？')).text).toMatch(new RegExp(`^${better}\n`))
     expect(model.doStreamCalls).toHaveLength(2)
     expect(JSON.stringify(received(1).messages.at(-1))).toContain('「分かりません」だけの答えです')
   })
@@ -579,6 +585,213 @@ describe('AI が答える質問', () => {
     useModel(says('土佐清水市では、1,303 人が、バスが 1 路線だけの場所に住んでいます。'))
     await talk([huge('user'), huge('assistant'), { role: 'user', text: '何人だっけ？' }])
     expect(JSON.stringify(received().messages).length).toBeLessThan(3_000)
+  })
+})
+
+describe('AI が言わなかったことを、サーバが足す', () => {
+  const untimed = { weekday: null, saturday: null, sunday: null }
+
+  it('本数の分からない地区が入っていないことを、AI が落としても言う。言っていれば、2 度は言わない', async () => {
+    const districts = [townDistrict({ weekday: 3 }), townDistrict({ district: '松尾', ...untimed })]
+    transit.transitMunicipality.mockResolvedValue(townRow({ districts }))
+    const caveat = '本数の分からない地区が 1 か所あり、この中には入っていません'
+    const short = '平日の本数が片道 5 本以下の地区に住む人は、合わせて 369 人です。'
+    useModel(looksUp({ show: 'districts', maxTrips: 5 }), says(short))
+    const { text, origin } = await ask('平日5本以下の地区の合計は？')
+    expect(text).toMatch(new RegExp(`^${short}\n${caveat}`))
+    expect(origin).toBe('ai')
+    useModel(looksUp({ show: 'districts', maxTrips: 5 }), says(`${short}${caveat}。`))
+    expect((await ask('平日5本以下の地区の合計は？')).text).toBe(`${short}${caveat}。`)
+  })
+
+  it('1 路線だけの場所が無いまちでは、わけも言う（調べても、調べなくても）', async () => {
+    transit.transitMunicipality.mockResolvedValue(
+      townRow({ zero: 'served', districts: [], oneTimed: 0 }),
+    )
+    const none = '土佐清水市では、バスが 1 路線だけの場所は見つかりませんでした。'
+    const why = /住む人の \d+% は、駅か、2 路線以上のバスまで歩けます。$/
+    useModel(says(none))
+    expect((await ask('ここはどう？')).text).toMatch(why)
+    useModel(looksUp({ show: 'districts', districts: ['三国'] }), says(none))
+    expect((await ask('三国のほうはどう？')).text).toMatch(why)
+  })
+
+  it('洪水の数を言ったら、安全という意味ではないと添える（英語でも）', async () => {
+    useModel(says('洪水の浸水想定区域に住む人は、バスが 1 路線だけの場所のうち 101 人です。'))
+    expect((await ask('洪水は？')).text).toContain('安全という意味ではありません。')
+    const english =
+      'Of the people in places with only one bus line, 101 live in an assumed flood area.'
+    useModel(says(english))
+    expect((await ask('How about floods?')).text).toContain('it does not mean that a place is safe')
+  })
+
+  it('「分かりません」だけなら、代わりに分かることを足す。続けて聞けることは、いつも出す', async () => {
+    const unknown = 'バスの色や大きさは、このデータでは分かりません。'
+    useModel(says(unknown))
+    const inTown = await ask('バスは何色？')
+    expect(inTown.text).toBe(
+      `${unknown}\n分かるのは住んでいる人の数で、土佐清水市では、駅まで 1km より遠く、歩いて行けるバスが 1 路線だけの場所に 1,303 人が住んでいます（人口の 12%）。`,
+    )
+    expect(inTown.suggestions).toContain(busQuestionJa('districts'))
+    useModel(says(unknown))
+    const inJapan = await ask('バスは何色？', NATION)
+    expect(inJapan.text).toContain('分かるのは住んでいる人の数で、全国では、')
+    expect(inJapan.suggestions).toContain(busQuestionJa('nation'))
+    useModel(says('The color of the buses is not included in this data.'))
+    expect((await ask('What color are the buses?')).text).toContain('In 高知県土佐清水市, 1,303')
+  })
+
+  it('続けて聞けることを読めなくても、答えは出す', async () => {
+    const answer = '1 路線だけの場所に住む人のうち、75 歳以上は 400 人です。'
+    useModel(says(answer))
+    transit.transitMunicipality.mockResolvedValueOnce(townRow())
+    transit.transitMunicipality.mockRejectedValue(new DbError('つながらない'))
+    const { text, suggestions } = await ask('お年寄りは？')
+    expect(text).toBe(answer)
+    expect(suggestions).toEqual([])
+  })
+})
+
+describe('AI が選んだ名前', () => {
+  const again = (districts: readonly string[]) => looksUp({ show: 'districts', districts })
+
+  it('質問に無い地区の名前を足しても、使わない（「アウトレット」に、覚えている近くの町を足した）', async () => {
+    useModel(again(['アウトレット', '中浜']), says('「アウトレット」は、一覧に見つかりません。'))
+    const { text, map } = await ask('アウトレットのあたりに住む人いる？')
+    expect(text).toContain('建物や施設のまわりのことは、ふだんの地図でその場所を押してから')
+    expect(text).not.toContain('中浜')
+    expect(map?.panels).toEqual([])
+    // 施設の名前なので、地区の名前の一覧は見せない・調べ直させない
+    expect(JSON.stringify(received(1).messages)).not.toContain('地区の名前（のはじめ）の全部')
+    expect(received(1).toolChoice).toBe('auto')
+  })
+
+  it('地域の呼び名なら、本当の名前の一覧から選ばせて、もう 1 度だけ調べさせ、何で調べたかを書く', async () => {
+    const answer = '中浜では、バスが 1 路線だけの場所に 369 人が住んでいます。'
+    const model = useModel(again(['足摺半島']), again(['中浜']), says(answer))
+    const { text, map } = await ask('足摺半島は入ってる？')
+    expect(model.doStreamCalls).toHaveLength(3)
+    expect(JSON.stringify(received(1).messages)).toContain(
+      'この一覧にある地区の名前（のはじめ）の全部：グリーンハイツ・中浜・松尾',
+    )
+    expect(received(1).toolChoice).toBe('required')
+    expect(received(2).toolChoice).toBe('auto')
+    expect(text).toBe(
+      `${answer}\n地区は、「中浜」という名前で調べました（質問の言葉とは違う名前です）。`,
+    )
+    expect(map?.panels).toHaveLength(1)
+  })
+
+  it('本当にある町の名前（駅の近くなどで、一覧に無い町）なら、その町のまん中あたりの値で答える', async () => {
+    const row = {
+      code: '392090001001',
+      prefName: '高知県',
+      muniCode: '39209',
+      muniName: '土佐清水市',
+    }
+    queries.searchTowns.mockResolvedValue([{ ...row, name: '本通一丁目', lon: 132.9, lat: 32.8 }])
+    transit.transitPoint.mockResolvedValue(
+      pointRow({ cell: { kind: 'many', lines: 3, booked: false, inhabited: true } }),
+    )
+    const answer = '本通一丁目は、駅は遠く、歩いて行けるバスは 3 路線です。'
+    const model = useModel(again(['本通']), says(answer))
+    const { text, map } = await ask('本通は？')
+    expect(text).toBe(
+      `${answer}\n町のまん中あたりで見た答えなので、町の中の場所によっては違うことがあります。`,
+    )
+    expect(map?.panels).toEqual([])
+    // ほかの地区を選ばせない
+    expect(model.doStreamCalls).toHaveLength(2)
+    expect(received(1).toolChoice).toBe('auto')
+    const seen = JSON.stringify(received(1).messages)
+    expect(seen).toContain('「本通」は、バスが 1 路線だけの地区の一覧にはありません。')
+    expect(seen).toContain('本通一丁目のまん中あたりでは、駅は遠く')
+    expect(seen).not.toContain('地区の名前（のはじめ）の全部')
+    // 候補を頼まれても、無い町の候補は作らずに、その町の様子を言う
+    useModel(looksUp({ show: 'draft', districts: ['本通'] }))
+    expect((await ask('本通の候補を作って')).text).toContain('場所によっては違うことがあります')
+  })
+
+  it('一覧にある地区と、無い町を一緒に聞かれたら、両方を答える（無いほうを、黙って落とした）', async () => {
+    const row = {
+      code: '392090001001',
+      prefName: '高知県',
+      muniCode: '39209',
+      muniName: '土佐清水市',
+    }
+    queries.searchTowns.mockResolvedValue([{ ...row, name: '本通一丁目', lon: 132.9, lat: 32.8 }])
+    transit.transitPoint.mockResolvedValue(
+      pointRow({ cell: { kind: 'many', lines: 3, booked: false, inhabited: true } }),
+    )
+    const answer = '中浜は 369 人です。本通一丁目は、駅は遠く、歩いて行けるバスは 3 路線です。'
+    useModel(again(['中浜', '本通']), says(answer))
+    const { text, map } = await ask('中浜と本通を比べて')
+    expect(text).toContain(answer)
+    expect(map?.panels).toHaveLength(1)
+    // 探すのは、一覧に無い名前だけ
+    expect(queries.searchTowns).toHaveBeenCalledTimes(1)
+    const seen = JSON.stringify(received(1).messages)
+    expect(seen).toContain('中浜では、駅まで 1km より遠く')
+    expect(seen).toContain('「本通」は、バスが 1 路線だけの地区の一覧にはありません。')
+  })
+
+  it('町の名前を調べられなくても、答えは止めない', async () => {
+    queries.searchTowns.mockRejectedValue(new DbError('つながらない'))
+    useModel(
+      again(['本通']),
+      again(['本通']),
+      says('「本通」は、バスが 1 路線だけの地区の一覧に見つかりません。'),
+    )
+    expect((await ask('本通は？')).text).toContain('一覧に見つかりません')
+  })
+
+  it('調べ直しても見つからなければ、それ以上は調べさせない', async () => {
+    const answer = '「足摺半島」は、バスが 1 路線だけの地区の一覧に見つかりません。'
+    const model = useModel(again(['足摺半島']), again(['足摺半島']), says(answer))
+    expect((await ask('足摺半島は入ってる？')).text).toContain(answer)
+    expect(model.doStreamCalls).toHaveLength(3)
+    expect(received(2).toolChoice).toBe('auto')
+  })
+
+  it('同じ名前の駅がほかにもあれば、どこの駅のことかを書く。まちを開いていれば、近い駅に決まる', async () => {
+    const station = (prefecture: string, lon: number, lat: number) => ({
+      ...{ stationName: '橋本', prefecture, lon, lat },
+    })
+    queries.searchStations.mockResolvedValue([
+      station('神奈川県', 139.34, 35.59),
+      station('和歌山県', 135.61, 34.31),
+    ])
+    transit.transitPoint.mockResolvedValue(pointRow())
+    const answer = '平日に 1 路線が来ます。'
+    useModel(says(answer))
+    expect((await ask('橋本駅のバスは何路線？', {})).text).toBe(
+      `${answer}\n答えたのは、橋本駅（高知県土佐清水市）のことです。同じ名前の駅は、和歌山県にもあります。`,
+    )
+    expect(transit.transitPoint).toHaveBeenLastCalledWith(139.34, 35.59)
+    useModel(says(answer))
+    expect((await ask('橋本駅のバスは何路線？')).text).toBe(answer)
+    expect(transit.transitPoint).toHaveBeenLastCalledWith(135.61, 34.31)
+  })
+
+  it('駅の名前が出てきても、離れた住宅地や地区のことなら、まちの地区を調べさせる', async () => {
+    queries.searchStations.mockResolvedValue([
+      { stationName: '橋本', prefecture: '和歌山県', lon: 135.61, lat: 34.31 },
+    ])
+    transit.transitPoint.mockResolvedValue(pointRow())
+    useModel(looksUp({ show: 'districts' }), says(LIST_TEXT))
+    await ask('橋本駅からちょっと離れた住宅地、バス1本だけ？')
+    expect(received().toolChoice).toBe('required')
+  })
+
+  it('地区を挙げてと聞かれたら、調べさせる（表が出る）。「地区って何？」は、調べなくてよい', async () => {
+    for (const question of ['一番バスが少ない地区は？', '75歳以上の人数を地区で出して']) {
+      useModel(looksUp({ show: 'districts' }), says(LIST_TEXT))
+      await ask(question)
+      expect(received().toolChoice, question).toBe('required')
+    }
+    useModel(says(LIST_TEXT))
+    await ask('地区って何のこと？')
+    expect(received().toolChoice).toBe('auto')
   })
 })
 
@@ -680,7 +893,7 @@ describe('AI が止まっているとき', () => {
   })
 
   it('文が途中で切れたら、切れた文は出さずに、1 回だけ聞き直す。また切れたら、データの答え', async () => {
-    const whole = '乗り換えや行き方は、このデータには入っていません。'
+    const whole = '乗り換えや行き方は、このデータには入っていません。バス会社に確かめてください。'
     const model = useModel(cutOff('乗り換えや行き'), says(whole))
     expect(await ask('乗り換えは分かる？')).toMatchObject({ text: whole, origin: 'ai' })
     expect(model.doStreamCalls).toHaveLength(2)

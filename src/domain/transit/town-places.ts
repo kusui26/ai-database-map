@@ -1,0 +1,85 @@
+/**
+ * 1 路線だけの地区の一覧に無い、まちの中の町（2027-01-02・PR-4・`docs/transit_data.md` §12.3）。
+ *
+ * 「本通は？」と自分の町を聞いた人に、「一覧に見つかりません」だけでは、その町がどうなのかが伝わらない。本当にある町丁目なら、その**代表点**
+ * （住所の検索と同じもの）のマスで、駅の近くか・何路線来るかを答える。点 1 つで見るので、町の中の場所によっては違う——そう断る。
+ */
+
+import { searchTowns } from '@/db/queries'
+import { townKey } from '@/domain/towns/key'
+import { type TransitClassId, type TransitPoint } from '@/shared/transit'
+import { CLASS_PLACES_JA } from './one-line'
+import { loadTransitPoint } from './point'
+
+/** 町 1 つと、そのまん中あたりの値。 */
+export type TownPlace = { readonly nameJa: string; readonly point: TransitPoint }
+
+/** ある言葉で始まる名前の町。`total` は全部の数、`places` は、そのうち値を見たもの。 */
+export type TownPlaces = {
+  readonly askedJa: string
+  readonly total: number
+  readonly places: readonly TownPlace[]
+}
+
+/** 1 度に値を見る町の数の上限と、数える上限（`search_towns` が返す上限）。 */
+const PLACES_MAX = 12
+const TOTAL_MAX = 50
+
+/** まちの中の、その言葉で始まる名前の町（無ければ null）。1 字の言葉では探さない。 */
+export async function townPlacesNamed(code: string, askedJa: string): Promise<TownPlaces | null> {
+  const key = townKey(askedJa)
+  if (key.length < 2) return null
+  const search = { key, muniCodes: [code], prefCode: null, center: null, limit: TOTAL_MAX }
+  const rows = await searchTowns(search)
+  const places = await Promise.all(
+    rows.slice(0, PLACES_MAX).map(async ({ name, lon, lat }) => {
+      const point = await loadTransitPoint(lon, lat)
+      return point === null ? [] : [{ nameJa: name, point }]
+    }),
+  )
+  const found = places.flat()
+  return found.length === 0 ? null : { askedJa, total: rows.length, places: found }
+}
+
+/** 町 1 つの文（「本通一丁目のまん中あたりは、駅の近くです。歩いて行けるバス停には、平日に 5 路線が来ます。」）。 */
+function onePlaceJa({ nameJa, point }: TownPlace): string {
+  const particle = point.class.id === 'rail' ? 'は' : 'では'
+  return `${nameJa}のまん中あたり${particle}、${point.summaryJa.join('')}`
+}
+
+/** 分け方ごとの、町の数（多い順）。 */
+function classCountsJa(places: readonly TownPlace[]): string {
+  const counts = places.reduce<Map<TransitClassId, number>>(
+    (sums, { point }) => sums.set(point.class.id, (sums.get(point.class.id) ?? 0) + 1),
+    new Map(),
+  )
+  return [...counts]
+    .sort(([, a], [, b]) => b - a)
+    .map(([id, count]) => `${CLASS_PLACES_JA[id]}が ${count} か所`)
+    .join('・')
+}
+
+/** 歩いて行けるバス停に来る路線の数の幅（どこにも来なければ空）。 */
+function lineRangeJa(places: readonly TownPlace[]): string {
+  const counts = places.map(({ point }) => point.lineCount)
+  const [fewest, most] = [Math.min(...counts), Math.max(...counts)]
+  if (most === 0) return ''
+  const range = fewest === most ? `${most}` : `${fewest}〜${most}`
+  return `歩いて行けるバス停に来るのは、平日に ${range} 路線です。`
+}
+
+/** その町の文。 */
+export function townPlaceSentences({ askedJa, total, places }: TownPlaces): string[] {
+  const [first] = places
+  if (first === undefined) return []
+  if (total === 1) return [onePlaceJa(first)]
+  const seen = total > places.length ? `はじめの ${places.length} か所を、` : ''
+  const counted = total === TOTAL_MAX ? `${total} か所より多く` : `${total} か所`
+  return [
+    `名前が「${askedJa}」で始まる町は ${counted}あり、${seen}それぞれのまん中あたりで見ると、${classCountsJa(places)}です。${lineRangeJa(places)}`,
+  ]
+}
+
+/** 点 1 つで見たことの断り。 */
+export const TOWN_PLACE_NOTE_JA =
+  '町のまん中あたりで見た答えなので、町の中の場所によっては違うことがあります。'

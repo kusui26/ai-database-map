@@ -69,7 +69,7 @@ const ABOUT_TOWN = /地区|候補|一覧|20\d\d|まち|町/
 const PLACE_LINES_MAX = 6
 
 /** 場所 1 つの答え：分け方と路線の数、来る路線（本数の多いものから）。 */
-function placeSentences({ nameJa, facts }: BusPlace): string[] {
+export function placeSentences({ nameJa, facts }: BusPlace): string[] {
   const [firstJa = ''] = facts.map(({ textJa }) => textJa)
   const lines = facts.flatMap(({ subjectJa, textJa }) =>
     subjectJa === null ? [] : [textJa.split('：')[0] ?? subjectJa],

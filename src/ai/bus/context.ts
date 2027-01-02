@@ -16,8 +16,17 @@ import { type FactLine, namesOfTown, nationFacts, ofTown, pointFacts, withNames 
 import { knowledgeFacts } from './knowledge'
 import { type BusPlace } from './prompt'
 
-/** 地図で選んでいる駅か地点。 */
-export type BusSpot = { readonly nameJa: string; readonly lon: number; readonly lat: number }
+/** 地図で選んでいる駅か地点・質問に名前の出てくる駅。 */
+export type BusSpot = {
+  readonly nameJa: string
+  readonly lon: number
+  readonly lat: number
+  /** 同じ名前の駅がほかにもあり、質問からは決まらなかったとき、ほかの駅のある都道府県。 */
+  readonly othersJa?: readonly string[]
+}
+
+/** 場所 1 つの値と、同じ名前の駅のある、ほかの都道府県（無ければ空）。 */
+export type BusSpotPlace = BusPlace & { readonly othersJa: readonly string[] }
 
 export type BusContext = {
   readonly knowledge: readonly FactLine[]
@@ -26,7 +35,7 @@ export type BusContext = {
   readonly town: BusPlace | null
   readonly here: BusPlace | null
   /** 質問に名前の出てくる駅（「横浜駅と大宮駅、どっちが…」）。 */
-  readonly stations: readonly BusPlace[]
+  readonly stations: readonly BusSpotPlace[]
   /** `town` が、選んでいる場所のあるまちか。 */
   readonly isTownOfHere: boolean
   /** そのまちの地区と路線の名前（質問に出てきたら、調べさせる）。 */
@@ -79,19 +88,23 @@ async function townContext(code: string | null): Promise<TownContext> {
 /** 場所の値（まちの値や、ほかの駅の値と取り違えないように、どこの値かを付ける）と、その場所のあるまち。 */
 async function spotPlace(
   spot: BusSpot | null,
-): Promise<{ readonly place: BusPlace; readonly code: string | null } | null> {
+): Promise<{ readonly place: BusSpotPlace; readonly code: string | null } | null> {
   if (spot === null) return null
   const point = await loadTransitPoint(spot.lon, spot.lat)
   if (point === null) return null
   const where = point.place === null ? '' : `（${point.place.labelJa}）`
   return {
-    place: { nameJa: `${spot.nameJa}${where}`, facts: ofTown(spot.nameJa, pointFacts(point)) },
+    place: {
+      nameJa: `${spot.nameJa}${where}`,
+      facts: ofTown(spot.nameJa, pointFacts(point)),
+      othersJa: spot.othersJa ?? [],
+    },
     code: point.place?.code ?? null,
   }
 }
 
 /** 質問に名前の出てくる駅の値。読めない駅は、無いものとして答える。 */
-async function stationPlaces(stations: readonly BusSpot[]): Promise<BusPlace[]> {
+async function stationPlaces(stations: readonly BusSpot[]): Promise<BusSpotPlace[]> {
   const places = await Promise.all(stations.map((each) => spotPlace(each).catch(() => null)))
   return places.flatMap((found) => found?.place ?? [])
 }

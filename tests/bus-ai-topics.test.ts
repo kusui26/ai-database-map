@@ -47,7 +47,17 @@ describe('質問の言葉から、手本を選ぶ', () => {
     ['このバスって廃止されるの？', '廃止や減便の予定は、このデータでは分かりません。'],
     ['来年からバスが減るって本当？', '廃止や減便の予定は、このデータでは分かりません。'],
     ['病院までバスでいくら？', 'バス会社か市町村の案内で確かめてください。'],
-    ['最終バスは何時？', '土佐清水市のバスを走らせているのは、高知西南交通です。'],
+    ['運賃はいくら？', '土佐清水市のバスを走らせているのは、高知西南交通です。'],
+    ['最終バスは何時？', '「窪津線は何時まで？」のように、路線の名前で聞くと'],
+    ['バスの時刻表は見られますか', '1 便ずつの発車時刻は、このデータには入っていません。'],
+    ['大阪なのにこんなに空白があるの？', '国の「交通空白」とは考え方が違います。土佐清水市では、'],
+    ['なんでこんなに多いの？', 'そのうち 1,303 人の所は、歩いて行けるバスが 1 路線だけです。'],
+    ['1路線の人が多い理由は？', 'そうなったわけは、このデータでは分かりません。'],
+    ['ここのバスって島の外からも来てる？', '「窪津線はどこを通る？」のように、路線の名前で聞くと'],
+    ['隣の市まで行くバスはある？', '高速バスと空港の直行バスは、数えていません。'],
+    ['土佐くろしお鉄道の近くは人いますか', '鉄道の路線ごとの数は出していません。'],
+    ['ラーメン屋めぐりでバス使えそうな所？', 'お店や名所の場所と、そこへの行き方は'],
+    ['観光でバスを使いたい', '平日の本数がいちばん多いのは'],
     [
       '新幹線の駅があるのに、なんでこんなにオレンジなの',
       '駅のあるまちでも、駅から 1km より遠い所は',
@@ -110,10 +120,21 @@ describe('質問の言葉から、手本を選ぶ', () => {
     '人の多い地区はどこ？',
     'この市でいちばん人の多い地区は？',
     '車がないと大丈夫じゃない地区の一覧を作って',
+    '国の交通空白に入ってる地区はある？',
+    '交通空白とは？',
+    'ほかの町と比べて多い？',
+    '島田市の人は？',
   ])('「%s」には、手本を付けない', (question) => expect(hints(question).linesJa).toEqual([]))
 
   it('地区・路線・選んだ場所のことなら、まち全体の手本は付けない（調べて答える）', () => {
-    for (const question of ['日曜も来る？', '平日は何本？', '運賃はいくら？', '駅に来るバスは？']) {
+    const aboutTown = ['日曜も来る？', '平日は何本？', '運賃はいくら？', '駅に来るバスは？']
+    const added = [
+      '何時まで？',
+      'なんでこんなに少ない？',
+      '観光に使える？',
+      'こんなに空白があるの？',
+    ]
+    for (const question of [...aboutTown, ...added]) {
       expect(hints(question).linesJa, question).not.toEqual([])
       expect(hints(question, IN_TOWN, true).linesJa, question).toEqual([])
     }
@@ -132,7 +153,14 @@ describe('質問の言葉から、手本を選ぶ', () => {
   })
 
   it('全国の話では、まちの数を使わない。まちを条件で探す質問には、できないと言う', () => {
-    expect(text('なんでオレンジなの？', IN_JAPAN)).toContain('全国の地図では、')
+    // 全国の地図の色は、まちの地図と意味が違うので、はじめの行で言う
+    expect(hints('なんでオレンジなの？', IN_JAPAN).linesJa[0]).toMatch(/^全国の地図のオレンジは、/)
+    expect(hints('なんでオレンジなの？').linesJa[0]).toMatch(/^オレンジは、駅まで 1km より遠く/)
+    expect(text('なんでこんなに多いの？', IN_JAPAN)).toMatch(
+      /^全国では、駅まで 1km より遠い場所に住む人が約 /,
+    )
+    expect(text('空白はどのくらい？', IN_JAPAN)).toContain('全国では、駅まで 1km より遠く')
+    expect(text('バスの時刻表は見られますか', IN_JAPAN)).toContain('まちの名前と路線の名前を言うと')
     expect(text('日曜もバスは来る？', IN_JAPAN)).toContain('日曜に 1 本も来ない所に住む人は')
     expect(text('デマンドを入れるならどの地区から？', IN_JAPAN)).toBe('')
     expect(text('うちの近所のバスは？', IN_JAPAN)).toContain('市区町村と地区の名前を言うと、')
@@ -170,6 +198,79 @@ describe('まちの様子に合わせる', () => {
       '土佐清水市に、オレンジの場所はありません。',
     )
     expect(text('デマンドを入れるならどの地区から？', none)).toBe('')
+  })
+
+  it('1 路線だけの場所が無いまちでは、無いことと、そのわけを、1 つの行で渡す（分けると、わけを言わなかった）', () => {
+    const none = sceneOf({ zero: 'served', districts: [], oneTimed: 0 })
+    const why =
+      /^土佐清水市では、バスが 1 路線だけの場所は見つかりませんでした。住む人の .+歩けます。$/
+    for (const question of ['ここにも、バスが1路線だけの所はある？', '何人いるの？']) {
+      const { linesJa, isKnown } = hints(question, none)
+      expect(linesJa, question).toEqual([expect.stringMatching(why)])
+      expect(isKnown).toBe(true)
+      // 場所のあるまちでは、いつもの値の行から答える
+      expect(hints(question).linesJa, question).toEqual([])
+    }
+    expect(hints('なんで色がついていないの？', none).linesJa.at(-1)).toMatch(
+      /^土佐清水市に、オレンジの場所はありません。住む人の .+歩けます。$/,
+    )
+  })
+
+  it('データに無いことを聞かれたとき、代わりに分かることを、数まで 1 つの文で渡す', () => {
+    const riders = '毎日何人くらいがこのバスに乗っていますか'
+    const unknown = '^乗っている人の数は、このデータでは分かりません。'
+    const people = '人が住んでいます（人口の \\d+%）。$'
+    expect(hints(riders).linesJa).toEqual([
+      expect.stringMatching(
+        new RegExp(
+          `${unknown}分かるのは住んでいる人の数で、土佐清水市では、.+に [\\d,]+ ${people}`,
+        ),
+      ),
+    ])
+    expect(hints(riders, IN_JAPAN).linesJa).toEqual([
+      expect.stringMatching(
+        new RegExp(`${unknown}分かるのは住んでいる人の数で、全国では、.+万${people}`),
+      ),
+    ])
+    const none = sceneOf({ zero: 'served', districts: [], oneTimed: 0 })
+    expect(hints(riders, none).linesJa).toEqual([
+      expect.stringMatching(
+        new RegExp(`${unknown}土佐清水市では、バスが 1 路線だけの場所は見つかりませんでした。`),
+      ),
+    ])
+  })
+
+  it('「決められない」だけ・分け方の説明だけで終わらないように、数まで 1 つの行で渡す', () => {
+    expect(hints('車なしで暮らせる？').linesJa[0]).toMatch(
+      /^車なしで暮らせるかは、この数だけでは決められません。土佐清水市に住む人を、.+%です。$/,
+    )
+    expect(hints('車なしで暮らせる？', IN_JAPAN).linesJa).toEqual([
+      '車なしで暮らせるかは、この数だけでは決められません。',
+    ])
+    expect(hints('デマンド運行も入ってる？').linesJa).toEqual([
+      expect.stringMatching(/^予約制の交通（.+）。土佐清水市で、.+に住む人は [\d,]+ 人/),
+    ])
+  })
+
+  it('時刻表の無いまちでは、路線の名前で聞いても時間帯は分からないので、会社に聞くように言う', () => {
+    const timeless = { weekday: null, saturday: null, sunday: null }
+    const lines = [townLine({ ...timeless, source: 'national', days: null })]
+    const scene = sceneOf({ lines, districts: [townDistrict(timeless)], oneTimed: 0 })
+    expect(text('最終バスは何時？', scene)).toContain('バス会社か市町村の案内で確かめてください。')
+    expect(text('最終バスは何時？', scene)).toContain('走らせているのは、高知西南交通です。')
+    expect(text('最終バスは何時？', scene)).not.toContain('路線の名前で聞くと')
+    // 通るまちは、時刻表が無くても分かる
+    expect(text('島の外からも来てる？', scene)).toContain('「足摺線はどこを通る？」')
+  })
+
+  it('駅の無いまちでは、駅の近くの人を「0 人」ではなく、見つからないと言う', () => {
+    expect(text('鉄道の近くに住む人は？')).toMatch(
+      /^土佐清水市で、駅の近く（.+）に住む人は、見つかりません。/,
+    )
+    const rail = sceneOf({ byClass: { ...townRow().byClass, rail: 5_000, none: 0 } })
+    expect(text('鉄道の近くに住む人は？', rail)).toContain(
+      'に住む人は 5,000 人（人口の 46%）です。',
+    )
   })
 
   it('時刻表の無いまちでは、土曜や日曜に来るかどうかは分からないと言う', () => {
@@ -235,10 +336,11 @@ describe('まちの様子に合わせる', () => {
     expect(shareOf(people * 0.002)).toContain('土佐清水市では人口の 1% 未満です。')
   })
 
-  it('1 路線だけの場所が無いまちでは、「何人に 1 人」を、全国のことだけで答える', () => {
+  it('1 路線だけの場所が無いまちでは、「何人に 1 人」を全国のことで答え、このまちには無いと添える', () => {
     const none = sceneOf({ zero: 'served', districts: [], oneTimed: 0, oneByYear: years(0, 0) })
-    expect(text('何人に1人？', none)).not.toContain('土佐清水市')
+    expect(text('何人に1人？', none)).not.toContain('土佐清水市では人口の')
     expect(text('何人に1人？', none)).toContain('全国では人口の 9%')
+    expect(text('何人に1人？', none)).toContain('土佐清水市では、バスが 1 路線だけの場所は見つかり')
   })
 
   it('日曜に来ない所のことと、バス停の見つからない所のことを、混ぜない', () => {
@@ -344,6 +446,13 @@ describe('どのまちのことか', () => {
       '円グラフにして',
       '島は船だけ？',
       '昔と比べて？',
+      'なんでこんなに多いの？',
+      'こんなに空白があるの？',
+      '最終バスは何時？',
+      '島の外からも来てる？',
+      '鉄道の近くに人はいる？',
+      '観光に使える？',
+      '何人くらい乗ってる？',
     ]
     for (const code of ['39209', null]) {
       const context = await busContext(code, null)

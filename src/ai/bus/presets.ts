@@ -61,6 +61,7 @@ async function generalPreset(
   const sentencesJa = GENERAL_SENTENCES[id](nation)
   return {
     sentencesJa,
+    ...{ notesJa: [], guideJa: null },
     english: nationEn(nation),
     facts: generalFacts(sentencesJa),
     effect: {

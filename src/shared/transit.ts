@@ -367,13 +367,14 @@ export type TransitMunicipality = z.infer<typeof transitMunicipalitySchema>
 // --- まちの地区の一覧を、条件で絞る（GET /api/transit/municipalities/[code]/districts） ---------------
 
 /**
- * 並べ方：人の多い順と少ない順・75 歳以上の割合の高い順・平日の本数の少ない順と多い順・2050 年の人の多い順・2050 年までに減る人の多い順・
- * 洪水の想定区域の人の多い順。
+ * 並べ方：人の多い順と少ない順・75 歳以上の割合の高い順と人数の多い順・平日の本数の少ない順と多い順・2050 年の人の多い順・2050 年までに
+ * 減る人の多い順・洪水の想定区域の人の多い順。
  */
 export const districtOrderSchema = z.enum([
   'people',
   'fewPeople',
   'over75',
+  'over75People',
   'trips',
   'mostTrips',
   'future',
@@ -434,6 +435,8 @@ export const transitDistrictListSchema = z.object({
   shown: transitPeopleSchema.nullable(),
   /** 本数か日曜で絞ったとき、時刻表が見つからず、比べられずに外した地区の数。 */
   unknownTrips: z.number().int().min(0),
+  /** `summaryJa` の中の、短く言い直すときも落とせない断り（何を数えたか・洪水のほかの災害のこと）。無ければ空。 */
+  caveatsJa: z.array(z.string()),
   /** 下書きとして出すときの文（`summaryJa` は、地区を聞かれたときの文）。 */
   draftJa: z.array(z.string()),
   /** 2050 年を聞かれたときの文（条件に合う地区を合わせた推計。地区ごとの推計は 2050 年だけ）。 */

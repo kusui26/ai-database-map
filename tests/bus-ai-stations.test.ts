@@ -24,11 +24,17 @@ import { clearMunicipalityCache } from '@/domain/transit/search'
 import { overviewRow, pointLine, pointRow, townRow } from './fixtures/transit'
 
 const STATIONS = [
-  { stationName: '横浜', lon: 139.62, lat: 35.46 },
-  { stationName: '新横浜', lon: 139.61, lat: 35.5 },
-  { stationName: '大宮', lon: 139.62, lat: 35.9 },
-  { stationName: '御茶ノ水', lon: 139.76, lat: 35.69 },
-  { stationName: '新宿', lon: 139.7, lat: 35.69 },
+  { stationName: '横浜', prefecture: '神奈川県', lon: 139.62, lat: 35.46 },
+  { stationName: '新横浜', prefecture: '神奈川県', lon: 139.61, lat: 35.5 },
+  { stationName: '大宮', prefecture: '埼玉県', lon: 139.62, lat: 35.9 },
+  { stationName: '御茶ノ水', prefecture: '東京都', lon: 139.76, lat: 35.69 },
+  { stationName: '新宿', prefecture: '東京都', lon: 139.7, lat: 35.69 },
+  // 同じ名前の駅（検索では、乗る人の多い順）
+  { stationName: '橋本', prefecture: '神奈川県', lon: 139.34, lat: 35.59 },
+  { stationName: '橋本', prefecture: '和歌山県', lon: 135.61, lat: 34.31 },
+  { stationName: '橋本', prefecture: '京都府', lon: 135.68, lat: 34.89 },
+  { stationName: '福島', prefecture: '大阪府', lon: 135.48, lat: 34.69 },
+  { stationName: '福島', prefecture: '福島県', lon: 140.46, lat: 37.75 },
 ]
 
 beforeEach(() => {
@@ -45,7 +51,7 @@ beforeEach(() => {
 
 describe('質問に出てくる駅', () => {
   const names = async (question: string): Promise<readonly string[]> =>
-    (await stationsIn(question)).map(({ nameJa }) => nameJa)
+    (await stationsIn(question, null)).map(({ nameJa }) => nameJa)
 
   it('「◯◯駅」を、2 つまで読む。前に付いた言葉と、書き方の違いは外す', async () => {
     expect(await names('横浜駅と大宮駅どっちがバスの便いい？')).toEqual(['横浜駅', '大宮駅'])
@@ -72,6 +78,40 @@ describe('質問に出てくる駅', () => {
   })
 })
 
+describe('同じ名前の駅', () => {
+  const at = async (question: string, openCode: string | null = null) => {
+    const [spot] = await stationsIn(question, openCode)
+    const found = STATIONS.find(({ lon, lat }) => lon === spot?.lon && lat === spot.lat)
+    return { prefecture: found?.prefecture, othersJa: spot?.othersJa }
+  }
+
+  it('質問に都道府県があれば、その駅', async () => {
+    expect(await at('和歌山の橋本駅のバスは？')).toEqual({ prefecture: '和歌山県', othersJa: [] })
+    expect(await at('大阪の福島駅のバスは？')).toEqual({ prefecture: '大阪府', othersJa: [] })
+  })
+
+  it('まちを開いていれば、そのまちに近い駅（橋本市を開いて、神奈川県の橋本駅を答えた）', async () => {
+    // 高知県の土佐清水市から、いちばん近い橋本駅は和歌山県
+    expect(await at('橋本駅のバスは？', '39209')).toEqual({ prefecture: '和歌山県', othersJa: [] })
+    // 都道府県を言っていれば、そちらが先
+    expect((await at('神奈川の橋本駅のバスは？', '39209')).prefecture).toBe('神奈川県')
+  })
+
+  it('決め手が無ければ、ほかの駅のある都道府県も持つ。都道府県と同じ名前の駅は、その都道府県のもの', async () => {
+    expect(await at('橋本駅のバスは？')).toEqual({
+      prefecture: '神奈川県',
+      othersJa: ['和歌山県', '京都府'],
+    })
+    expect(await at('福島駅のバスは？')).toEqual({ prefecture: '福島県', othersJa: ['大阪府'] })
+    expect(await at('横浜駅のバスは？')).toEqual({ prefecture: '神奈川県', othersJa: [] })
+  })
+
+  it('開いているまちを読めなければ、決め手が無いものとして答える', async () => {
+    db.transitMunicipality.mockResolvedValue(null)
+    expect((await at('橋本駅のバスは？', '39209')).othersJa).toEqual(['和歌山県', '京都府'])
+  })
+})
+
 describe('駅から歩いて行けるバス停の値', () => {
   const pointOf = (count: number) =>
     pointRow({
@@ -84,7 +124,7 @@ describe('駅から歩いて行けるバス停の値', () => {
     db.transitPoint.mockImplementation(async (_lon: number, lat: number) =>
       lat > 35.6 ? pointOf(3) : pointOf(25),
     )
-    return busContext(null, null, await stationsIn('横浜駅と大宮駅どっちがバスの便いい？'))
+    return busContext(null, null, await stationsIn('横浜駅と大宮駅どっちがバスの便いい？', null))
   }
 
   it('駅ごとに、分けて渡す（路線は、本数の多いものから 20 まで）', async () => {

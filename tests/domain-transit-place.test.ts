@@ -301,6 +301,9 @@ describe('文の中の名前', () => {
     expect(namedPlaceIn('島田だと？', ROWS)).toBe('島田')
     expect(namedPlaceIn('島田さんの家の近くのバスは何本来ますか', ROWS)).toBeNull()
     expect(namedPlaceIn('日曜は？', ROWS)).toBeNull()
+    // 終わりの文だけが、名前だけの質問
+    expect(namedPlaceIn('県別にしたらどこが上位ですか。横浜は？', ROWS)).toBe('横浜')
+    expect(namedPlaceIn('ここは分かった。日曜は？', ROWS)).toBeNull()
     expect(namedPlaceIn('川根は？', ROWS)).toBeNull()
   })
 })

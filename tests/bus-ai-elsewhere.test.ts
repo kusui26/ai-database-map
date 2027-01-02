@@ -56,6 +56,29 @@ describe('一覧に無い町の値', () => {
     expect(found?.facts.some(({ textJa }) => textJa.includes('「205系統」：'))).toBe(false)
   })
 
+  it('いくつもの町でも、路線の名前の中の数字を、値と取り違えない', async () => {
+    queries.searchTowns.mockResolvedValue([town('本通一丁目'), town('本通二丁目')])
+    const cell = { kind: 'one' as const, lines: 1, booked: false, inhabited: true }
+    db.transitPoint.mockResolvedValue(
+      pointRow({ cell, lines: [pointLine({ id: 'a', name: '205系統' })] }),
+    )
+    const ask = { view: 'districts' as const, placeJa: null, year: null }
+    const { facts } = await answerBus(
+      { ...ask, query: { districts: ['本通'] } },
+      { openCode: '39209', onBusScreen: true },
+    )
+    const answer = '本通一丁目に来るのは、高知西南交通「205系統」だけです。'
+    expect(checkAnswer({ answer, question: '本通は？', facts, language: 'ja' })).toEqual([])
+  })
+
+  it('町の名前に無ければ、まちの中の駅の名前から探す（「浦和美園の近くは？」）', async () => {
+    queries.searchTowns.mockResolvedValue([])
+    const station = { stationName: '清水港', municipality: '土佐清水市', lon: 132.9, lat: 32.8 }
+    queries.searchStations.mockResolvedValue([station])
+    const found = await elsewhereOf(TOWN, { districts: ['清水港'] })
+    expect(found?.sentencesJa.at(-1)).toMatch(/^清水港駅のまわりでは、駅は遠く/)
+  })
+
   it('一覧にある名前・名前を言っていない質問では、探さない', async () => {
     expect(await elsewhereOf(TOWN, { districts: ['中浜'] })).toBeNull()
     expect(await elsewhereOf(TOWN, {})).toBeNull()

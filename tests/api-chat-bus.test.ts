@@ -740,6 +740,10 @@ describe('AI が選んだ名前', () => {
       ),
     )
     expect(text.endsWith(note)).toBe(true)
+    useModel(again(['本通']), says('「本通」という町は、あります。'))
+    const short = (await ask('本通は？')).text
+    expect(short).toContain('まん中あたりでは、駅は遠く、歩いて行けるバスは 3 路線です。')
+    expect(short.endsWith(note)).toBe(true)
     expect(map?.panels).toEqual([])
     // ほかの地区を選ばせない
     expect(model.doStreamCalls).toHaveLength(2)

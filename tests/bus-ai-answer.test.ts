@@ -680,7 +680,7 @@ describe('AI が止まっているとき', () => {
   })
 
   it('まちが分からなければ、AI を使わずに答えられる質問を勧める', async () => {
-    const answer = await fallbackAnswer('どのくらい不便なの？', NATION, true)
+    const answer = await fallbackAnswer('担当の人はだれ？', NATION, true)
     expect(textOf(answer)).toContain('AI を使わずにすぐ出せます')
     for (const chip of answer.effect.suggestionsJa) {
       expect(await knownPresetOf(chip, null), chip).not.toBeNull()

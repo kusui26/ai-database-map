@@ -328,13 +328,19 @@ export function noStopJa({ town }: TopicScene): readonly string[] {
   ]
 }
 
-/** 車なしで暮らせるか。 */
-export function carlessJa({ town }: TopicScene): readonly string[] {
-  const unsureJa = '車なしで暮らせるかは、この数だけでは決められません。'
-  return town === null
-    ? [unsureJa]
-    : [`${unsureJa}${sharesJa(town).join('')}`, ...leaderLineJa('mostTrips', town.districts)]
+/** よしあしを聞かれたとき（「車なしで暮らせるか」「バスが便利かどうか」）：決められないことと、どんな所に住む人が多いか。 */
+export function undecidedJa(aboutJa: string): (scene: TopicScene) => readonly string[] {
+  const unsureJa = `${aboutJa}は、この数だけでは決められません。`
+  return ({ town }) =>
+    town === null
+      ? [`${unsureJa}まちの名前を言うと、駅やバス停まで歩ける人の割合をお答えします。`]
+      : [`${unsureJa}${sharesJa(town).join('')}`, ...leaderLineJa('mostTrips', town.districts)]
 }
+
+/** 条件でまちを探すことは、できない。 */
+export const FIND_TOWNS_JA: readonly string[] = [
+  '人口や割合の条件で、まちを探したり、並べたりすることはできません。見たいまちの名前を言うと、そのまちの数をお答えします。',
+]
 
 /** 自分の家や地区のこと。どこかは分からないので、聞き方を言う。 */
 export function myPlaceJa({ town }: TopicScene): readonly string[] {

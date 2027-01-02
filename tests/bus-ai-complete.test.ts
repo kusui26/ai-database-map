@@ -54,6 +54,16 @@ describe('断りを、もう言っているか', () => {
     expect(isSaid(lead, '「本通」は、1 路線だけの地区の一覧にはありません。')).toBe(true)
   })
 
+  it('言い回しが近くても、断りの中の数を言っていなければ、言っているとみない', () => {
+    const center = '三根のまん中あたりでは、駅は遠く、歩いて行けるバスは 2 路線です。'
+    const listed =
+      '三根では、駅まで 1km より遠く、歩いて行けるバスが 1 路線だけの場所に 1,212 人が住んでいます。来るのは、場所によって、どれかだけです。'
+    expect(isSaid(center, listed)).toBe(false)
+    expect(isSaid(UNKNOWN_TRIPS_JA, '本数の分からない地区があり、この中には入っていません。')).toBe(
+      false,
+    )
+  })
+
   it('同じ言葉があるだけの、別のことは、言っているとみない', () => {
     expect(isSaid(UNKNOWN_TRIPS_JA, '平日の本数が片道 3 本以下の地区は 2 か所あります。')).toBe(
       false,

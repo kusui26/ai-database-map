@@ -44,14 +44,27 @@ function pairsOf(text: string): ReadonlySet<string> {
   return new Set([...letters].slice(0, -1).map((letter, index) => letter + letters[index + 1]))
 }
 
+/** 「1 路線だけ」「2 路線以上」は、分け方の名前（数を言ったのではない）。 */
+const CLASS_NAME = /\d ?路線(?:だけ|しか|以上)/g
+
+/** 文の中の数（単位と一緒に・分け方の名前の中の数は除く）。 */
+function valuesIn(text: string): readonly string[] {
+  return numbersIn(plainText(text).replace(CLASS_NAME, '')).map(
+    ({ value, unit }) => `${value} ${unit}`,
+  )
+}
+
 /** 断りの字の続きの、これだけが答えにあれば、もう言っている。 */
 const SAID_SHARE = 0.5
 
-/** その断りを、もう言っているか。 */
+/** その断りを、もう言っているか：言い回しが近く、断りの中の数も、どれも言っている。 */
 export function isSaid(note: string, text: string): boolean {
   const [pairs, said] = [pairsOf(note), pairsOf(text)]
   const shared = [...pairs].filter((each) => said.has(each)).length
-  return shared >= pairs.size * SAID_SHARE
+  const values = valuesIn(text)
+  return (
+    shared >= pairs.size * SAID_SHARE && valuesIn(note).every((value) => values.includes(value))
+  )
 }
 
 /** 「見つかりませんでした」と、1 路線だけの場所が無いことを言っている。 */
@@ -76,9 +89,6 @@ const VALUE_UNITS: ReadonlySet<NumberToken['unit']> = new Set([
   'km2',
   'bare',
 ])
-
-/** 「1 路線だけ」「2 路線以上」は、分け方の名前（数を言ったのではない）。 */
-const CLASS_NAME = /\d ?路線(?:だけ|しか|以上)/g
 
 /** だれかの数を言っているか。 */
 function saysValue(plain: string): boolean {

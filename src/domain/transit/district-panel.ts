@@ -34,13 +34,22 @@ function rowOf(district: ListedDistrict, order: DistrictOrder): BusDistrictsPane
   }
 }
 
+/** 表の下の断り。下書きの文は短いので、数えた範囲の断り（本数の分からない地区など）も、ここに書く（印刷にも出る）。 */
+function notesOf({ notListedJa, caveatsJa }: TransitDistrictList, draft: boolean): string[] {
+  return [
+    ...(draft ? caveatsJa : []),
+    ...(notListedJa === null ? [] : [notListedJa]),
+    ...(draft ? [CHOICE_JA] : []),
+  ]
+}
+
 /** 一覧の表。`draft` は、国の調査の下調べ用に頼まれた候補の下書き。 */
 export function districtsPanel(
   list: TransitDistrictList,
   query: DistrictQuery,
   draft: boolean,
 ): BusDistrictsPanel {
-  const { code, nameJa, conditionsJa, order, orderJa, total, notListedJa, districts } = list
+  const { code, nameJa, conditionsJa, order, orderJa, total, districts } = list
   return {
     type: 'busDistricts',
     title: draft ? `${nameJa}：候補の一覧（下書き）` : `${nameJa}：バスが 1 路線だけの地区`,
@@ -49,7 +58,7 @@ export function districtsPanel(
     countJa: listCountJa(list),
     listed: districts.length,
     rows: districts.slice(0, PANEL_ROWS_MAX).map((each) => rowOf(each, order)),
-    notesJa: [...(notListedJa === null ? [] : [notListedJa]), ...(draft ? [CHOICE_JA] : [])],
+    notesJa: notesOf(list, draft),
     queryString: districtQueryString(query),
     size: 'compact',
   }

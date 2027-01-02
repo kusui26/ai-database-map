@@ -266,8 +266,13 @@ export function whyNoneJa({ zeroReason, summaryJa }: TransitMunicipality): strin
 }
 
 /** 落とせない断り：バス停のデータの少ないまち・1 路線だけの場所が無いわけ・一覧の数えた範囲。 */
-function notesOf(municipality: TransitMunicipality, shown: Shown): readonly string[] {
-  const why = whyNoneJa(municipality)
+function notesOf(
+  municipality: TransitMunicipality,
+  shown: Shown,
+  view: BusView,
+): readonly string[] {
+  // 国への届けを聞かれたときは、1 路線だけの場所の話ではない
+  const why = view === 'official' ? null : whyNoneJa(municipality)
   return [
     ...fewStopsSentences(municipality),
     ...(why === null ? [] : [why]),
@@ -281,7 +286,7 @@ async function answerForTown(town: Town, ask: BusAsk, asker: BusAsker): Promise<
   const { code, nameJa } = municipality
   return {
     sentencesJa: [...fewStopsSentences(municipality), ...shown.sentencesJa],
-    notesJa: notesOf(municipality, shown),
+    notesJa: notesOf(municipality, shown, ask.view),
     guideJa: shown.guideJa ?? null,
     english: townEn(municipality),
     facts: ofTown(

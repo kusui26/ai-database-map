@@ -147,6 +147,13 @@ export type PrintJob = {
   }
 }
 
+/** 表の下の断り。数えた範囲の断り（本数の分からない地区など）は、画面では答えの文にあるので、紙ではここに書く。 */
+function notesUnder(narrowed: PrintJob['narrowed']): readonly string[] {
+  return narrowed === undefined
+    ? []
+    : [...new Set([...narrowed.list.caveatsJa, ...narrowed.notesJa])]
+}
+
 export function PrintSheet({
   municipality,
   job,
@@ -198,7 +205,7 @@ export function PrintSheet({
       )}
       <ClassBand classes={classesOnMap(municipality)} coverage={coverage} />
       {districts.length > 0 && <DistrictsOnPaper districts={districts} narrowed={narrowed} />}
-      {narrowed?.notesJa.map((noteJa) => (
+      {notesUnder(narrowed).map((noteJa) => (
         <p key={noteJa}>{noteJa}</p>
       ))}
       {official?.listed === true && <p>{official.textJa}</p>}

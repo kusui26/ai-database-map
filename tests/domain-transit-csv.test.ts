@@ -207,6 +207,15 @@ describe('CSV', () => {
     )
   })
 
+  it('本数の分からない地区を外した一覧には、外した数を、行の注意に書く', () => {
+    const untimed = { weekday: null, saturday: null, sunday: null }
+    const districts = [townDistrict({ weekday: 3 }), townDistrict({ district: '松尾', ...untimed })]
+    const [, first] = csvOf(townRow({ districts }), { maxTrips: 5 })
+    expect(first?.at(-1)).toMatch(
+      /^条件：平日の本数が片道 5 本以下。本数の分からない地区が 1 か所あり、この中には入っていません（.+）。人は国の/,
+    )
+  })
+
   it('「2 地区だけ」と頼まれた一覧は、全部のうちのいくつかだと、名前と行の注意に書く', () => {
     const query: DistrictQuery = { limit: 2 }
     const [, ...rows] = csvOf(townRow(), query)

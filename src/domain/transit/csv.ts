@@ -56,11 +56,13 @@ function basisJa({ lines }: TransitDistrict, municipality: TransitMunicipality):
 
 const NOTE_JA = `人は国の将来推計人口（R6）で、住んでいる人の数。バスに乗っている人の数でも、廃止の予定でもない。出典：バスの時刻表のオープンデータ（公共交通オープンデータセンターほか）と国土数値情報をもとに AI Database Map が集計。`
 
-/** 行ごとに添える注意と出典（絞った一覧は、その条件と、全部のうちのいくつかも）。 */
-function noteJa({ conditionsJa, shown, total, orderJa, districts }: TransitDistrictList): string {
+/** 行ごとに添える注意と出典（絞った一覧は、その条件と、全部のうちのいくつかと、数えた範囲の断りも）。 */
+function noteJa(list: TransitDistrictList): string {
+  const { conditionsJa, shown, total, orderJa, districts, caveatsJa } = list
   return [
     ...(conditionsJa === null ? [] : [`条件：${conditionsJa}。`]),
     ...(shown === null ? [] : [`${total} 地区のうち、${orderJa}に ${districts.length} 地区。`]),
+    ...caveatsJa,
     NOTE_JA,
   ].join('')
 }

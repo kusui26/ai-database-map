@@ -179,9 +179,11 @@ function textsOf(
   row: TransitMunicipalityRow,
   facts: ListFacts,
 ): Pick<TransitDistrictList, 'summaryJa' | 'caveatsJa' | 'draftJa' | 'futureJa' | 'notListedJa'> {
+  const [summaryJa, caveatsJa] = [listSentences(row, facts), caveatSentences(facts)]
   return {
-    summaryJa: listSentences(row, facts),
-    caveatsJa: caveatSentences(facts),
+    summaryJa,
+    // 名前で聞かれて条件に合わないときは、別の言い方で言っている（1 路線だけの地区が無いまちなら、言うことが無い）
+    caveatsJa: caveatsJa.filter((each) => summaryJa.includes(each)),
     draftJa: draftSentences(row, facts),
     futureJa: futureSentences(row, facts),
     notListedJa: notListedJa(row),

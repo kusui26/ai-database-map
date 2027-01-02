@@ -620,6 +620,11 @@ describe('AI が言わなかったことを、サーバが足す', () => {
     expect((await ask('ここはどう？')).text).toMatch(why)
     useModel(looksUp({ show: 'overview' }), says('まちの人口は 10,962 人です。'))
     expect((await ask('土佐清水市の人口は？')).text).toMatch(why)
+    // 国への届けを聞かれたときは、1 路線だけの場所の話ではない
+    const official =
+      '国の一覧表では、「交通空白」は 0 地区、要モニタリング地区は 1 地区・約 1 万 1 千人です。'
+    useModel(looksUp({ show: 'official' }), says(official))
+    expect((await ask('土佐清水市は国にどう届けてる？')).text).toBe(official)
   })
 
   it('洪水の数を言ったら、安全という意味ではないと添える（英語でも）', async () => {

@@ -561,6 +561,32 @@ describe('会話の中の表', () => {
     expect(panel.rows.map(({ wholePeople }) => wholePeople)).toEqual([null, null, 121])
   })
 
+  it('下書きの表の下には、数えた範囲の断り（本数の分からない地区）も書く。文は短いままなので', () => {
+    const caveat = /^本数の分からない地区が 1 か所あり、この中には入っていません/
+    const draftOf = (query: DistrictQuery): readonly string[] =>
+      districtsPanel(listOf(query), query, true).notesJa
+    expect(draftOf({ maxTrips: 5 })).toContainEqual(expect.stringMatching(caveat))
+    expect(draftOf({}).some((each) => caveat.test(each))).toBe(false)
+    // ふつうの一覧では、答えの文が言う
+    const query = { maxTrips: 5 }
+    expect(
+      districtsPanel(listOf(query), query, false).notesJa.some((each) => caveat.test(each)),
+    ).toBe(false)
+    expect(listOf(query).caveatsJa).toContainEqual(expect.stringMatching(caveat))
+  })
+
+  it('断りは、答えの文に入っているものだけ（名前で聞かれて条件に合わないとき・1 路線だけの地区が無いとき）', () => {
+    const unmatched = listOf({ sunday: 'none', districts: ['西町'] })
+    expect(unmatched.unknownTrips).toBe(1)
+    expect(unmatched.caveatsJa).toEqual([])
+    const none = districtListOf(rowOf({ districts: [], zero: 'served' }), { flood: true })
+    expect(none.caveatsJa).toEqual([])
+    const flood = listOf({ order: 'flood' })
+    expect(flood.caveatsJa).toEqual([
+      '数えたのは洪水だけです。津波・高潮・土砂災害はふくまず、安全という意味ではありません。',
+    ])
+  })
+
   it('75 歳以上の人の多い順で頼まれたら、表に人数も出す（ほかの順では、割合だけ）', () => {
     const over75 = (query: DistrictQuery): readonly string[] =>
       districtsPanel(listOf(query), query, false).rows.map((each) => each.over75Ja)

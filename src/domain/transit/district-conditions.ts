@@ -73,12 +73,20 @@ function tripsJa(trips: number | undefined, bound: '以下' | '以上'): string[
   return trips === undefined ? [] : [`平日の本数が片道 ${tripCount(trips)} 本${bound}`]
 }
 
+/** 文に並べる名前の数の上限（AI が、地域の呼び名を 39 の地区の名前に直したことがある）。 */
+const NAMES_SHOWN = 6
+
+/** 名前を並べる（「「中浜」「松尾」」。多ければ「…など 39」）。 */
+export function namesSaidJa(names: readonly string[], joiner = ''): string {
+  const shown = names.slice(0, NAMES_SHOWN).map((each) => `「${each}」`)
+  const rest = names.length > NAMES_SHOWN ? `など ${names.length} のどれか` : ''
+  return `${shown.join(joiner)}${rest}`
+}
+
 /** 名前の条件の言い方。 */
 function namesJa({ districts, line }: DistrictConditions): string[] {
   return [
-    ...(districts === undefined
-      ? []
-      : [`地区の名前が${districts.map((each) => `「${each}」`).join('')}`]),
+    ...(districts === undefined ? [] : [`地区の名前が${namesSaidJa(districts)}`]),
     ...(line === undefined ? [] : [`「${line}」が来る`]),
   ]
 }

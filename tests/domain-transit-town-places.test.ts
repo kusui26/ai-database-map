@@ -12,6 +12,7 @@ vi.mock('@/db/transit', () => transit)
 
 import { type TransitPointRow } from '@/db/transit'
 import {
+  isTownOfDistrict,
   stationPlaceNamed,
   townPlaceNotes,
   townPlacesNamed,
@@ -53,7 +54,7 @@ describe('まちの中の町を探す', () => {
     queries.searchTowns.mockResolvedValue([town('泊川町', 138), town('大字泊', 139)])
     const found = await townPlacesNamed('02411', '大字泊')
     expect(found?.places.map(({ nameJa }) => nameJa)).toEqual(['大字泊'])
-    expect(found?.total).toBe(1)
+    expect(found?.namesJa).toHaveLength(1)
     queries.searchTowns.mockResolvedValue([town('上町', 138), town('上本町', 139)])
     expect(await townPlacesNamed('22209', '上')).toBeNull()
   })
@@ -61,6 +62,34 @@ describe('まちの中の町を探す', () => {
   it('空の言葉では探さない', async () => {
     expect(await townPlacesNamed('22209', ' ')).toBeNull()
     expect(queries.searchTowns).not.toHaveBeenCalled()
+  })
+
+  it('代表点に人が住んでいなければ、同じ町の、人の住む所で見る。隣の町の人の所なら、代表点のまま', async () => {
+    const home = (district: string) => ({
+      ...{ code: '16207', name: '黒部市', label: '富山県黒部市', district },
+      ...{ row: 17_700, col: 12_050 },
+    })
+    const forest = { ...cellOf('none', 0), cell: null }
+    queries.searchTowns.mockResolvedValue([town('宇奈月町内山', 137.5)])
+    transit.transitPoint.mockImplementation(async (lon: number) =>
+      lon === 137.5 ? { ...forest, nearestHome: home('内山') } : cellOf('rail', 2),
+    )
+    const near = await townPlacesNamed('16207', '宇奈月')
+    expect(near?.places[0]?.point.class.id).toBe('rail')
+    expect(transit.transitPoint).toHaveBeenCalledTimes(2)
+    transit.transitPoint.mockClear()
+    transit.transitPoint.mockResolvedValue({ ...forest, nearestHome: home('明日') })
+    expect((await townPlacesNamed('16207', '宇奈月'))?.places[0]?.point.class.id).toBe('none')
+    expect(transit.transitPoint).toHaveBeenCalledTimes(1)
+  })
+
+  it('住所の町の名前が、地区の名前のことか（旧町村の名前が付いていても、同じ町）', () => {
+    expect(isTownOfDistrict('宇奈月町愛本新', '愛本新')).toBe(true)
+    expect(isTownOfDistrict('大字中浜', '中浜')).toBe(true)
+    expect(isTownOfDistrict('宇奈月町愛本新', '愛本')).toBe(false)
+    // 1 字の地区は、そのものの名前のときだけ
+    expect(isTownOfDistrict('三国町崎', '崎')).toBe(false)
+    expect(isTownOfDistrict('字崎', '崎')).toBe(true)
   })
 
   it('値を見るのは 12 か所まで。全部の数も持つ。値の無い所は外す', async () => {
@@ -72,7 +101,8 @@ describe('まちの中の町を探す', () => {
     )
     const found = await townPlacesNamed('18210', '三国')
     expect(transit.transitPoint).toHaveBeenCalledTimes(12)
-    expect(found).toMatchObject({ askedJa: '三国', total: 20 })
+    expect(found?.askedJa).toBe('三国')
+    expect(found?.namesJa).toHaveLength(20)
     expect(found?.places).toHaveLength(11)
   })
 })

@@ -76,7 +76,8 @@ function matchingOf(
   query: DistrictQuery,
 ): Pick<ListFacts, 'districts' | 'order'> {
   const matching = districtsOf(kept, row.lines).filter((each) => districtMatches(each, query))
-  const order = usableOrder(query.order, matching)
+  // 洪水の区域の人のいる地区を聞かれたら、区域の中の人の多い順（地区の全部の人の数を、区域の中の数のように言わない）
+  const order = usableOrder(query.order ?? (query.flood === true ? 'flood' : undefined), matching)
   const districts: readonly NarrowedDistrict[] = districtsInOrder(matching, order).map((each) => ({
     ...each,
     wholePeople: wholePeopleOf(row.districts, each),

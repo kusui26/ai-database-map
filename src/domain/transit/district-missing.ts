@@ -6,7 +6,7 @@
  */
 
 import { type TransitMunicipalityRow } from '@/db/transit'
-import { conditionsJa } from './district-conditions'
+import { conditionsJa, namesSaidJa } from './district-conditions'
 import { type ListFacts, type NamedOnly } from './district-sentences'
 import { linesAsked } from './line-name'
 import { namedLineJa } from './lines'
@@ -14,7 +14,7 @@ import { tripsJa } from './numbers'
 
 /** 聞かれた名前（「「中浜」か「松尾」」）。 */
 export function eitherJa(asked: readonly string[]): string {
-  return asked.map((each) => `「${each}」`).join('か')
+  return namesSaidJa(asked, 'か')
 }
 
 /** 名前で聞かれた地区が、一覧に無い。 */

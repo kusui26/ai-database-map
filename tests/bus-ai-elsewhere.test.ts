@@ -82,7 +82,7 @@ describe('一覧に無い町の値', () => {
   it('一覧にある名前でも、町のまん中が 1 路線だけでなければ、そのことも言う（はずれの 8 人を、足助の全部のように答えた）', async () => {
     queries.searchTowns.mockResolvedValue([town('中浜')])
     const wider = await elsewhereOf(TOWN, { districts: ['中浜'] })
-    expect(wider).toMatchObject({ isAll: false })
+    expect(wider?.query).toEqual({ districts: ['中浜'] })
     expect(wider?.sentencesJa[0]).toMatch(
       /^中浜のまん中あたりでは、駅は遠く、歩いて行けるバスは 2 路線/,
     )
@@ -90,6 +90,42 @@ describe('一覧に無い町の値', () => {
     const cell = { kind: 'one' as const, lines: 1, booked: false, inhabited: true }
     db.transitPoint.mockResolvedValue(pointRow({ cell, lines: [pointLine()] }))
     expect(await elsewhereOf(TOWN, { districts: ['中浜'] })).toBeNull()
+  })
+
+  it('旧町村の名前で聞かれたら、住所の町の名前から、一覧の地区に当てる（「宇奈月」→「宇奈月町愛本新」→「愛本新」）', async () => {
+    queries.searchTowns.mockResolvedValue([
+      town('足摺町中浜'),
+      town('足摺町松尾'),
+      town('足摺町山'),
+    ])
+    const found = await elsewhereOf(TOWN, { districts: ['足摺'] })
+    expect(found?.query).toEqual({ districts: ['中浜', '松尾'] })
+    expect(found?.sentencesJa[0]).toBe(
+      '「足摺」で始まる町の地区は、一覧では「中浜」「松尾」という名前です。',
+    )
+    expect(found?.sentencesJa.join('')).not.toContain('一覧にはありません')
+    const ask = { view: 'districts' as const, placeJa: null, year: null }
+    const answer = await answerBus(
+      { ...ask, query: { districts: ['足摺'] } },
+      { openCode: '39209', onBusScreen: true },
+    )
+    expect(answer.sentencesJa[0]).toContain('バスが 1 路線だけの地区は 2 か所あり、合わせて 600 人')
+    expect(answer.effect.panel).toMatchObject({ type: 'busDistricts', total: 2 })
+    const text = answer.sentencesJa.join('')
+    expect(
+      checkAnswer({ answer: text, question: '足摺は？', facts: answer.facts, language: 'ja' }),
+    ).toEqual([])
+  })
+
+  it('名前をいくつも入れられても、見にいくのは 3 つまで（名前 1 つで、DB を何度も読む）', async () => {
+    queries.searchTowns.mockResolvedValue([town('本通')])
+    const names = ['本通', '西通', '東通', '北通', '南通']
+    await elsewhereOf(TOWN, { districts: names })
+    expect(queries.searchTowns).toHaveBeenCalledTimes(3)
+    queries.searchTowns.mockClear()
+    const listed = ['グリーンハイツ', '中浜', '松尾', 'グリーン']
+    expect(await elsewhereOf(TOWN, { districts: listed })).toBeNull()
+    expect(queries.searchTowns).not.toHaveBeenCalled()
   })
 
   it('条件で絞っているか、名前を言っていない質問では、探さない', async () => {

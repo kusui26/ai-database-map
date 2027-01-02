@@ -614,11 +614,43 @@ describe('会話の中の表', () => {
     ])
   })
 
+  it('洪水で絞った一覧は、区域の中の人の多い順（地区の全部の人の数を、区域の中の数のように言った）', () => {
+    const river = rowOf({
+      districts: [
+        district('東町', ASHIZURI, { people: 900, flood: 20 }),
+        district('西町', ASHIZURI, { people: 300, flood: 200 }),
+      ],
+    })
+    const list = districtListOf(river, { flood: true })
+    expect(list.districts.map(({ nameJa }) => nameJa)).toEqual(['西町', '東町'])
+    expect(list.summaryJa.join('')).toContain(
+      '洪水の浸水想定区域に住む人がいちばん多い地区は、西町の 200 人（住んでいる人は 300 人）です。',
+    )
+    expect(districtListOf(river, { flood: true, order: 'people' }).order).toBe('people')
+    // 並べ方を言われていないので、「本数が分からないので」とは断らない
+    expect(list.caveatsJa.join('')).not.toContain('人の多い順に並べました')
+  })
+
   it('75 歳以上の人の多い順で頼まれたら、表には人数を出す（ほかの順では、割合）', () => {
     const over75 = (query: DistrictQuery): readonly string[] =>
       districtsPanel(listOf(query), query, false).rows.map((each) => each.over75Ja)
     expect(over75({ order: 'over75People' })[0]).toBe('168 人')
     expect(over75({ order: 'over75' })[0]).toBe('50%')
+  })
+
+  it('名前をたくさん挙げられた一覧は、条件も文も、6 つまで並べて数を言う', () => {
+    const names = Array.from({ length: 39 }, (_, index) => `中浜${index}`)
+    const query = { districts: [...names.slice(1), '中浜'] }
+    const panel = districtsPanel(listOf(query), query, false)
+    expect(panel.conditionsJa).toBe(
+      '地区の名前が「中浜1」「中浜2」「中浜3」「中浜4」「中浜5」「中浜6」など 39 のどれか',
+    )
+    const two = listOf({ districts: [...names.slice(1), '中浜', '川根'] })
+    expect(two.summaryJa[0]).toContain('「中浜5」か「中浜6」など 40 のどれかの付く、')
+    // 6 つまでなら、全部
+    expect(listOf({ districts: ['中浜', '川根'] }).summaryJa[0]).toContain(
+      '「中浜」か「川根」の付く、',
+    )
   })
 
   it('「2 地区だけ」と頼まれた一覧は、全部の数と、そこまでの数を言う', () => {

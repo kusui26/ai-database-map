@@ -77,6 +77,15 @@ export function districtsAskedOf(asked: readonly string[], town: Town): readonly
     .filter((part) => isListedIn(town, part) || !isNamedBy(part, town.row))
 }
 
+/** 名前のあとに付く、地形などの言葉（「蒜山高原」「足摺半島」「城崎温泉」）。 */
+const LANDFORM = /(?:高原|半島|温泉郷?|渓谷|峡谷|海岸|湖畔|台地|盆地|平野)$/
+
+/** 地形の言葉を外した名前（「蒜山高原」→「蒜山」）。外すものが無いか、1 字になれば空。 */
+function withoutLandform(text: string): string {
+  const name = text.replace(LANDFORM, '')
+  return name !== text && name.length > 1 ? name : ''
+}
+
 /** 「の」でつないだ言葉の、はじめの名前（「祖谷のかずら橋」→「祖谷」）。1 字なら使わない（「山の手」）。 */
 function headPart(text: string): string {
   const [head = ''] = text.split('の')
@@ -85,7 +94,8 @@ function headPart(text: string): string {
 
 /**
  * 聞かれた地区の名前を、このまちの地区の名前と比べられる形にする：頭のまちの名前（「島田市東町」）と、終わりの「地区」「のほう」などを外す。
- * そのままで当たる地区があれば、外さない（「北地区」という名前の地区もある）。どれも当たらなければ、「の」の前の名前で当たるかを見る。
+ * そのままで当たる地区があれば、外さない（「北地区」という名前の地区もある）。どれも当たらなければ、「高原」
+ * 「半島」などを外した名前と、「の」の前の名前で当たるかを見る。
  */
 function districtPartOf(asked: string, town: Town): string {
   const { row } = town
@@ -94,7 +104,9 @@ function districtPartOf(asked: string, town: Town): string {
   const own = [row.label, row.name].find((name) => text.startsWith(name) && text !== name) ?? ''
   const inside = text.slice(own.length).replace(/^の/, '').trim()
   const bare = inside.replace(AREA_ENDING, '')
-  const found = [text, inside, bare, headPart(inside)].find((part) => part !== '' && isListed(part))
+  const found = [text, inside, bare, withoutLandform(bare), headPart(inside)].find(
+    (part) => part !== '' && isListed(part),
+  )
   return found ?? inside
 }
 

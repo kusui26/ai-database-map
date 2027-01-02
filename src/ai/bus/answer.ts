@@ -226,15 +226,14 @@ export function townFacts(municipality: TransitMunicipality): FactLine[] {
 }
 
 /**
- * ビューごとの答えに、一覧に無い名前で聞かれた、本当にある町のことを足す。聞かれた名前がどれも一覧に無ければ、その町のことだけを答える
+ * ビューごとの答えに、一覧に無い名前で聞かれた、本当にある町のことを足す。聞かれた名前がどれも一覧に当たらなければ、その町のことだけを答える
  * （「見つかりません」とは言わない）。
  */
 async function answerShown(town: Town, ask: BusAsk): Promise<Shown> {
-  const shown = shownOf(town, ask)
   const found = await elsewhereOf(town.municipality, ask.query)
-  if (found === null) return shown
-  const { sentencesJa, facts, names, notesJa, isAll } = found
-  const first = isAll ? null : shown
+  if (found === null) return shownOf(town, ask)
+  const { sentencesJa, facts, names, notesJa, query } = found
+  const first = query === null ? null : shownOf(town, { ...ask, query })
   return {
     sentencesJa: [...(first?.sentencesJa ?? []), ...sentencesJa],
     facts: [...(first?.facts ?? []), ...facts],

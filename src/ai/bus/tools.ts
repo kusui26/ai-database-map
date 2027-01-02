@@ -8,6 +8,7 @@
 import { tool } from 'ai'
 import { z } from 'zod'
 import { districtOrderSchema, type DistrictQuery } from '@/shared/transit'
+import { DISTRICT_NAMES_MAX } from '@/shared/transit-query'
 import { answerBus, BUS_VIEWS, type BusAnswer, type BusAsk, type BusAsker } from './answer'
 import { usedNames } from './asked-names'
 import { factTextJa } from './facts'
@@ -31,6 +32,7 @@ const districtsInput = z.object({
   show: z.enum(BUS_VIEWS).describe(SHOW_DESCRIPTION),
   districts: z
     .array(z.string())
+    .max(DISTRICT_NAMES_MAX)
     .optional()
     .describe(
       '地区の名前で聞かれたとき（「中浜」）。質問に出てきた言葉を、そのまま入れる（知っている町の名前に言い換えたり、足したりしない）。いくつでも',

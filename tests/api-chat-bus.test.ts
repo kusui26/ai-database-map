@@ -831,11 +831,13 @@ describe('AI が選んだ名前', () => {
     expect(received().toolChoice).toBe('required')
   })
 
-  it('「の」でつないだ名前は、はじめの名前で当たれば、それで答える（「中浜のかずら橋」→「中浜」）', async () => {
+  it('「の」でつないだ名前・「高原」などの付いた名前は、はじめの名前で当たれば、それで答える', async () => {
     const answer = '中浜では、バスが 1 路線だけの場所に 369 人が住んでいます。'
-    const model = useModel(again(['中浜のかずら橋']), says(answer))
-    expect((await ask('中浜のかずら橋の近くに人は住んでる？')).text).toBe(answer)
-    expect(model.doStreamCalls).toHaveLength(2)
+    for (const name of ['中浜のかずら橋', '中浜高原', '中浜半島']) {
+      const model = useModel(again([name]), says(answer))
+      expect((await ask(`${name}の近くに人は住んでる？`)).text, name).toBe(answer)
+      expect(model.doStreamCalls).toHaveLength(2)
+    }
   })
 
   it('全国の画面で都道府県を言われたら、調べさせる。引用したいと言われたら、出典の書き方を必ず言う', async () => {
@@ -843,6 +845,10 @@ describe('AI が選んだ名前', () => {
     const { text } = await ask('うちは静岡なんですが、どこを見ればいい？', NATION)
     expect(received().toolChoice).toBe('required')
     expect(text).toContain('静岡県の全体では')
+    // 行き方を聞いているのは、県の数のことではない
+    useModel(says('行き方は、このデータには入っていません。バス会社に確かめてください。'))
+    await ask('静岡から高知までバスで行ける？', NATION)
+    expect(received().toolChoice).toBe('none')
     const answer = '約 1,100 万人は、国の将来推計人口をもとに数えた推計です。'
     useModel(says(answer))
     const cited = (await ask('この数は推計？引用したいです', NATION)).text

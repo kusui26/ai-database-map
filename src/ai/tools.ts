@@ -16,6 +16,7 @@
  */
 
 import { tool, type InferUITools, type UIMessage } from 'ai'
+import { type AnswerOrigin } from '@/shared/answer-origin'
 import { type PanelPromotions } from '@/shared/promotion'
 import { type MapResponse } from '@/shared/protocol'
 import { type SelectionSubject } from '@/shared/selection-subject'
@@ -292,12 +293,14 @@ export function createTools(
 
 /**
  * チャットのカスタムデータパート。data-map＝MapResponse、data-promotions＝その ⤢ の条件
- * （パネルと同じ並び・`shared/promotion.ts`）、data-suggestions＝答えのあとの候補（`shared/suggestions.ts`）。
+ * （パネルと同じ並び・`shared/promotion.ts`）、data-suggestions＝答えのあとの候補（`shared/suggestions.ts`）、
+ * data-origin＝だれが書いた文か（バスの答えだけ・`shared/answer-origin.ts`）。
  */
 export type ChatDataParts = {
   map: MapResponse
   promotions: PanelPromotions
   suggestions: AnswerSuggestions
+  origin: AnswerOrigin
 }
 
 /** ツール群の型（UI メッセージのツールパート推論に使う）。 */

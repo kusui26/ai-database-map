@@ -21,7 +21,7 @@ import {
 import { signDatasetToken } from '@/ai/dataset/token'
 import { mapScene, type StationPoint } from '@/domain/map/scene'
 import { getHazardLayer } from '@/shared/hazard'
-import { type MapAction } from '@/shared/protocol'
+import { type DrawnAction, type MapAction } from '@/shared/protocol'
 
 /**
  * **地図レポート**（PR-13・`docs/260912_gui_chat_protocol.md` §4.3(b)）。
@@ -53,7 +53,7 @@ function floodLayer(): MapReportLayer {
   }
 }
 
-const ACTIONS: readonly MapAction[] = [
+const ACTIONS: readonly DrawnAction[] = [
   { type: 'flyTo', lon: 139.622, lat: 35.466, zoom: 14 },
   { type: 'selectStation', grp: '横浜#0', radiusM: 1000 },
   { type: 'setHazardLayers', layers: ['flood_l2'] },

@@ -419,6 +419,7 @@ function chartsOf(panel: Panel): readonly EChartsChart[] {
     case 'escapeDirection':
     case 'stationProfile':
     case 'areaSummary':
+    case 'busDistricts':
     case 'markdown':
       return []
   }

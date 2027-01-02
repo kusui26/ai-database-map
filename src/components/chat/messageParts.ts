@@ -5,6 +5,7 @@
  * **同じ読み取り方**をするよう 1 か所にまとめる（.claude/CLAUDE.md §3 DRY）。
  */
 
+import { answerOriginSchema, type AnswerOrigin } from '@/shared/answer-origin'
 import { panelPromotionsSchema, type PanelPromotions } from '@/shared/promotion'
 import { type MapResponse } from '@/shared/protocol'
 import { answerSuggestionsSchema, type AnswerSuggestions } from '@/shared/suggestions'
@@ -43,6 +44,22 @@ export function panelPromotionsOf(parts: readonly UncheckedPart[]): PanelPromoti
   const part = [...parts].reverse().find((candidate) => candidate.type === 'data-promotions')
   const parsed = panelPromotionsSchema.safeParse(part?.data ?? [])
   return parsed.success ? parsed.data : []
+}
+
+/** バスの答えの文を、だれが書いたか（`data-origin`・2027-01-01・PR-4）。ほかの答え・形の合わない値では null（何も出さない）。 */
+export function answerOriginOf(parts: readonly UncheckedPart[]): AnswerOrigin | null {
+  const part = parts.findLast((candidate) => candidate.type === 'data-origin')
+  const parsed = answerOriginSchema.safeParse(part?.data)
+  return parsed.success ? parsed.data : null
+}
+
+/**
+ * 直前の答えが開いた、バスの地図のまち（`showMunicipality` のコード・2027-01-01・PR-4）。まちに限らない答えなら null。
+ * 答えのあとの候補には、まちの名前が入っていない（開いているまちのこと）ので、ほかのまちへ移ったら出さないために見る。
+ */
+export function answeredTownOf(messages: readonly Pick<ChatUIMessage, 'parts'>[]): string | null {
+  const actions = mapResponseOf(messages.at(-1)?.parts ?? [])?.mapActions ?? []
+  return actions.find((action) => action.type === 'showMunicipality')?.code ?? null
 }
 
 /** 中身を信用しないメッセージの最小の形（parts だけを読む）。 */

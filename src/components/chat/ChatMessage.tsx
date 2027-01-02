@@ -8,13 +8,22 @@
  * 昇格先が無いグループ（markdown・ハザードのカード等）は、どの幅でもその場に描く。
  */
 
+import Link from 'next/link'
+import { ANSWER_ORIGIN_LABELS_JA, type AnswerOrigin } from '@/shared/answer-origin'
 import { type MapResponse } from '@/shared/protocol'
 import { PanelStack } from '@/components/panels/PanelRenderer'
 import { useMapUrlState } from '@/components/map/useMapUrlState'
+import { BUS_PATH, useBusUrlState } from '@/components/transit/useBusUrlState'
 import { type ChatUIMessage } from './types'
 import { buildPanelGroups, type PanelGroup } from './panelGroups'
 import { QUESTION_MARKER } from './followScroll'
-import { displayTextOf, mapResponseOf, panelPromotionsOf, textOf } from './messageParts'
+import {
+  answerOriginOf,
+  displayTextOf,
+  mapResponseOf,
+  panelPromotionsOf,
+  textOf,
+} from './messageParts'
 import { InlineFigure } from './InlineFigure'
 import { PanelChip } from './PanelChip'
 import { presentationOf, type Viewport } from './presentation'
@@ -54,6 +63,46 @@ function AnswerGroup({ group, viewport }: { group: PanelGroup; viewport: Viewpor
   )
 }
 
+/**
+ * バスの答えの下の 1 行（2027-01-01・PR-4）：文をだれが書いたか（データから直接・AI が書いて照合済み）。ふだんの地図で聞いたときは、
+ * バスの地図への入口も出す（答えたまちを開く）。ほかの質問の答えには出さない。
+ */
+function BusAnswerFooter({
+  origin,
+  response,
+}: {
+  origin: AnswerOrigin
+  response: MapResponse | null
+}) {
+  const { active } = useBusUrlState()
+  const opened = response?.mapActions.find((action) => action.type === 'showMunicipality')
+  return (
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-slate-500">
+      <span className="flex items-center gap-1">
+        <svg viewBox="0 0 24 24" className="size-3.5 text-emerald-600" fill="none" aria-hidden>
+          <path
+            d="M5 12.5l4.5 4.5L19 7.5"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        {ANSWER_ORIGIN_LABELS_JA[origin]}
+      </span>
+      {!active && (
+        <Link
+          href={opened === undefined ? BUS_PATH : `${BUS_PATH}?m=${opened.code}`}
+          prefetch={false}
+          className="font-medium text-indigo-700 underline-offset-2 hover:underline"
+        >
+          バスの地図を開く →
+        </Link>
+      )}
+    </p>
+  )
+}
+
 export function ChatMessage({ message, viewport }: { message: ChatUIMessage; viewport: Viewport }) {
   const { setGrp } = useMapUrlState()
 
@@ -70,6 +119,7 @@ export function ChatMessage({ message, viewport }: { message: ChatUIMessage; vie
   }
 
   const text = displayTextOf(message.parts)
+  const origin = answerOriginOf(message.parts)
   const response = mapResponseOf(message.parts)
   const groups =
     response === null ? [] : buildPanelGroups(response.panels, panelPromotionsOf(message.parts))
@@ -82,6 +132,7 @@ export function ChatMessage({ message, viewport }: { message: ChatUIMessage; vie
           <RichText text={text} nameToGrp={dict} onSelect={(grp) => void setGrp(grp)} />
         </div>
       )}
+      {origin !== null && <BusAnswerFooter origin={origin} response={response} />}
       {groups.map((group, index) => (
         <AnswerGroup key={index} group={group} viewport={viewport} />
       ))}

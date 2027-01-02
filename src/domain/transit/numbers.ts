@@ -47,6 +47,16 @@ export function shareJa(part: number, whole: number): string {
   return percentJa((PERCENT * part) / whole)
 }
 
+/**
+ * `whole` 人に占める `part` 人の割合（0〜1）。**書き方（`shareJa`）と同じ分け方にする**——四捨五入する前の数のままだと、0.6 人のうちの
+ * 0.4 人が 67% になり、表に「0%」と出る地区が、割合の高い順の先頭に来た。
+ */
+function shareNumber(part: number, whole: number): number {
+  if (Math.round(part) === 0) return 0
+  if (Math.round(whole - part) === 0) return 1
+  return Number(Math.min(part / whole, 1).toFixed(SHARE_DECIMALS))
+}
+
 /** 人の数の書き方（ぴったり `peopleJa`・おおよそ `aboutPeopleJa`）。 */
 export type WritePeople = (people: number) => string
 
@@ -59,7 +69,7 @@ export function peopleOf(
   return {
     people: Math.round(part),
     peopleJa: write(part),
-    share: whole > 0 ? Number(Math.min(part / whole, 1).toFixed(SHARE_DECIMALS)) : 0,
+    share: shareNumber(part, whole),
     shareJa: shareJa(part, whole),
   }
 }
@@ -81,6 +91,11 @@ export function aboutPeopleJa(people: number): string {
   if (people < MAN) return peopleJa(people)
   const step = 10 ** (Math.floor(Math.log10(people)) + 1 - ABOUT_DIGITS)
   return `約 ${manPeopleJa((Math.round(people / step) * step) / MAN)}`
+}
+
+/** 「に」「は」のあとに続ける人の数：数字の前は空け、「約」の前は空けない（「場所に 300 人」「場所に約 33 万人」）。 */
+export function afterWordJa(people: string): string {
+  return people.startsWith('約') ? people : ` ${people}`
 }
 
 /** 千人の単位で書かれた数の言い方（「約 32 万 8 千人」「約 8 千人」。0 は「千人未満」）。 */
@@ -195,6 +210,12 @@ function clockJa(time: string): string {
 /** 走る時間帯（「6:15〜20:54」）。 */
 export function hoursJa(first: string | null, last: string | null): string | null {
   return first === null || last === null ? null : `${clockJa(first)}〜${clockJa(last)}`
+}
+
+/** 日付（YYYY-MM-DD）→「2026 年 5 月」。 */
+export function monthJa(date: string): string {
+  const [year, month] = date.split('-').map(Number)
+  return `${year} 年 ${month} 月`
 }
 
 /** 日付（YYYY-MM-DD）→「2026 年 12 月 27 日」。 */

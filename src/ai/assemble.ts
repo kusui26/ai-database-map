@@ -27,6 +27,7 @@ import {
   type Panel,
   type TrendChartPanel,
 } from '@/shared/protocol'
+import { MAX_ANSWER_SUGGESTIONS } from '@/shared/suggestions'
 import { projectionStartJa, stackTotalAt, summaryXs, trendXs } from '@/shared/trend-stack'
 import {
   busPanels,
@@ -56,6 +57,7 @@ import { hazardLayersToShow } from '@/domain/hazard/catalog'
 import { isWarningMode, warningModeLayers } from '@/domain/hazard/warning-mode'
 import {
   type AreaSummaryEffect,
+  type BusEffect,
   type EscapeEffect,
   type EvacuationEffect,
   type GrowthEffect,
@@ -160,6 +162,11 @@ export function panelsForEscape(effect: EscapeEffect): Panel[] {
   return [inline(escapeDirectionPanel(effect.escape, 'compact'))]
 }
 
+/** バスの質問 → パネル（サーバが作った表か図・compact/inline。無ければ空）。 */
+export function panelsForBus(effect: BusEffect): Panel[] {
+  return effect.panel === null ? [] : [inline(effect.panel)]
+}
+
 /** 副産物 → パネル。 */
 function panelsFor(effect: ToolEffect): Panel[] {
   switch (effect.kind) {
@@ -181,6 +188,8 @@ function panelsFor(effect: ToolEffect): Panel[] {
       return panelsForEvacuation(effect)
     case 'escape':
       return panelsForEscape(effect)
+    case 'bus':
+      return panelsForBus(effect)
     case 'guide':
       // アプリの案内はパネルを作らない（答えの文と、答えのあとの候補だけ・`suggestionsFor`）。
       return []
@@ -317,6 +326,11 @@ export function mapActionsForEffect(effect: ToolEffect): MapAction[] {
             ]),
       ]
     }
+    case 'bus':
+      // 答えたまちを、バスの地図で開く（ふだんの地図では、受け手が何もしない）。
+      return effect.code === null
+        ? []
+        : [{ type: 'showMunicipality', code: effect.code, districtJa: effect.districtJa }]
     case 'guide':
       // アプリの案内は地図を動かさない（利用者が見ている地図をそのままにする）。
       return []
@@ -437,19 +451,22 @@ function promotionOf(effect: ToolEffect): PanelPromotion | null {
     case 'hazardAlerts':
     case 'evacuation':
     case 'escape':
+    case 'bus':
     case 'guide':
       return null
   }
 }
 
 /**
- * 答えのあとに出す候補（チップ・2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）。いまはアプリの案内のときだけで、
- * できること 4 つの代表の質問になる。画面がツールの呼び出しから推し量らないよう、副産物からサーバが決める
+ * 答えのあとに出す候補（チップ・2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）。アプリの案内のとき（できること 4 つの代表の
+ * 質問）と、バスの質問のとき（続けて聞けること・2027-01-01）。画面がツールの呼び出しから推し量らないよう、副産物からサーバが決める
  * （⤢ の条件 `promotionsFor` と同じ考え方）。無ければ空（画面はいつもの候補を出す）。重なりは 1 つにまとめる。
  */
 export function suggestionsFor(effects: readonly ToolEffect[]): readonly string[] {
-  const all = effects.flatMap((effect) => (effect.kind === 'guide' ? effect.suggestionsJa : []))
-  return [...new Set(all)]
+  const all = effects.flatMap((effect) =>
+    effect.kind === 'guide' || effect.kind === 'bus' ? effect.suggestionsJa : [],
+  )
+  return [...new Set(all)].slice(0, MAX_ANSWER_SUGGESTIONS)
 }
 
 /** 名前で場所を決められなかった警報（地点も区域も無い・カードは「調べていません」と注意書き）。 */
@@ -711,6 +728,8 @@ function summarizePanel(panel: Panel): string {
     }
     case 'areaSummary':
       return areaSummaryText(panel)
+    case 'busDistricts':
+      return `${panel.title}: ${panel.rows.map((row) => `${row.nameJa} ${row.reasonJa}`).join('、')}`
     case 'markdown':
       return panel.body
   }

@@ -5,11 +5,12 @@
  */
 
 import { type ReactNode } from 'react'
-import { DISTRICT_ORDER_LABELS_JA, type DistrictOrder } from '@/domain/transit/district-order'
+import { DISTRICT_ORDER_LABELS_JA } from '@/domain/transit/district-order'
 import { shortLineNameJa } from '@/domain/transit/lines'
 import { cn } from '@/lib/utils'
 import { formatNumber } from '@/shared/format'
-import { type TransitDistrict } from '@/shared/transit'
+import { type DistrictOrder, type TransitDistrict } from '@/shared/transit'
+import { TripsText } from './TripsText'
 
 /** 一覧の会社がどれも同じなら、その名前（行ごとに繰り返さない）。 */
 export function onlyOperatorOf(districts: readonly TransitDistrict[]): string | null {
@@ -75,19 +76,6 @@ function Lines({
         </li>
       ))}
     </ul>
-  )
-}
-
-/** 平日の本数（「9 本／5 本」「週 2 日・8 本」は、区切りで折り返す）。 */
-function Trips({ textJa }: { textJa: string }) {
-  return (
-    <>
-      {textJa.split(/(?<=[／・])/).map((part) => (
-        <span key={part} className="inline-block">
-          {part}
-        </span>
-      ))}
-    </>
   )
 }
 
@@ -166,7 +154,7 @@ export function DistrictTable({
               {district.over75.shareJa}
             </td>
             <td className="py-1.5 pl-2 text-right text-slate-700 tabular-nums">
-              <Trips textJa={district.weekdayTripsJa} />
+              <TripsText textJa={district.weekdayTripsJa} />
             </td>
           </tr>
         ))}

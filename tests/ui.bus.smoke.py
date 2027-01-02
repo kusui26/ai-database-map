@@ -21,11 +21,15 @@
 - 0 人のまち 2 とおり・バス停のデータがほとんど無いまち・国の一覧表の行（届けのあるまちだけ）・知らないコード・形の違うコード
 - 駅・地点・チャット・図と同時に使っても、札が戻り、まちの色が残る。駅を選んでいるあいだは、まちへ寄せない。駅の色分けのあいだは、
   バスの地図と札を休む。ふだんの地図で頼んだ移動（現在地など）を、バスの画面に持ち込まない
+- チャット（2027-01-01・PR-4。どれも AI を呼ばない質問で）：最初の画面の質問と断り・下書き（表・すべて見る・コピー・CSV・印刷の紙）・
+  続けて聞ける候補・ほかのまちを聞くとそのまちが開く・戻る・地区の名前で地図が寄る・ふだんの地図で聞いたときのバスの地図への入口・
+  サーバへ送る画面の様子・失敗の文
 - 携帯：引き出し（半分 → 広げる）・地図の上の凡例と出典・検索で広がる・引いた地図は先に寄り、同じ所をもう一度押すとそこのまちが開く
 - ふだんの地図（`/`）は前と同じ：バスのファイルも API も読まず、`?m=` があっても何も出さない
 - 画面のエラーなし
 """
 
+import contextlib
 import csv
 import io
 import json
@@ -48,11 +52,22 @@ BASE = ARGS[0] if ARGS and ARGS[0].startswith("http") else "http://localhost:339
 WIDE, PHONE, SMALL = {"width": 1440, "height": 900}, {"width": 390, "height": 664}, {"width": 375, "height": 553}
 WAIT_MS = 30_000
 TOSA, SHIMADA, KOHOKU = "39209", "22209", "14109"
+#: 1 路線だけの場所が無いまちと、時刻表の公開されていないまち。
+SHINJUKU, TOTSUKAWA = "13104", "29449"
+# 場所によって違う路線が来る地区（中津川）の一部だけが、日曜に来ないまち・地区の多いまち
+NAKATSUGAWA, FUJIEDA = "21206", "22214"
 QUESTION = ("駅は遠く、バスは 1 路線だけ。", "そこに、何人が暮らしている？")
 CARD = 'aside[aria-label^="バスが 1 路線だけの場所"]'
 SEARCH = "市区町村の名前"
 HEADER_SEARCH = "市区町村・駅名・住所で検索…"
 CHAT = "AI チャットを開閉（⌘K）"
+#: バスの画面のチャットの、最初の画面（質問のボタン）。
+BUS_FIRST = 'section[aria-label="バスについて聞けること"]'
+#: 決まった質問（`src/shared/bus-questions.ts`）。この文どおりなら、AI を使わずに答える（ここの確かめは、どれも AI を呼ばない）。
+ASK_LIST, ASK_DRAFT, ASK_FUTURE = "このまちで、バスが 1 路線だけの地区は？", "国の調査の下調べ用に、候補の一覧を作って", "2050 年にはどうなる？"
+ASK_FEW, ASK_OVER75, ASK_SUNDAY, ASK_METHOD = "平日の本数が少ない地区は？", "75 歳以上の割合が高い地区は？", "日曜に 1 本も来ない地区は？", "「1 路線だけ」は、どうやって数えているの？"
+ASK_NATION, ASK_NATION_SUNDAY = "全国では、何人が暮らしている？", "日曜にバスが来ない所は、増えているの？"
+FROM_DATA = "元のデータから直接作った答え"
 #: 地図の色（四角・マスの色を、濃さ〈0.95・0.82〉で背景 #f4f6f9 に重ねたもの）。
 SQUARES = {"60%": (182, 73, 22), "30%": (244, 121, 58), "10%": (249, 180, 137), "0%": (218, 224, 232)}
 CELLS = {"one": (244, 138, 84), "many": (74, 147, 229), "booked": (248, 195, 165), "none": (142, 137, 133), "rail": (196, 217, 245)}
@@ -86,7 +101,8 @@ def relay(route: Route) -> None:
     try:
         route.fulfill(response=route.fetch(timeout=20_000))
     except Exception:  # noqa: BLE001 — 地図の背景が無くても、確かめたいものは見える
-        route.abort()
+        with contextlib.suppress(Exception):  # 画面を閉じたあとの通信は、もう扱えない
+            route.abort()
 
 
 def open_context(browser: Browser, size: dict[str, int], phone: bool = False) -> tuple[BrowserContext, Page, list[str]]:
@@ -625,7 +641,7 @@ def together(browser: Browser) -> None:
     page.go_back()
     check("戻るで札が戻る", wait_until(page, lambda: "pt" not in params(page) and card(page).count() == 1))
     page.get_by_role("button", name=CHAT).click()
-    chat = page.locator('section[aria-label="このアプリでできること"]')
+    chat = page.locator(BUS_FIRST)
     chat.wait_for(timeout=WAIT_MS)
     check("チャットを開いても、広い画面では札も出ている", card(page).is_visible())
     left, right = chat.bounding_box(), card(page).bounding_box()
@@ -707,7 +723,7 @@ def beside_chat(browser: Browser) -> None:
     page.goto(f"{BASE}/bus")
     wait_colors(page, SQUARES, LEFT_MAP, ["30%"], 100)
     page.get_by_role("button", name=CHAT).click()
-    page.locator('section[aria-label="このアプリでできること"]').wait_for(timeout=WAIT_MS)
+    page.locator(BUS_FIRST).wait_for(timeout=WAIT_MS)
     page.get_by_placeholder(HEADER_SEARCH).fill("土佐清水市")
     page.keyboard.press("Enter")
     wait_until(page, lambda: params(page).get("m") == TOSA)
@@ -734,6 +750,392 @@ def usual_map(browser: Browser) -> None:
     check("札も凡例も出ない・半径は出る", card(page).count() == 0 and page.locator('[aria-label*="半径"]').count() > 0)
     check("画面のエラーなし", errors == [], str(errors[:3]))
     context.close()
+
+
+# --- チャット（AI を呼ばない、決まった質問で） -------------------------------------------------------------
+
+
+def chat_of(page: Page) -> Locator:
+    """チャットの中（広い画面は左の札、携帯は下のシート）。"""
+    return page.locator('aside[aria-label="AI チャット"], [role="dialog"]').last
+
+
+def last_answer(page: Page) -> Locator:
+    """いちばん新しい答え（だれが書いたかの 1 行があるもの）。"""
+    return chat_of(page).locator("div.mr-auto").filter(has_text=re.compile(f"{FROM_DATA}|AI ")).last
+
+
+def ask(page: Page, question: str) -> float:
+    """入力欄に打って送り、答えの文が出るまで待つ。かかった秒数。"""
+    before = chat_of(page).get_by_text(FROM_DATA, exact=True).count()
+    box = chat_of(page).get_by_label("チャット入力")
+    box.fill(question)
+    box.press("Enter")
+    return answered(page, before)
+
+
+def press(page: Page, name: str) -> float:
+    """質問のボタンか候補を押し、答えが出るまで待つ。"""
+    before = chat_of(page).get_by_text(FROM_DATA, exact=True).count()
+    chat_of(page).get_by_role("button", name=name, exact=True).click()
+    return answered(page, before)
+
+
+def answered(page: Page, before: int) -> float:
+    start = time.monotonic()
+    wait_until(page, lambda: chat_of(page).get_by_text(FROM_DATA, exact=True).count() > before, 20)
+    return time.monotonic() - start
+
+
+def chat_rows(page: Page) -> list[list[str]]:
+    """いちばん新しい表の行（下書きは、名前・人口・面積の行と、わけの行が交互）。"""
+    table = chat_of(page).locator("table").last
+    return table.evaluate("(table) => [...table.querySelectorAll('tbody tr')].map((row) => [...row.children].map((cell) => cell.innerText.replace(/\\s+/g, ' ').trim()))")
+
+
+def chips(page: Page) -> list[str]:
+    return [text for text in chat_of(page).locator("button.rounded-full").all_inner_texts() if text != "最新の回答へ"]
+
+
+def spilling(page: Page) -> list[str]:
+    """表の中で、列からはみ出している字（「分からない」が右の端を越えた・2027-01-01）。"""
+    return chat_of(page).locator("table").last.evaluate(
+        """(table) => { const right = table.getBoundingClientRect().right + 1; const over = [];
+        for (const cell of table.querySelectorAll('th, td')) { const range = document.createRange(); range.selectNodeContents(cell);
+          const text = range.getBoundingClientRect(), box = cell.getBoundingClientRect();
+          if (text.width > 0 && (text.right > right || text.right > box.right + 1 || text.left < box.left - 1)) over.push(cell.innerText.trim()); }
+        return over }"""
+    )
+
+
+def chatting(browser: Browser) -> None:
+    print("== チャット（広い画面）")
+    context, page, errors = open_context(browser, WIDE)
+    context.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
+    page.add_init_script("window.__printed = 0; window.print = () => { window.__printed += 1 }")
+    sent: list[dict[str, Any]] = []
+    page.on("request", lambda request: sent.append(json.loads(request.post_data or "{}")) if request.url.endswith("/api/chat") else None)
+    town = open_town(page, TOSA)
+    districts = api(f"/api/transit/municipalities/{TOSA}/districts")
+    page.get_by_role("button", name=CHAT).click()
+    first = chat_of(page).locator(BUS_FIRST)
+    first.wait_for(timeout=WAIT_MS)
+    check("最初の画面：まちの名前と、3 つの質問・自分の言葉の例", first.get_by_text(f"{town['nameJa']}のことを聞く").count() == 1 and [button for button in first.locator("li button").all_inner_texts()] == [ASK_LIST, ASK_DRAFT, ASK_FUTURE] and "自分の言葉でも聞けます" in first.inner_text(), str(first.locator("li button").all_inner_texts()))
+    check("質問の送り先と、個人の情報を書かないでほしいこと", "Google の AI（Gemini）に送られます" in first.inner_text() and "個人の情報は書かないでください" in first.inner_text())
+    check("何についての質問かを、入力欄の上に出す", chat_of(page).get_by_text(f"現在の対象：{town['nameJa']}").is_visible())
+    check("最初の画面には、候補を重ねない", chips(page) == [], str(chips(page)))
+
+    card(page).get_by_role("button", name="国の調査の下調べ用に、候補の一覧を下書きする").click()
+    seconds = answered(page, 0)
+    check("札のボタンで、下書きが出る（AI を待たない）", seconds < 5 and all(text in last_answer(page).inner_text() for text in districts["draftJa"]), f"{seconds:.1f} 秒")
+    check("送ったのは、質問と、開いているまちのコード", sent[-1].get("bus") == {"municipality": TOSA} and sent[-1]["messages"][-1]["parts"][0]["text"] == ASK_DRAFT, str(sent[-1])[:120])
+    shown = chat_rows(page)
+    want = [[each["nameJa"], comma(each["people"]), f"{each['areaKm2']:g} km²"] for each in districts["districts"]]
+    check("表：人の多い 8 地区の、人口・面積・わけが API と同じ", shown[0::2] == want[:8] and [row[0] for row in shown[1::2]] == [each["reasonJa"] for each in districts["districts"][:8]], str(shown[:2]))
+    check("候補を選ぶのは市区町村だと、表の下に書く", "候補を選ぶのは市区町村です。" in last_answer(page).inner_text() and districts["notListedJa"] in last_answer(page).inner_text())
+    chat_of(page).get_by_role("button", name=f"{districts['total']} 地区を見る").click()
+    check("すべて見る", len(chat_rows(page)) == districts["total"] * 2, str(len(chat_rows(page))))
+    check("字が列からはみ出さない", spilling(page) == [], str(spilling(page)[:3]))
+    last_answer(page).get_by_role("button", name="コピー").click()
+    check("コピー：貼れる形で、全部の地区", wait_until(page, lambda: last_answer(page).get_by_role("button", name="コピーしました").count() == 1) and (lambda lines: lines[0] == "地区\t人口\t面積（km²）\tわけ" and len(lines) == districts["total"] + 1)(page.evaluate("navigator.clipboard.readText()").split("\n")))
+    with page.expect_download() as waiting:
+        last_answer(page).get_by_role("link", name="CSV").click()
+    table = list(csv.reader(io.StringIO(open(waiting.value.path(), encoding="utf-8-sig", newline="").read())))
+    check("CSV：同じ地区", [row[3] for row in table[1:]] == [each["nameJa"] for each in districts["districts"]], waiting.value.suggested_filename)
+    last_answer(page).get_by_role("button", name="印刷").click()
+    paper = page.locator(".transit-print")
+    check("印刷：下書きの題・書き込む欄・全部の地区", wait_until(page, lambda: page.evaluate("window.__printed") == 1) and (lambda text: "候補の一覧（下書き）" in text and "メモ" in text and "候補を選ぶのは市区町村です。" in text)(paper.text_content() or "") and paper.locator("tbody tr").count() == districts["total"])
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    before = colors(page, CELLS, (0.32, 0.08, 0.68, 0.94))
+    chat_of(page).locator("table").last.get_by_role("button", name="中浜", exact=True).click()
+    page.wait_for_timeout(2_000)
+    after = colors(page, CELLS, (0.32, 0.08, 0.68, 0.94))
+    check("表の地区の名前を押すと、地図がそこへ寄り、札の一覧でも選ばれる", after["one"] > before["one"] * 2 and "bg-indigo-50" in (card(page).locator("tbody tr").filter(has_text="中浜").first.get_attribute("class") or ""), f"{before['one']} → {after['one']}")
+
+    check("続けて聞ける候補（いま答えたものは出さない）", chips(page) == [ASK_FEW, ASK_SUNDAY, ASK_OVER75, ASK_FUTURE], str(chips(page)))
+    press(page, ASK_FEW)
+    fewest = api(f"/api/transit/municipalities/{TOSA}/districts?order=trips")
+    check("候補を押すと、その並べ方の一覧", [row[0] for row in chat_rows(page)] == [each["nameJa"] for each in fewest["districts"][:8]] and "平日の本数の少ない順" in last_answer(page).inner_text())
+    check("CSV は、表と同じ条件と並べ方", last_answer(page).get_by_role("link", name="CSV").get_attribute("href") == f"/api/transit/municipalities/{TOSA}/districts.csv?order=trips")
+    check("一覧も、字が列からはみ出さない", spilling(page) == [], str(spilling(page)[:3]))
+    page.route("**/districts?order=trips", lambda route: route.fulfill(status=502, json={"error": {"code": "UPSTREAM", "message": "読めない"}}))
+    last_answer(page).get_by_role("button", name="印刷").click()
+    check("印刷の中身を読めなければ、ボタンがそう言い、あとで戻る", wait_until(page, lambda: last_answer(page).get_by_role("button", name="印刷できません").count() == 1, 5) and wait_until(page, lambda: last_answer(page).get_by_role("button", name="印刷", exact=True).count() == 1, 5) and page.evaluate("window.__printed") == 1)
+    page.unroute("**/districts?order=trips")
+    ask(page, ASK_FUTURE)
+    check("2050 年：図と、いまの路線のままの数だという断り", last_answer(page).locator("svg[role=img], svg").count() > 0 and "1 本も変わらなかったときの数です" in last_answer(page).inner_text() and f"2050 年には {town['oneLine']['byYear'][-1]['people']:,} 人" in last_answer(page).inner_text())
+
+    length = page.evaluate("history.length")
+    ask(page, "島田市で、バスが 1 路線だけの地区は？")
+    check("ほかのまちを聞くと、そのまちが開く（履歴は 1 つだけ積む）", wait_until(page, lambda: params(page) == {"m": SHIMADA} and card(page).get_by_role("heading", name="島田市", exact=True).count() == 1) and page.evaluate("history.length") == length + 1, f"{page.url} {page.evaluate('history.length') - length}")
+    check("一覧も、字が列からはみ出さない（時刻表の無い路線のあるまち）", chat_of(page).get_by_role("button", name=re.compile("地区を見る")).last.click() is None and "分からない" in str(chat_rows(page)) and spilling(page) == [], str(spilling(page)[:3]))
+    page.go_back()
+    check("戻る 1 回で、前のまちに戻る。候補は、まちに限らないものに替わる", wait_until(page, lambda: params(page) == {"m": TOSA}) and wait_until(page, lambda: chips(page) == [ASK_LIST, ASK_DRAFT, ASK_FUTURE, ASK_METHOD]), f"{page.url} {chips(page)}")
+    chat_of(page).locator("table").last.get_by_role("button", name="伊太", exact=True).click()
+    picked = card(page).locator("tbody tr").filter(has_text="伊太").first
+    check("前の答えの表（ほかのまち）の地区を押すと、そのまちを開いてから、地区を選ぶ", wait_until(page, lambda: params(page) == {"m": SHIMADA} and "bg-indigo-50" in (picked.get_attribute("class") or "")), page.url)
+    page.go_back()
+    wait_until(page, lambda: params(page) == {"m": TOSA} and card(page).get_by_role("heading", name=town["nameJa"], exact=True).count() == 1)
+    ask(page, "土佐清水市中浜で、バスが 1 路線だけの地区は？")
+    page.wait_for_timeout(2_000)
+    check("1 つの地区を聞くと、答えと一緒に、地図がその地区へ寄る", "中浜では" in last_answer(page).inner_text() and "bg-indigo-50" in (card(page).locator("tbody tr").filter(has_text="中浜").first.get_attribute("class") or ""))
+    ask(page, "島田市伊太で、バスが 1 路線だけの地区は？")
+    chosen = card(page).locator("tbody tr").filter(has_text="伊太").first
+    opened = wait_until(page, lambda: params(page) == {"m": SHIMADA} and "bg-indigo-50" in (chosen.get_attribute("class") or ""))
+    page.wait_for_timeout(2_500)
+    near = colors(page, CELLS, (0.32, 0.08, 0.68, 0.94))
+    check("開いていないまちの地区を聞くと、まちを開いてから、その地区へ寄る（まちの全体で止まらない）", opened and near["one"] > 60_000, f"{page.url} {near}")
+    ask(page, "東町は、2050 年にはどうなる？")
+    check("開いているまちの地区の名前は、よその似た名前のまち（熊本県玉東町）にしない", "静岡県島田市の東町で、" in last_answer(page).inner_text() and params(page) == {"m": SHIMADA}, f"{page.url} {last_answer(page).inner_text()[:80]}")
+    chat_of(page).get_by_role("button", name="地図をリセット").click()
+    check("地図をリセットすると、全国に戻る。まちのことを聞く候補は出さない", wait_until(page, lambda: params(page) == {}) and wait_until(page, lambda: chips(page) == [ASK_NATION, ASK_NATION_SUNDAY, ASK_METHOD]), f"{page.url} {chips(page)}")
+    press(page, ASK_NATION)
+    nation = api("/api/transit")
+    check("全国の答えは、画面の数と同じ。表は出さない", nation["summaryJa"][0] in last_answer(page).inner_text() and last_answer(page).locator("table").count() == 0)
+    ask(page, ASK_LIST)
+    check("まちを開いていなければ、どのまちかを聞く", "どのまちのことですか？" in last_answer(page).inner_text())
+    ask(page, "広島県三次市で、バスが 1 路線だけの地区は？")
+    chat_of(page).get_by_role("button", name=re.compile("地区を見る")).last.click()
+    longest = max((row[0] for row in chat_rows(page)), key=len)
+    check("とても長い地区の名前も、列の中で折り返す", len(longest) >= 15 and spilling(page) == [], f"{longest} {spilling(page)[:3]}")
+    chat_of(page).get_by_role("button", name="地図をリセット").click()
+    wait_until(page, lambda: params(page) == {})
+    chat_of(page).get_by_role("button", name="会話をクリア").click()
+    check("会話をクリアすると、全国の最初の画面", chat_of(page).locator(BUS_FIRST).locator("li button").all_inner_texts() == [ASK_NATION, ASK_NATION_SUNDAY, ASK_METHOD])
+    partly = open_town(page, NAKATSUGAWA)
+    page.get_by_role("button", name=CHAT).click()
+    chat_of(page).locator(BUS_FIRST).wait_for(timeout=WAIT_MS)
+    ask(page, "このまちで、日曜に 1 本も来ない地区は？")
+    chat_of(page).get_by_role("button", name=re.compile("地区を見る")).last.click()
+    whole = {each["nameJa"]: each["people"] for each in partly["districts"]}
+    some = [each for each in api(f"/api/transit/municipalities/{NAKATSUGAWA}/districts?sunday=none")["districts"] if each["wholePeople"] is not None]
+    under = [row[0] for row in chat_rows(page) if "人のうち" in row[0]]
+    check("地区の一部だけが条件に合う行は、札の一覧と同じ、地区の全部の人の数も書く", len(some) > 0 and under == [f"{each['nameJa']} {whole[each['nameJa']]:,} 人のうち" for each in some] and spilling(page) == [], str(under))
+    last_answer(page).get_by_role("button", name="印刷").click()
+    wait_until(page, lambda: page.locator(".transit-print tbody tr").count() > 0)
+    paper = page.locator(".transit-print").text_content() or ""
+    check("印刷した紙にも、条件・地区の数と、地区の全部の人の数", "条件：日曜に 1 本も来ない" in paper and "地区・" in paper and all(f"{whole[each['nameJa']]:,} 人のうち" in paper for each in some), paper[:60])
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    for code, example, questions in ((SHINJUKU, "島田市で、日曜に来ない地区は？", [ASK_LIST, ASK_METHOD, ASK_NATION]), (TOTSUKAWA, "75 歳以上が半分以上の地区だけで、候補の一覧を作って", [ASK_LIST, ASK_DRAFT, ASK_FUTURE])):
+        name = open_town(page, code)["nameJa"]
+        page.get_by_role("button", name=CHAT).click()
+        first = chat_of(page).locator(BUS_FIRST)
+        wait_until(page, lambda first=first, name=name: first.get_by_text(f"{name}のことを聞く").count() == 1)
+        check(f"まちの様子に合わせた質問と例：{name}", first.locator("li button").all_inner_texts() == questions and first.get_by_role("button", name=example, exact=True).count() == 1, str(first.locator("button").all_inner_texts()))
+    check("画面のエラーなし", errors == [], str(errors[:3]))
+    context.close()
+
+
+def stream(*parts: dict[str, Any]) -> str:
+    """`/api/chat` の応答の形（SSE）。"""
+    return "".join(f"data: {json.dumps(part, ensure_ascii=False)}\n\n" for part in ({"type": "start"}, *parts, {"type": "finish"})) + "data: [DONE]\n\n"
+
+
+def chat_origins(browser: Browser) -> None:
+    print("== チャット（だれが書いたか・失敗の文）")
+    context, page, errors = open_context(browser, WIDE)
+    replies: list[str] = []
+    page.route("**/api/chat", lambda route: route.fulfill(status=200, headers={"content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1"}, body=replies.pop(0)))
+    open_town(page, TOSA)
+    page.get_by_role("button", name=CHAT).click()
+    chat_of(page).locator(BUS_FIRST).wait_for(timeout=WAIT_MS)
+    box = chat_of(page).get_by_label("チャット入力")
+    words = {"ai": "AI の答え・数字は元のデータと照合済み", "read": "AI が質問を読み、元のデータから直接作った答え", "data": FROM_DATA}
+    for origin, label in words.items():
+        replies.append(stream({"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": f"答え {origin}"}, {"type": "text-end", "id": "a"}, {"type": "data-origin", "id": "origin", "data": origin}))
+        box.fill(f"質問 {origin}")
+        box.press("Enter")
+        check(f"答えの下の 1 行：{label}", wait_until(page, lambda label=label: chat_of(page).get_by_text(label, exact=True).count() == 1))
+    check("バスの画面では、バスの地図への入口は出さない", chat_of(page).get_by_role("link", name=re.compile("バスの地図を開く")).count() == 0)
+    shown = {"type": "data-map", "id": "map", "data": {"messages": [], "mapActions": [{"type": "showMunicipality", "code": SHIMADA, "districtJa": None}], "panels": []}}
+    length = page.evaluate("history.length")
+    replies.append(stream(shown, shown, {"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "島田市では…"}, {"type": "text-end", "id": "a"}, shown, {"type": "data-origin", "id": "origin", "data": "ai"}))
+    box.fill("島田市は？")
+    box.press("Enter")
+    opened = wait_until(page, lambda: params(page) == {"m": SHIMADA})
+    page.wait_for_timeout(800)
+    check("AI の答えが、まちを開く操作を何度送っても、積む履歴は 1 つ", opened and page.evaluate("history.length") == length + 1, f"{page.url} {page.evaluate('history.length') - length}")
+    top = api(f"/api/transit/municipalities/{FUJIEDA}/districts?limit=5")
+    table = {"type": "busDistricts", "title": "藤枝市：候補の一覧（下書き）", "draft": True, "code": FUJIEDA, "nameJa": "藤枝市", "conditionsJa": None, "orderJa": top["orderJa"], "countJa": f"{top['total']} 地区のうち、{top['orderJa']}に 5 地区・{top['shown']['peopleJa']}", "total": top["total"], "listed": 5, "rows": [{"nameJa": each["nameJa"], "people": each["people"], "over75Ja": each["over75"]["shareJa"], "areaKm2": each["areaKm2"], "linesJa": [line["nameJa"] for line in each["lines"]], "weekdayTripsJa": each["weekdayTripsJa"], "reasonJa": each["reasonJa"], "wholePeople": None, "partlyJa": None, "lon": each["lon"], "lat": each["lat"]} for each in top["districts"]], "notesJa": [], "queryString": "?limit=5"}
+    context.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
+    replies.append(stream({"type": "data-map", "id": "map", "data": {"messages": [], "mapActions": [], "panels": [table]}}, {"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "5 地区の下書き"}, {"type": "text-end", "id": "a"}, {"type": "data-origin", "id": "origin", "data": "read"}))
+    box.fill("人の多い順に 5 地区だけで、候補の一覧を作って")
+    box.press("Enter")
+    wait_until(page, lambda: chat_of(page).get_by_text("5 地区の下書き").count() == 1)
+    answer = last_answer(page)
+    answer.get_by_role("button", name="コピー").click()
+    wait_until(page, lambda: answer.get_by_role("button", name="コピーしました").count() == 1)
+    copied = page.evaluate("navigator.clipboard.readText()").split("\n")
+    rows_of_file = list(csv.reader(io.StringIO(urllib.request.urlopen(f"{BASE}{answer.get_by_role('link', name='CSV').get_attribute('href')}").read().decode("utf-8-sig"))))
+    check("「5 地区だけ」の下書き：見出し・コピー・CSV のどれも、全部のうちの 5 地区だと分かる", table["countJa"] in answer.inner_text() and copied[-1] == f"（{top['total']} 地区のうち、人の多い順に 5 地区）" and len(rows_of_file) == 6 and rows_of_file[1][-1].startswith(f"{top['total']} 地区のうち、人の多い順に 5 地区。") and "CSV にあります" not in answer.inner_text(), f"{copied[-1]} {len(rows_of_file)}")
+    failed = "バスのデータを読めませんでした。少し時間をおいて再度お試しください。"
+    replies.append(stream({"type": "error", "errorText": failed}))
+    box.fill("質問")
+    box.press("Enter")
+    check("データを読めなかったら、そう言う", wait_until(page, lambda: page.get_by_role("alert").filter(has_text=failed).count() == 1))
+    check("画面のエラーなし", errors == [], str(errors[:3]))
+    context.close()
+
+
+#: 間をあけて届く答え（`/api/chat` だけを差し替える。Playwright の代わりの応答は、少しずつ送れない）。
+SLOW_ANSWER = """([first, second, waitMs]) => {
+  const original = window.fetch.bind(window), encoder = new TextEncoder()
+  window.fetch = async (input, init) => {
+    if (!String(input?.url ?? input).endsWith('/api/chat')) return original(input, init)
+    const body = new ReadableStream({ async start(controller) {
+      controller.enqueue(encoder.encode(first))
+      await new Promise((resolve) => setTimeout(resolve, waitMs))
+      controller.enqueue(encoder.encode(second)); controller.close() } })
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' } })
+  }
+}"""
+
+
+def opening(*codes: str) -> dict[str, Any]:
+    """まちを開く地図の操作（答えが送るもの）。"""
+    return {"type": "data-map", "id": "map", "data": {"messages": [], "mapActions": [{"type": "showMunicipality", "code": code, "districtJa": None} for code in codes], "panels": []}}
+
+
+def leave_while_waiting(browser: Browser) -> None:
+    """答えを待つあいだに、別のまち・全国へ移る（移った先にいて、履歴も壊れない）。"""
+    done = stream({"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "島田市では…"}, {"type": "text-end", "id": "a"}, opening(SHIMADA), {"type": "data-origin", "id": "origin", "data": "ai"})
+    for name, first, goal in (("答えを待つあいだに別のまちへ移ったら、届いた答えで引き戻さない", stream(), {"m": KOHOKU}), ("表が先に届いていても、移った先の履歴を上書きしない", stream(opening(SHIMADA)), {"m": KOHOKU}), ("全国へ戻っていても、引き戻さない", stream(), {})):
+        context, page, errors = open_context(browser, WIDE)
+        open_town(page, SHIMADA)
+        page.get_by_role("button", name=CHAT).click()
+        chat_of(page).locator(BUS_FIRST).wait_for(timeout=WAIT_MS)
+        page.evaluate(SLOW_ANSWER, [first.replace('data: {"type": "finish"}\n\n', "").replace("data: [DONE]\n\n", ""), done.replace('data: {"type": "start"}\n\n', ""), 4_000])
+        box = chat_of(page).get_by_label("チャット入力")
+        box.fill("このまちはどう？")
+        box.press("Enter")
+        if goal == {}:
+            chat_of(page).get_by_role("button", name="地図をリセット").click()
+        else:
+            header = page.get_by_placeholder(HEADER_SEARCH)
+            header.fill("港北区")
+            page.get_by_role("option").filter(has_text="港北区").first.click()
+        moved = wait_until(page, lambda goal=goal: params(page) == goal, 3)
+        wait_until(page, lambda: chat_of(page).get_by_text("島田市では…").count() == 1, 10)
+        page.wait_for_timeout(700)
+        check(name, moved and params(page) == goal, f"{moved} {page.url}")
+        page.go_back()
+        check("戻ると、はじめのまち（移った先が、履歴から消えない）", wait_until(page, lambda: params(page) == {"m": SHIMADA}, 3), page.url)
+        check("画面のエラーなし", errors == [], str(errors[:3]))
+        context.close()
+
+
+def close_while_waiting(browser: Browser) -> None:
+    """携帯で、答えを待つあいだにチャットを閉じ、別のまちへ移る（閉じたチャットに届いた答えが、移った先から引き戻さない）。"""
+    done = stream({"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "横浜市港北区では…"}, {"type": "text-end", "id": "a"}, opening(KOHOKU), {"type": "data-origin", "id": "origin", "data": "ai"})
+    for name, moves, goal in (("携帯：チャットを閉じて別のまちへ移ったら、あとから届いた答えで引き戻さない", True, TOSA), ("携帯：チャットを閉じただけなら、聞いたまちが開く", False, KOHOKU)):
+        context, page, errors = open_context(browser, PHONE, phone=True)
+        open_town(page, SHIMADA)
+        page.get_by_role("button", name=CHAT).click()
+        chat_of(page).locator(BUS_FIRST).wait_for(timeout=WAIT_MS)
+        page.evaluate(SLOW_ANSWER, ['data: {"type": "start"}\n\n', done.replace('data: {"type": "start"}\n\n', ""), 6_000])
+        box = chat_of(page).get_by_label("チャット入力")
+        box.fill("横浜市港北区はどう？")
+        box.press("Enter")
+        chat_of(page).get_by_role("button", name="チャットを閉じる").click()
+        wait_until(page, lambda: page.get_by_label("チャット入力").count() == 0, 3)
+        if moves:
+            header = page.get_by_placeholder(HEADER_SEARCH)
+            header.fill("土佐清水市")
+            page.get_by_role("option").filter(has_text="土佐清水市").first.click()
+            wait_until(page, lambda: params(page) == {"m": TOSA}, 3)
+        page.wait_for_timeout(7_000)
+        check(name, params(page) == {"m": goal}, page.url)
+        check("画面のエラーなし", errors == [], str(errors[:3]))
+        context.close()
+
+
+def chat_slowly(browser: Browser) -> None:
+    print("== チャット（答えが少しずつ届くとき）")
+    leave_while_waiting(browser)
+    close_while_waiting(browser)
+    for name, back in (("2 つのまちを比べる答えは、あとのまちを開き、積む履歴は 1 つ", False), ("答えの途中で「戻る」を押したら、そのあと届いた操作で、戻った先を上書きしない", True)):
+        context, page, errors = open_context(browser, WIDE)
+        page.goto(f"{BASE}/bus")
+        wait_until(page, lambda: card(page).count() == 1)
+        open_town(page, TOSA)
+        page.get_by_role("button", name=CHAT).click()
+        chat_of(page).locator(BUS_FIRST).wait_for(timeout=WAIT_MS)
+        whole = stream(opening(SHIMADA), {"type": "marker"}, opening(SHIMADA, KOHOKU), {"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "くらべると…"}, {"type": "text-end", "id": "a"}, {"type": "data-origin", "id": "origin", "data": "ai"})
+        first, second = whole.split('data: {"type": "marker"}\n\n')
+        page.evaluate(SLOW_ANSWER, [first, second, 2_500])
+        length = page.evaluate("history.length")
+        chat_of(page).get_by_label("チャット入力").fill("島田市と横浜市港北区を比べて")
+        page.keyboard.press("Enter")
+        chat_of(page).get_by_label("チャット入力").press("Enter")
+        opened = wait_until(page, lambda: params(page) == {"m": SHIMADA}, 2)
+        if back:
+            page.go_back()
+        wait_until(page, lambda: chat_of(page).get_by_text("くらべると…").count() == 1, 8)
+        page.wait_for_timeout(700)
+        if back:
+            check(name, opened and params(page) == {"m": TOSA}, page.url)
+        else:
+            check(name, opened and params(page) == {"m": KOHOKU} and page.evaluate("history.length") == length + 1, f"{page.url} {page.evaluate('history.length') - length}")
+        check("画面のエラーなし", errors == [], str(errors[:3]))
+        context.close()
+
+
+def chat_on_usual_map(browser: Browser) -> None:
+    print("== ふだんの地図のチャットで、バスのことを聞く")
+    context, page, errors = open_context(browser, WIDE)
+    sent: list[dict[str, Any]] = []
+    page.on("request", lambda request: sent.append(json.loads(request.post_data or "{}")) if request.url.endswith("/api/chat") else None)
+    page.goto(f"{BASE}/")
+    page.locator('section[aria-label="このアプリでできること"]').wait_for(timeout=WAIT_MS)
+    check("最初の画面は、前と同じ（バスの質問は出さない）", page.locator(BUS_FIRST).count() == 0)
+    ask(page, "島田市で、バスが 1 路線だけの地区は？")
+    check("送るものに、バスの画面の様子は付けない", "bus" not in sent[-1], str(list(sent[-1])))
+    answer = last_answer(page)
+    link = answer.get_by_role("link", name=re.compile("バスの地図を開く"))
+    check("答えの下に、そのまちのバスの地図への入口", link.get_attribute("href") == f"/bus?m={SHIMADA}")
+    check("表は出るが、地図へ寄せるボタンと印刷は出さない", answer.locator("table").count() == 1 and answer.locator("table button").count() == 0 and answer.get_by_role("button", name="印刷").count() == 0)
+    check("答えの地図の操作で、ふだんの地図は動かない", params(page) == {} and path_of(page) == "/")
+    chip = "島田市は、2050 年にはどうなる？"
+    check("候補には、まちの名前が入る", all("島田市" in text for text in chips(page)), str(chips(page)))
+    ask(page, chip)
+    check("続けて押す候補も、バスの答え", "静岡県島田市の、バスが 1 路線だけの場所に住む人は" in last_answer(page).inner_text())
+    last_answer(page).get_by_role("link", name=re.compile("バスの地図を開く")).click()
+    check("入口から、そのまちのバスの地図へ", wait_until(page, lambda: path_of(page) == "/bus" and params(page) == {"m": SHIMADA} and card(page).get_by_role("heading", name="島田市", exact=True).count() == 1), page.url)
+    check("画面のエラーなし", errors == [], str(errors[:3]))
+    context.close()
+
+
+def chat_on_phone(browser: Browser) -> None:
+    for name, size in (("390×664", PHONE), ("375×553", SMALL)):
+        print(f"== チャット（携帯 {name}）")
+        context, page, errors = open_context(browser, size, phone=True)
+        open_town(page, SHIMADA)
+        page.wait_for_timeout(1_500)
+        page.get_by_role("button", name=CHAT).click()
+        first = chat_of(page).locator(BUS_FIRST)
+        first.wait_for(timeout=WAIT_MS)
+        page.wait_for_timeout(700)
+        bottom = (chat_of(page).get_by_label("チャット入力").bounding_box() or {"y": 0, "height": 0})
+        buttons = [button.bounding_box() or {"y": 0, "height": 0} for button in first.locator("li button").all()]
+        check("開いてすぐ、3 つの質問と入力欄が見える", bottom["y"] + bottom["height"] <= size["height"] and all(box["y"] + box["height"] <= bottom["y"] for box in buttons), f"{[round(box['y'] + box['height']) for box in buttons]} 入力欄 {bottom['y']:.0f}")
+        press(page, ASK_DRAFT)
+        page.wait_for_timeout(900)
+        edge = (chat_of(page).get_by_text("現在の対象：", exact=False).bounding_box() or {"y": 0})["y"]
+        # 背の低い携帯では、答えの文だけで埋まる（表は送って見る）
+        what, target = ("表のはじめ", chat_of(page).locator("table thead").last) if size is PHONE else ("答えのはじめの文", last_answer(page).locator("p").first)
+        box = target.bounding_box() or {"y": 9_999, "height": 0}
+        check(f"下書きの答えは、{what}まで見えている", 0 < box["y"] and box["y"] + box["height"] <= edge, f"{box['y']:.0f}〜{box['y'] + box['height']:.0f} / {edge:.0f}")
+        check("字が列からはみ出さず、画面も横にはみ出さない", spilling(page) == [] and page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), str(spilling(page)[:3]))
+        check("携帯では、印刷を出さない", not last_answer(page).get_by_role("button", name="印刷").is_visible())
+        chat_of(page).locator("table").last.get_by_role("button", name="伊太", exact=True).tap()
+        half = lambda: (chat_of(page).bounding_box() or {"y": 0})["y"] > size["height"] * 0.55  # noqa: E731
+        check("地区の名前を押すと、チャットが半分に下がって、地図が見える", wait_until(page, half, 4), str(chat_of(page).bounding_box()))
+        page.wait_for_timeout(1_500)
+        found = colors(page, CELLS, (0.0, 0.17, 1.0, 0.6))
+        check("地図は、その地区へ寄っている（1 路線だけの色が大きい）", found["one"] > 8_000, str(found))
+        check("会話は残っている", last_answer(page).count() == 1)
+        check("画面のエラーなし", errors == [], str(errors[:3]))
+        context.close()
 
 
 # --- 携帯 ------------------------------------------------------------------------------------------------
@@ -840,6 +1242,7 @@ def main() -> int:
     steps: dict[str, Callable[..., None]] = {
         "nation": nation_wide, "pointing": nation_pointing, "search": searching, "town": town_values, "table": town_table, "print": printing,
         "special": special_towns, "header": header_search, "together": together, "station": station_first, "maps": between_maps, "tablet": beside_chat, "usual": usual_map, "phone": phone,
+        "chat": chatting, "chat-origin": chat_origins, "chat-slow": chat_slowly, "chat-usual": chat_on_usual_map, "chat-phone": chat_on_phone,
     }
     print(f"BASE={BASE}")
     if ONLY is None:

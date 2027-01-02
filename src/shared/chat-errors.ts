@@ -40,7 +40,14 @@ export const CHAT_TRANSPORT_FAILURE_JA = {
   unknown: '応答の取得に失敗しました。時間をおいて再度お試しください。',
 } as const
 
-const SERVER_SENTENCES: ReadonlySet<string> = new Set(Object.values(CHAT_FAILURE_JA))
+/** バスの質問で、元のデータを読めなかったとき（AI の失敗ではない・2027-01-01・PR-4）。 */
+export const BUS_DATA_FAILURE_JA =
+  'バスのデータを読めませんでした。少し時間をおいて再度お試しください。'
+
+const SERVER_SENTENCES: ReadonlySet<string> = new Set([
+  ...Object.values(CHAT_FAILURE_JA),
+  BUS_DATA_FAILURE_JA,
+])
 
 /** 通信そのものの失敗。ブラウザごとに文言が違う（Chromium / Safari / Firefox）。 */
 const NETWORK_FAILURE = /failed to fetch|load failed|networkerror|network error/i

@@ -17,10 +17,8 @@ import {
   stepCountIs,
   streamText,
   type UIMessage,
-  type UIMessageStreamWriter,
 } from 'ai'
 import { z } from 'zod'
-import { mapResponseSchema } from '@/shared/protocol'
 import { RADII_M, type RadiusM } from '@/shared/constants'
 import { formatMapPoint, mapPointFromTuple, roundMapPoint, type MapPoint } from '@/shared/map-point'
 import { type SelectionSubject } from '@/shared/selection-subject'
@@ -33,22 +31,20 @@ import {
   CHAT_TEMPERATURE,
   CHAT_TIMEOUT_MS,
   chatModel,
-  chatModelId,
   isChatConfigured,
   MAX_INPUT_CHARS,
   MAX_TOOL_STEPS,
 } from '@/ai/client'
 import {
-  chatFailureLogLine,
   classifyChatFailure,
-  failuresToRecord,
   TOOL_FAILURE_JA,
   type ToolFailure,
-  toolFailureLogLine,
   toolFailuresOf,
 } from '@/ai/chat-errors'
-import { CHAT_FAILURE_JA } from '@/shared/chat-errors'
-import { createCollector, type ToolEffect } from '@/ai/types'
+import { logFailures, logToolFailures } from '@/ai/chat-log'
+import { writeMap } from '@/ai/chat-parts'
+import { BUS_DATA_FAILURE_JA, CHAT_FAILURE_JA } from '@/shared/chat-errors'
+import { createCollector } from '@/ai/types'
 import { activeToolNames, type ChatUIMessage, createTools } from '@/ai/tools'
 import {
   addressQuestionPrompt,
@@ -74,22 +70,26 @@ import { asksOnlyAboutFuture } from '@/ai/future-question'
 import { asksAboutOrigin, asksAboutTravelTime } from '@/ai/origin-question'
 import { isTooWideForArea } from '@/domain/map/view-scale'
 import { type AreaIndex } from '@/ai/area/place-index'
-import {
-  assemble,
-  promotionsFor,
-  suggestionsFor,
-  textOrFallback,
-  type ChatOutcome,
-} from '@/ai/assemble'
-import { panelPromotionsSchema } from '@/shared/promotion'
-import { answerSuggestionsSchema } from '@/shared/suggestions'
-import { rateLimit } from '@/ai/rate-limit'
+import { assemble, textOrFallback, type ChatOutcome } from '@/ai/assemble'
+import { limitPerMinute, rateLimit, type RateLimitResult } from '@/ai/rate-limit'
+import { openTownPrompt } from '@/ai/bus/open-town'
+import { hasSelection, isBusQuestion, isPresetQuestion, spotOf } from '@/ai/bus/receive'
+import { runBusTurn } from '@/ai/bus/turn'
+import { MUNICIPALITY_CODE_PATTERN } from '@/shared/transit-codes'
 
 export const runtime = 'nodejs'
 /** Vercel 関数の実行上限（秒）。アプリ側 50s abort（`CHAT_TIMEOUT_MS`）に対する外枠（Hobby 上限 60s）。 */
 export const maxDuration = 60
 
 // --- 入力（useChat 互換：UIMessage[]） ----------------------------------
+/** 会話が長すぎるときの断り（メッセージの数・文字数のどちらでも）。 */
+const TOO_LONG_JA = '会話が長くなりました。新しい会話を始めてください。'
+/**
+ * 受け取るメッセージの数の上限。バスの質問はボタンで続けて聞けるので、多めに受け取る（モデルに渡すのは直前のやりとりだけ）。
+ * ふだんの質問は、先に文字数の上限（`MAX_CONVERSATION_CHARS`）に当たる。
+ */
+const MAX_MESSAGES = 200
+
 const inboundPartSchema = z.object({ type: z.string(), text: z.string().optional() })
 const inboundMessageSchema = z.object({
   role: z.enum(['user', 'assistant', 'system']),
@@ -97,7 +97,7 @@ const inboundMessageSchema = z.object({
   content: z.string().optional(),
 })
 const inboundSchema = z.object({
-  messages: z.array(inboundMessageSchema).min(1).max(50),
+  messages: z.array(inboundMessageSchema).min(1).max(MAX_MESSAGES, { error: TOO_LONG_JA }),
   // 地図で選択中の駅・半径（P8e）。クライアントが sendMessage の body で同送する。
   selectedGrp: z.string().optional(),
   radiusM: z.number().optional(),
@@ -111,6 +111,12 @@ const inboundSchema = z.object({
   selectedPoint: z.array(z.number()).optional().catch(undefined),
   // 検索欄で選んだ町丁目のコード（地点がその代表点のとき・2026-12-09・261208 §9・PR-5）。形が崩れていれば町丁目なしとして続ける。
   selectedTown: z.string().regex(TOWN_CODE_PATTERN).optional().catch(undefined),
+  // バスの画面（`/bus`）を開いているときだけ届く：開いているまちのコード（全国なら null・2027-01-01・PR-4）。形が崩れていれば、
+  // ふだんの地図の質問として続ける。
+  bus: z
+    .object({ municipality: z.string().regex(MUNICIPALITY_CODE_PATTERN).nullable() })
+    .optional()
+    .catch(undefined),
 })
 
 type InboundMessage = z.infer<typeof inboundMessageSchema>
@@ -126,44 +132,16 @@ function messageText(message: InboundMessage): string {
   return (message.content ?? '').trim()
 }
 
+/** AI を使わずに答えるバスの質問の、1 分あたりの上限（IP ごと。会場の 1 つの回線を大勢で使っても足りる数）。 */
+const DIRECT_PER_MINUTE = 120
+/** どの質問も合わせた、1 分あたりの上限（IP ごと）。**中身を読む前に**数える（質問の見分けに、時間を使わせない）。 */
+const REQUESTS_PER_MINUTE = 150
+/** バスの質問で、モデルに渡す直前のやりとりの数（質問をふくむ）と、1 つの長さの上限（答えの文が収まる長さ）。 */
+const BUS_HISTORY_MESSAGES = 6
+const BUS_HISTORY_CHARS = 1_000
+
 /** 会話履歴の合計文字数の上限（500 字ガードを履歴詰め込みで回避されないため・plan_fable §7）。 */
 const MAX_CONVERSATION_CHARS = 4000
-
-/**
- * data-map パートの固定 id。ツール成功のたびに同じ id で上書きし、
- * 最後の完全版が権威になる（部分成果の先出し・fail-soft）。
- */
-const MAP_PART_ID = 'map'
-
-/** data-promotions（⤢ の条件・パネルと同じ並び）の固定 id。data-map と一緒に上書きする。 */
-const PROMOTIONS_PART_ID = 'promotions'
-
-/** data-suggestions（答えのあとの候補・2026-12）の固定 id。候補があるときだけ送る。 */
-const SUGGESTIONS_PART_ID = 'suggestions'
-
-/**
- * 図（data-map）と、その ⤢ の条件（data-promotions）を送る。条件は図を生んだ副産物から作る
- * （`assemble.ts` の `promotionsFor`）——画面がツール呼び出しとの照合で推し量らないように。
- * 条件を先に送り、図だけが条件の無いまま描かれる瞬間を作らない。
- * 答えのあとの候補（アプリの案内のときの、できること 4 つの代表の質問）も、同じく副産物から作って送る（`suggestionsFor`）。
- */
-function writeMap(
-  writer: UIMessageStreamWriter<ChatUIMessage>,
-  effects: readonly ToolEffect[],
-  text: string,
-): void {
-  const promotions = panelPromotionsSchema.parse(promotionsFor(effects))
-  writer.write({ type: 'data-promotions', id: PROMOTIONS_PART_ID, data: promotions })
-  const suggestions = answerSuggestionsSchema.parse(suggestionsFor(effects))
-  if (suggestions.length > 0) {
-    writer.write({ type: 'data-suggestions', id: SUGGESTIONS_PART_ID, data: suggestions })
-  }
-  writer.write({
-    type: 'data-map',
-    id: MAP_PART_ID,
-    data: mapResponseSchema.parse(assemble(effects, text)),
-  })
-}
 
 /**
  * ターンの終わり方を判定する（本文が空のときの言い換えに使う）。
@@ -181,32 +159,6 @@ function outcomeOf(aborted: boolean, failureCount: number): ChatOutcome {
  */
 function failureSentence(error: unknown): string {
   return CHAT_FAILURE_JA[classifyChatFailure(error).kind]
-}
-
-/**
- * 失敗を 1 件ずつ記録する。**元のエラーを捨てない**——捨てると、次の障害で原因が分からない
- * （2026-09-25）。重複・打ち切りの残骸・派生のエラーを除く規則は `failuresToRecord`。
- */
-function logFailures(
-  failures: readonly unknown[],
-  aborted: boolean,
-  startedAt: number,
-  utterances: string[],
-): void {
-  const context = { modelId: chatModelId(), elapsedMs: Date.now() - startedAt, utterances }
-  for (const failure of failuresToRecord(failures, aborted)) {
-    console.error(chatFailureLogLine(classifyChatFailure(failure), context))
-  }
-}
-
-/**
- * ツールの失敗を 1 件ずつ記録する。**ターンの失敗ではない**（SDK がモデルに差し戻して手順が続く）ので、
- * `model failure` とは別の行にし、結果の 1 行（ok / failed）にも数えない。形の合わない引数が
- * どれくらい起きるかは、モデルやツールの説明の良し悪しを測る材料になる。
- */
-function logToolFailures(failures: readonly ToolFailure[], utterances: string[]): void {
-  const context = { modelId: chatModelId(), utterances }
-  for (const failure of failures) console.warn(toolFailureLogLine(failure, context))
 }
 
 /** 同送された地図の表示範囲（無い・範囲として使えなければ null＝範囲なしで名前を決める）。 */
@@ -414,27 +366,24 @@ async function resolveMapView(viewport: Viewport | null): Promise<MapView | null
   return describeMapView(viewport, index)
 }
 
-export async function POST(request: Request): Promise<Response> {
-  const startedAt = Date.now()
-  // 1) レート制限（IP・固定窓）。鍵に `chat:` を付けるのは、`checkRateLimit` の store が
-  //    **全ルート共通の 1 つの Map** だから——生の IP のままだと、次に誰かが同じ鍵で数えた瞬間に
-  //    バケツを共有してしまう（他の 7 ルートは既に `hazard-point:` のように名前を付けている）。
-  const limit = rateLimit(`chat:${clientIp(request)}`, startedAt)
-  if (!limit.ok) {
-    const retryAfter = Math.ceil(limit.retryAfterMs / 1000)
-    return apiError(
-      'RATE_LIMITED',
-      `リクエストが多すぎます。${retryAfter}秒後に再試行してください。`,
-      429,
-    )
-  }
+/** 確かめた入力（会話・この質問・バスの質問か）。 */
+type ReceivedChat = {
+  readonly data: z.infer<typeof inboundSchema>
+  readonly conversation: readonly { readonly role: 'user' | 'assistant'; readonly text: string }[]
+  readonly question: string
+  readonly isBus: boolean
+  /** バスの質問のうち、AI を使わずに答えるもの（ボタンと候補）。 */
+  readonly isDirect: boolean
+}
 
-  // 2) 鍵の確認（未設定は 503）
-  if (!isChatConfigured()) {
-    return apiError('NOT_CONFIGURED', 'チャットは未設定です（GEMINI_API_KEY）。', 503)
-  }
+/** 会話が長すぎないか。バスの質問は、直前のやりとりだけを、短く切ってモデルに渡すので、全体の長さを見ない（`busResponse`）。 */
+function isTooLong(conversation: ReceivedChat['conversation'], isBus: boolean): boolean {
+  const totalChars = conversation.reduce((sum, message) => sum + message.text.length, 0)
+  return !isBus && totalChars > MAX_CONVERSATION_CHARS
+}
 
-  // 3) 入力の検証
+/** 入力を確かめる。形が崩れている・発話が無い・長すぎるときは、400 の応答。 */
+async function receivedChat(request: Request): Promise<ReceivedChat | Response> {
   let body: unknown
   try {
     body = await request.json()
@@ -460,63 +409,128 @@ export async function POST(request: Request): Promise<Response> {
   if (lastUser.text.length > MAX_INPUT_CHARS) {
     return apiError('BAD_REQUEST', `入力は ${MAX_INPUT_CHARS} 文字以内にしてください。`, 400)
   }
-  const totalChars = conversation.reduce((sum, message) => sum + message.text.length, 0)
-  if (totalChars > MAX_CONVERSATION_CHARS) {
-    return apiError('BAD_REQUEST', '会話が長くなりました。新しい会話を始めてください。', 400)
+  const isBus = await isBusQuestion(conversation, parsed.data)
+  if (isTooLong(conversation, isBus)) {
+    return apiError('BAD_REQUEST', TOO_LONG_JA, 400)
   }
+  const isDirect = isBus && (await isPresetQuestion(lastUser.text, parsed.data))
+  return { data: parsed.data, conversation, question: lastUser.text, isBus, isDirect }
+}
+
+/**
+ * レート制限（IP・固定窓）。鍵に `chat:` を付けるのは、`checkRateLimit` の store が**全ルート共通の 1 つの Map** だから——生の IP の
+ * ままだと、次に誰かが同じ鍵で数えた瞬間にバケツを共有してしまう（他の 7 ルートは既に `hazard-point:` のように名前を付けている）。
+ * AI を使わずに答えるバスの質問（ボタンと候補）は、別に数える——会場のように 1 つの IP を大勢で使っても、AI の質問と取り合わない。
+ */
+function limitFor(received: ReceivedChat | Response, ip: string, now: number): RateLimitResult {
+  return !(received instanceof Response) && received.isDirect
+    ? limitPerMinute(`chat-direct:${ip}`, DIRECT_PER_MINUTE, now)
+    : rateLimit(`chat:${ip}`, now)
+}
+
+/** バスの質問の回の応答（2027-01-01・PR-4・`ai/bus/turn.ts`）。 */
+async function busResponse(
+  { data, conversation, question }: ReceivedChat,
+  startedAt: number,
+): Promise<Response> {
+  const recent = conversation
+    .slice(-BUS_HISTORY_MESSAGES)
+    .map(({ role, text }) => textMessage(role, text.slice(0, BUS_HISTORY_CHARS)))
+  const turn = {
+    question,
+    messages: await convertToModelMessages(recent),
+    utterances: conversation.map((message) => message.text),
+    openCode: data.bus?.municipality ?? null,
+    onBusScreen: data.bus !== undefined,
+    spot: await spotOf(data),
+  }
+  const stream = createUIMessageStream<ChatUIMessage>({
+    execute: ({ writer }) => runBusTurn(writer, turn, startedAt),
+    onError: (error) => {
+      logFailures([error], false, startedAt, turn.utterances)
+      return BUS_DATA_FAILURE_JA
+    },
+  })
+  return createUIMessageStreamResponse({ stream })
+}
+
+/** 回数の上限を超えたときの応答。 */
+function tooManyRequests(retryAfterMs: number): Response {
+  const retryAfter = Math.ceil(retryAfterMs / 1000)
+  return apiError(
+    'RATE_LIMITED',
+    `リクエストが多すぎます。${retryAfter}秒後に再試行してください。`,
+    429,
+  )
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const startedAt = Date.now()
+  const ip = clientIp(request)
+  // 1) 回数の上限（中身を読む前に、全部の質問で 1 度）→ 入力の検証 → AI の質問かどうかで分けた上限（検証より、上限のほうを先に言う）
+  const all = limitPerMinute(`chat-all:${ip}`, REQUESTS_PER_MINUTE, startedAt)
+  if (!all.ok) return tooManyRequests(all.retryAfterMs)
+  const received = await receivedChat(request)
+  const limit = limitFor(received, ip, startedAt)
+  if (!limit.ok) return tooManyRequests(limit.retryAfterMs)
+  if (received instanceof Response) return received
+
+  // 2) バスの質問は、専用の道具とプロンプトで答える（AI の鍵が無くても、サーバの文と表で答えられる）。
+  //    ほかの質問は、ここから下が今までどおり（モデルへの入力は 1 文字も変わらない）。
+  if (received.isBus) return busResponse(received, startedAt)
+
+  // 3) 鍵の確認（未設定は 503）
+  if (!isChatConfigured()) {
+    return apiError('NOT_CONFIGURED', 'チャットは未設定です（GEMINI_API_KEY）。', 503)
+  }
+  const { data, conversation, question } = received
 
   // 地図の表示範囲は、ツールの文脈（同じ名前の路線を決める・「このあたり」の inMapView）と、
   // LLM の文脈（広さと中心に近い駅だけ・B3）へ。
-  const viewport = viewportOf(parsed.data.bbox)
+  const viewport = viewportOf(data.bbox)
   // 地図で選択中の駅（P8e）・選んだ地点（②-2）と地図の表示範囲（B3）を LLM の文脈に。解決できなければ文脈なしで続行（安全側）。
   // 住所らしい言い方（丁目・番地）のある問いかも、同時に見る（駅名の「丁目」を外すのに全駅の索引を読むことがある）。
-  const [mapContext, mapPointContext, mapView, addressQuestion] = await Promise.all([
-    resolveMapContext(parsed.data.selectedGrp, parsed.data.radiusM),
-    resolvePointContext(
-      parsed.data.selectedPoint,
-      parsed.data.selectedGrp,
-      parsed.data.selectedTown,
-      lastUser.text,
-    ),
+  // バスの画面でまちを開いていれば、「このまち」がどこかを添える（`ai/bus/open-town.ts`。ほかの画面では空のまま）。
+  const openTown = hasSelection(data) ? null : (data.bus?.municipality ?? null)
+  const [mapContext, mapPointContext, mapView, addressQuestion, townText] = await Promise.all([
+    resolveMapContext(data.selectedGrp, data.radiusM),
+    resolvePointContext(data.selectedPoint, data.selectedGrp, data.selectedTown, question),
     resolveMapView(viewport),
-    isAddressQuestion(lastUser.text),
+    isAddressQuestion(question),
+    openTownPrompt(openTown),
   ])
   const mapViewText = mapView === null ? '' : mapViewPrompt(mapView)
   // 住所らしい問いの住所が町丁目に決まれば、その代表点を、その回の「選んだ地点」にする（地図の地点より問いの住所・2026-12-09・
   // 261208 §9.3）。決まらなければ、いまの住所の断り方（プロンプトの節と、値を返す道具の結果・②-1）。ほかの問いは変えない。
-  const questionAddress = await questionAddressOf(lastUser.text, addressQuestion)
+  const questionAddress = await questionAddressOf(question, addressQuestion)
   const pointContext = questionAddress.town ?? mapPointContext
   const addressCaveat = questionAddress.caveat
   const addressText = addressCaveat ? addressQuestionPrompt() : ''
   // 地点を選んでいる回のうち、駅を名前で聞く問いと住所の断りの回でない回だけ、エリアの要約に「選んだ地点」を見せ、
   // その使い方の 1 行を地点の節に足す（2026-12-09・261208 §7.1）。見せるかは 1 つの判定（selectedPoint）で決める。
-  const selectedPoint = selectedPointOf(pointContext, parsed.data.radiusM, addressCaveat)
+  const selectedPoint = selectedPointOf(pointContext, data.radiusM, addressCaveat)
   // 地図で地点を選んでいる回だけ、地点の節を足し、駅の値を返す道具が地点の近くの駅を引いた結果に断り方を添える（②-2）。
   // 住所の断りの回は住所の断り方だけにする（2 つの括弧を並べない）。ほかの問いは変えない。
   const pointText = pointContext === null ? '' : pointPromptOf(pointContext, selectedPoint !== null)
   const pointCaveatGrps =
     pointContext === null || addressCaveat
       ? new Set<string>()
-      : caveatStationGrps(
-          pointContext.stations,
-          lastUser.text,
-          pointContext.town?.source === 'question',
-        )
+      : caveatStationGrps(pointContext.stations, question, pointContext.town?.source === 'question')
   // 断り方の地点の呼び名（町丁目の代表点なら「◯◯の代表点」・地図の地点は「選んだ地点」のまま）。
   const pointTown = pointContext?.town ?? null
   // 中古マンションのカタログの行は、それを聞く回だけ見せる（毎回見せると「東京駅の人口推移」が駅の詳細を使わなくなった・
   // 2026-12-10・`condo-question.ts`）。よく行く場所・予算の問い（`origin-question.ts`・2026-12-12・不動産 PR-5）も、中古マンションの
   // 値を指すので同じ行を見せ、その 2 つの回だけランキングの値の範囲と近い順（引数と使い方の行）を見せる。所要時間の問いの回だけ、
   // 所要時間のデータが無いことの行を見せる。ほかの問いのシステムプロンプトと道具の型は、どれも足す前と同じ。
-  const rankRangeQuestion = asksAboutCondo(lastUser.text) || asksAboutOrigin(lastUser.text)
+  const rankRangeQuestion = asksAboutCondo(question) || asksAboutOrigin(question)
   const promptOptions = {
     condoQuestion: rankRangeQuestion,
     rankRangeQuestion,
-    travelTimeQuestion: asksAboutTravelTime(lastUser.text),
+    travelTimeQuestion: asksAboutTravelTime(question),
   }
   // 「この区」の問いの回は、地図の範囲で絞る選択肢を道具から外す（2026-11-12・261110 §3.4.1）。
   const toolOptions = {
-    hideMapView: hidesMapViewOption(lastUser.text, mapView),
+    hideMapView: hidesMapViewOption(question, mapView),
     addressQuestion: addressCaveat,
     pointCaveatGrps,
     pointPlaceJa: pointTown === null ? undefined : townPointLabelJa(pointTown.town),
@@ -525,7 +539,7 @@ export async function POST(request: Request): Promise<Response> {
     // アプリの案内の答えのあとの候補だけが使う（道具の説明・型・結果は変えない・261219 §7）。
     selectionSubject: selectionSubjectFor(mapContext, mapPointContext),
     // これからの人口だけを聞く回は、2025 年の人口の断りの添え方を渡さない（将来の答えに断りだけが付いた・261222 §19.3）。
-    futureOnly: asksOnlyAboutFuture(lastUser.text),
+    futureOnly: asksOnlyAboutFuture(question),
     // 質問に書かれた、これからの年（モデルは年を渡し忘れることが多い・260728 §10.9）。続きの質問のために、前の質問も見る。
     askedYears: askedFutureYears(
       conversation.filter(({ role }) => role === 'user').map(({ text }) => text),
@@ -534,7 +548,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   // 案内の道具は、アプリそのものについての問いの回だけモデルに見せる（2026-12・261128 §6.4）。ほかの問いに
   // 見える道具は main と同じ（見せるだけで、関係の無い問いの道具の選び方が変わった）。
-  const appQuestion = asksAboutApp(lastUser.text)
+  const appQuestion = asksAboutApp(question)
   // 失敗を記録するとき、提供元の説明に紛れた発話を伏せるために使う（ログには決して出さない）。
   const utterances = conversation.map((message) => message.text)
 
@@ -560,7 +574,12 @@ export async function POST(request: Request): Promise<Response> {
       const result = streamText({
         model: chatModel(),
         system:
-          buildSystemPrompt(promptOptions) + mapContext + pointText + mapViewText + addressText,
+          buildSystemPrompt(promptOptions) +
+          mapContext +
+          pointText +
+          townText +
+          mapViewText +
+          addressText,
         tools,
         activeTools: activeToolNames(tools, appQuestion),
         stopWhen: stepCountIs(MAX_TOOL_STEPS),

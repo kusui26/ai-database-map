@@ -22,6 +22,7 @@ import {
   stationLegendSchema,
 } from './area-summary'
 import { MAX_AREAS } from './area-ref'
+import { MUNICIPALITY_CODE_PATTERN } from './transit-codes'
 
 // --- メッセージ ---------------------------------------------------------
 export const messageSchema = z.object({
@@ -31,7 +32,8 @@ export const messageSchema = z.object({
 export type Message = z.infer<typeof messageSchema>
 
 // --- 地図アクション（返答ストリーミング中に即時実行） -------------------
-export const mapActionSchema = z.discriminatedUnion('type', [
+/** 駅と地点の地図に描ける操作（MCP の `render_map` が受け取るのもこれ）。 */
+export const drawnActionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('flyTo'),
     lon: z.number(),
@@ -97,7 +99,26 @@ export const mapActionSchema = z.discriminatedUnion('type', [
       },
     ),
 ])
+
+/**
+ * **バスの地図で、まちを開く**（`/bus?m=コード`・2027-01-01・PR-4）。`districtJa` があれば、その地区へ寄って印を付ける。
+ * バスの画面でないとき（ふだんの地図・知らない受け手）は何もしない——答えの下に、バスの地図への入口がある。
+ */
+const showMunicipalitySchema = z.object({
+  type: z.literal('showMunicipality'),
+  code: z.string().regex(MUNICIPALITY_CODE_PATTERN),
+  districtJa: z.string().nullable(),
+})
+
+export const mapActionSchema = z.discriminatedUnion('type', [
+  ...drawnActionSchema.options,
+  showMunicipalitySchema,
+])
+/** 駅と地点の地図に描ける操作。 */
+export type DrawnAction = z.infer<typeof drawnActionSchema>
 export type MapAction = z.infer<typeof mapActionSchema>
+/** バスの地図でまちを開く（`showMunicipality`）操作。 */
+export type ShowMunicipalityAction = Extract<MapAction, { type: 'showMunicipality' }>
 /** 駅の色分け（`colorStations`）の操作。 */
 export type ColorStationsAction = Extract<MapAction, { type: 'colorStations' }>
 
@@ -563,6 +584,50 @@ export const panelSchema = z.discriminatedUnion('type', [
     size: sizeSchema,
   }),
   z.object({
+    /**
+     * バスが 1 路線だけの地区の一覧（2027-01-01・PR-4・`docs/transit_data.md` §12）。`draft` は、国の「交通空白」リストアップ調査の下調べ用に
+     * 頼まれた候補の下書き（人口・面積・わけの列）、そうでなければ地区を聞かれたときの一覧（来る路線・75 歳以上・平日の本数の列）。
+     *
+     * **表はサーバが作る**（AI は、聞かれたことを条件に直すだけ）。中身は共通 API（`GET /api/transit/municipalities/[code]/districts`）の
+     * 応答から作ったもので、同じ条件の CSV と印刷に行ける（`queryString`）。
+     */
+    type: z.literal('busDistricts'),
+    title: z.string(),
+    draft: z.boolean(),
+    code: z.string().regex(MUNICIPALITY_CODE_PATTERN),
+    nameJa: z.string(),
+    /** 絞った条件（「平日の本数が片道 5 本以下」）。絞っていなければ null。 */
+    conditionsJa: z.string().nullable(),
+    orderJa: z.string(),
+    /** 見出しに添える、地区の数と人（「118 地区・55,847 人（人の多い順）」「118 地区のうち、人の多い順に 5 地区・9,628 人」）。 */
+    countJa: z.string(),
+    /** 条件に合う地区の数と、そのうち一覧にする数（「5 地区だけ」と頼まれたら 5。`rows` は、さらに途中までのことがある）。 */
+    total: z.number().int(),
+    listed: z.number().int(),
+    rows: z.array(
+      z.object({
+        nameJa: z.string(),
+        people: z.number().int(),
+        over75Ja: z.string(),
+        areaKm2: z.number(),
+        linesJa: z.array(z.string()),
+        weekdayTripsJa: z.string(),
+        reasonJa: z.string(),
+        /** 地区の一部の人だけを数えた行の、地区の全部の人と、その断り（`reasonJa` にも入っている）。全部を数えていれば null。 */
+        wholePeople: z.number().int().nullable(),
+        partlyJa: z.string().nullable(),
+        lon: z.number(),
+        lat: z.number(),
+      }),
+    ),
+    /** 表の下の断り（1 路線だけの所のほかの人・下書きなら、選ぶのは市区町村だということ）。 */
+    notesJa: z.array(z.string()),
+    /** 共通 API と CSV に付ける `?…`（絞っていなければ空）。 */
+    queryString: z.string(),
+    placement: placementSchema,
+    size: sizeSchema,
+  }),
+  z.object({
     type: z.literal('markdown'),
     body: z.string(),
     placement: placementSchema,
@@ -588,6 +653,7 @@ export type EvacuationListPanel = PanelOf<'evacuationList'>
 export type EscapeDirectionPanel = PanelOf<'escapeDirection'>
 export type StationProfilePanel = PanelOf<'stationProfile'>
 export type AreaSummaryPanel = PanelOf<'areaSummary'>
+export type BusDistrictsPanel = PanelOf<'busDistricts'>
 
 /** パネル表示バリアント（チャット内=compact／ドロワー・モーダル=full）。 */
 export type PanelSize = NonNullable<z.infer<typeof sizeSchema>>

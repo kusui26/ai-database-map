@@ -25,6 +25,15 @@ import {
   type WritePeople,
 } from './numbers'
 
+/** 文の中での、分け方ごとの所の言い方（「駅の近くが 15%・2 路線以上のバスが来る所が 23%」）。 */
+export const CLASS_PLACES_JA: Readonly<Record<TransitClassId, string>> = {
+  rail: '駅の近く',
+  many: '2 路線以上のバスが来る所',
+  booked: '予約制の乗り物か定期船のある所',
+  one: 'バスが 1 路線だけの所',
+  none: 'バス停の見つからない所',
+}
+
 /** 分け方の名前・決まり・色（`TRANSIT_CLASSES`）。 */
 export function classOf(id: TransitClassId): TransitClass {
   const found = TRANSIT_CLASSES.find((each) => each.id === id)

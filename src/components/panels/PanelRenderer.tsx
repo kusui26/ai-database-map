@@ -17,6 +17,7 @@ import { AreaSummary } from './AreaSummary'
 import { TrendChart } from './TrendChart'
 import { StatTable } from './StatTable'
 import { BarChart } from './BarChart'
+import { BusDistricts } from './BusDistricts'
 import { RankingTable } from './RankingTable'
 import { ScatterChart } from './ScatterChart'
 
@@ -53,6 +54,8 @@ export function PanelRenderer({
       return <StationProfile panel={panel} />
     case 'areaSummary':
       return <AreaSummary panel={panel} />
+    case 'busDistricts':
+      return <BusDistricts panel={panel} />
     default: {
       const exhaustive: never = panel
       return exhaustive

@@ -308,7 +308,10 @@ export const transitDistrictSchema = z.object({
   /** 人の住むマスの面積の和（km²・地区の全部の広さではない）。 */
   areaKm2: z.number(),
   lines: z.array(transitDistrictLineSchema),
-  /** 平日の片道の本数の短い書き方（「9 本」「分からない」。場所によって違う路線が来るときは並べる：「9 本／5 本」）。 */
+  /**
+   * 平日の片道の本数の短い書き方（「9 本」「分からない」）。場所によって違う路線が来るときは、`lines` と同じ順に並べる（「9 本／5 本」）。
+   * どの路線も同じ本数なら 1 つだけ。
+   */
   weekdayTripsJa: z.string(),
   /** 人がいちばん多いマスのまん中（地図に地区の名前を置く所）。 */
   lon: z.number(),
@@ -360,6 +363,100 @@ export const transitMunicipalitySchema = z.object({
   bounds: transitBoundsSchema,
 })
 export type TransitMunicipality = z.infer<typeof transitMunicipalitySchema>
+
+// --- まちの地区の一覧を、条件で絞る（GET /api/transit/municipalities/[code]/districts） ---------------
+
+/**
+ * 並べ方：人の多い順と少ない順・75 歳以上の割合の高い順と人数の多い順・平日の本数の少ない順と多い順・2050 年の人の多い順・2050 年までに
+ * 減る人の多い順・洪水の想定区域の人の多い順。
+ */
+export const districtOrderSchema = z.enum([
+  'people',
+  'fewPeople',
+  'over75',
+  'over75People',
+  'trips',
+  'mostTrips',
+  'future',
+  'decline',
+  'flood',
+])
+export type DistrictOrder = z.infer<typeof districtOrderSchema>
+
+/**
+ * 地区を絞る条件（2027-01-01・PR-4）。画面の下書き・CSV・AI の道具が、同じ条件を使う——AI は聞かれたことをこの条件に直すだけで、
+ * 絞り込みも、合計も、文も、サーバが作る。本数・日曜・路線は、地区の中の「その路線が来る所」ごとに見る。
+ */
+export const districtConditionsSchema = z.object({
+  /** 地区の名前（一部でもよい。頭に `^` を付けると、その言葉で始まる地区だけ。いくつか並べると、どれかに当たる地区）。 */
+  districts: z.array(z.string()).optional(),
+  /** 来る路線の名前（一部でもよい）。 */
+  line: z.string().optional(),
+  /** 住んでいる人が、この数以上。 */
+  minPeople: z.number().optional(),
+  /** 住んでいる人が、この数以下。 */
+  maxPeople: z.number().optional(),
+  /** 平日の片道の本数が、この数以下。 */
+  maxTrips: z.number().optional(),
+  /** 平日の片道の本数が、この数以上。 */
+  minTrips: z.number().optional(),
+  /** 75 歳以上の割合が、この % 以上。 */
+  minOver75: z.number().optional(),
+  /** 2050 年の推計の人が、この数以下。 */
+  maxFuture: z.number().optional(),
+  /** 日曜に 1 本も来ない（none）・日曜も来る（some）。 */
+  sunday: z.enum(['none', 'some']).optional(),
+  /** 洪水の浸水想定区域に住む人がいる。 */
+  flood: z.boolean().optional(),
+})
+export type DistrictConditions = z.infer<typeof districtConditionsSchema>
+
+/** 条件と並べ方と、返す地区の数の上限。 */
+export const districtQuerySchema = districtConditionsSchema.extend({
+  order: districtOrderSchema.optional(),
+  limit: z.number().int().optional(),
+})
+export type DistrictQuery = z.infer<typeof districtQuerySchema>
+
+export const transitDistrictListSchema = z.object({
+  ...transitCommon,
+  code: z.string().regex(MUNICIPALITY_CODE_PATTERN),
+  nameJa: z.string(),
+  labelJa: z.string(),
+  /** 絞った条件（「平日の本数が片道 5 本以下・75 歳以上が 50% 以上」）。絞っていなければ null。 */
+  conditionsJa: z.string().nullable(),
+  order: districtOrderSchema,
+  orderJa: z.string(),
+  /** 条件に合う地区の数（`districts` は上限があれば途中まで）。 */
+  total: z.number().int().min(0),
+  /** 条件に合う所に住む人（割合の分母は、まちの 1 路線だけの場所の人）。 */
+  matched: transitPeopleSchema,
+  /** `limit` で途中までにしたとき、返した地区に住む人（同じ分母）。全部を返したときは null。 */
+  shown: transitPeopleSchema.nullable(),
+  /** 本数か日曜で絞ったとき、時刻表が見つからず、比べられずに外した地区の数。 */
+  unknownTrips: z.number().int().min(0),
+  /** `summaryJa` の中の、短く言い直すときも落とせない断り（何を数えたか・洪水のほかの災害のこと）。無ければ空。 */
+  caveatsJa: z.array(z.string()),
+  /** 下書きとして出すときの文（`summaryJa` は、地区を聞かれたときの文）。 */
+  draftJa: z.array(z.string()),
+  /** 2050 年を聞かれたときの文（条件に合う地区を合わせた推計。地区ごとの推計は 2050 年だけ）。 */
+  futureJa: z.array(z.string()),
+  /** この一覧のほかに、気をつけて見る場所（バス停の見つからない所など）に住む人。無ければ null。 */
+  notListedJa: z.string().nullable(),
+  districts: z.array(
+    transitDistrictSchema.extend({
+      /**
+       * 場所によって違う路線が来る地区で、条件（路線・本数・日曜）に合う路線の来る所の人だけを数えたときの、その地区の全部の人（2050 年や
+       * 洪水の数も、合う所だけのもの）。地区の全部を数えていれば null。
+       */
+      wholePeople: z.number().int().min(0).nullable(),
+      /** 候補に挙げたわけ（「バスは「窪津線」だけ・平日は片道 5 本・75 歳以上 22%」）。 */
+      reasonJa: z.string(),
+    }),
+  ),
+})
+export type TransitDistrictList = z.infer<typeof transitDistrictListSchema>
+export type ListedDistrict = TransitDistrictList['districts'][number]
 
 // --- 路線（GET /api/transit/lines/[id]） --------------------------------------------------
 

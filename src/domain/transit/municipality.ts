@@ -21,8 +21,8 @@ import {
 } from '@/shared/transit'
 import { allKeysOf, classPeopleOf, oneLineOf, yearRowOf } from './one-line'
 import { boundsOf, cellsOf } from './cells'
-import { districtsOf } from './districts'
-import { basisOf, lineRefOf, namedLineJa } from './lines'
+import { districtsOf, topDistrictJa } from './districts'
+import { basisOf, lineRefOf } from './lines'
 import {
   BOOKED_NOTE_JA,
   NATIONAL_LINES_NOTE_JA,
@@ -31,7 +31,15 @@ import {
   PROJECTION_NOTE_JA,
   WALK_NOTE_JA,
 } from './notes'
-import { afterShare, dateJa, peopleJa, peopleOf, shareJa, thousandPeopleJa } from './numbers'
+import {
+  afterShare,
+  dateJa,
+  monthJa,
+  peopleJa,
+  peopleOf,
+  shareJa,
+  thousandPeopleJa,
+} from './numbers'
 import {
   COUNTING_SOURCES,
   DISTRICTS_SOURCE,
@@ -71,26 +79,9 @@ function oneLineOfMunicipality(row: TransitMunicipalityRow): TransitOneLine {
   )
 }
 
-/** 文の中に名前を並べる路線の数の上限。 */
-const NAMED_LINES = 2
-
-/** 地区に来る 1 路線の言い方。会社も書く（「43」だけでは分からない）。場所によって違う路線が来る地区では、並べるか、数を言う。 */
-function onlyLinesJa(lines: TransitDistrict['lines']): string {
-  const names = lines.map(namedLineJa)
-  if (names.length === 1) return `${names[0]}だけ`
-  return names.length <= NAMED_LINES
-    ? `場所によって、${names.join('か')}だけ`
-    : `場所によって違う ${names.length} 路線の、どれか 1 つだけ`
-}
-
-/** いちばん人の多い地区の文。 */
-function topDistrictJa(top: TransitDistrict): string {
-  return `いちばん多い地区は、${top.nameJa}の ${peopleJa(top.people)}（${onlyLinesJa(top.lines)}）です。`
-}
-
-/** 1 路線だけの場所が見つからないまちの文（人の多いほうを言う）。 */
-function zeroSentences(row: TransitMunicipalityRow): string[] {
-  const none = `${row.name}では、バスが 1 路線だけの場所は見つかりませんでした。`
+/** 1 路線だけの場所が見つからないまちの文（人の多いほうを言う）。`placeJa` は、まちの呼び方。 */
+export function zeroSentences(row: TransitMunicipalityRow, placeJa: string = row.name): string[] {
+  const none = `${placeJa}では、バスが 1 路線だけの場所は見つかりませんでした。`
   const { rail, many, booked, none: unfound } = row.byClass
   if (row.zero === 'served') {
     const served = shareJa(rail + many, row.people)
@@ -128,13 +119,18 @@ function areasJa(name: string, areas: number, thousand: number): string {
   return areas === 0 ? `${name}は 0 地区` : `${name}は ${areas} 地区・${thousandPeopleJa(thousand)}`
 }
 
-/** 国の一覧表の行。「交通空白」と「要モニタリング地区」の両方を必ず言う（片方だけだと、届けを言い落とす）。 */
+/** 国の一覧表の行の中身。「交通空白」と「要モニタリング地区」の両方を必ず言う（片方だけだと、届けを言い落とす）。 */
+function officialCountsJa(row: TransitOfficialRow, municipalityName: string): string {
+  const whole = row.name === municipalityName ? '' : `${row.name}の全体で、`
+  return `${whole}${areasJa('「交通空白」', row.gapAreas, row.gapPeopleThousand)}、${areasJa('要モニタリング地区', row.watchAreas, row.watchPeopleThousand)}です。`
+}
+
+/** 国の一覧表の行（画面のまちのカードと、AI が国の届けを聞かれたとき）。 */
 export function officialOf(
   row: TransitOfficialRow | null,
   municipalityName: string,
 ): TransitOfficial | null {
   if (row === null) return null
-  const whole = row.name === municipalityName ? '' : `${row.name}の全体で、`
   return {
     nameJa: row.name,
     listedOn: row.listedOn,
@@ -143,11 +139,21 @@ export function officialOf(
     watchAreas: row.watchAreas,
     watchPeopleThousand: row.watchPeopleThousand,
     listed: row.gapAreas + row.watchAreas > 0,
-    textJa: `国の「交通空白」等リストアップ一覧表（${dateJa(row.listedOn)}集計）では、${whole}${areasJa('「交通空白」', row.gapAreas, row.gapPeopleThousand)}、${areasJa('要モニタリング地区', row.watchAreas, row.watchPeopleThousand)}です。`,
+    textJa: `国の「交通空白」等リストアップ一覧表（${dateJa(row.listedOn)}集計）では、${officialCountsJa(row, municipalityName)}`,
   }
 }
 
-function notesOf(row: TransitMunicipalityRow): string[] {
+/** 国の一覧表の行の短い言い方（前の文で「国の『交通空白』リストアップ調査」と言ったあと）。どちらも 0 と届けたまちは、言わない。 */
+export function officialShortSentences(row: TransitMunicipalityRow): string[] {
+  const { official } = row
+  if (official === null || official.gapAreas + official.watchAreas === 0) return []
+  return [
+    `国の一覧表（${monthJa(official.listedOn)}集計）では、${officialCountsJa(official, row.name)}`,
+  ]
+}
+
+/** 読むときの注意（まちと、まちの地区の一覧で同じ）。 */
+export function municipalityNotes(row: TransitMunicipalityRow): string[] {
   const untimed = row.lines.some((line) => line.source !== 'timetable')
   return [
     PEOPLE_NOTE_JA,
@@ -159,7 +165,7 @@ function notesOf(row: TransitMunicipalityRow): string[] {
   ]
 }
 
-function sourcesOf(row: TransitMunicipalityRow): TransitSourceRef[] {
+export function municipalitySources(row: TransitMunicipalityRow): TransitSourceRef[] {
   return [
     ...COUNTING_SOURCES,
     PEOPLE_SOURCE,
@@ -212,9 +218,9 @@ export function municipalityOf(row: TransitMunicipalityRow): TransitMunicipality
     ...mapOf(row),
     timetablesTakenOn: row.takenOn,
     summaryJa: municipalitySentences(row, oneLine, districts),
-    notesJa: notesOf(row),
+    notesJa: municipalityNotes(row),
     noticesJa: odptNoticesJa(row.takenOn),
-    sources: sourcesOf(row),
+    sources: municipalitySources(row),
     oneLine,
     zeroReason: row.zero,
     fewStopsJa: row.fewStops ? FEW_STOPS_JA : null,

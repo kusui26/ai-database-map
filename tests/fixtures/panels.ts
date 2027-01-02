@@ -371,6 +371,38 @@ export const PANEL_FIXTURES: readonly Panel[] = [
     notIncludedJa: ['増えた・減った理由（再開発・転入・住宅の供給など）', '年齢構成・世帯の形'],
     sources: [source],
   },
+  {
+    type: 'busDistricts',
+    title: '土佐清水市：候補の一覧（下書き）',
+    draft: true,
+    code: '39209',
+    nameJa: '土佐清水市',
+    conditionsJa: '平日の本数が片道 5 本以下',
+    orderJa: '人の多い順',
+    countJa: '8 地区・1,593 人（人の多い順）',
+    total: 8,
+    listed: 8,
+    rows: [
+      {
+        nameJa: 'グリーンハイツ',
+        people: 703,
+        over75Ja: '22%',
+        areaKm2: 0.34,
+        linesJa: ['窪津線'],
+        weekdayTripsJa: '5 本',
+        reasonJa: 'バスは「窪津線」だけ・平日は片道 5 本・75 歳以上 22%',
+        wholePeople: null,
+        partlyJa: null,
+        lon: 132.98,
+        lat: 32.79,
+      },
+    ],
+    notesJa: [
+      'このほかに、歩いて行けるバス停が見つからない場所に 277 人が住んでいます。',
+      '候補を選ぶのは市区町村です。',
+    ],
+    queryString: '?maxTrips=5',
+  },
   { type: 'markdown', body: '第 1 段落です。\n\n第 2 段落です。' },
 ]
 

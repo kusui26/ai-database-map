@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   aboutPeopleJa,
   afterShare,
+  afterWordJa,
   dateJa,
   hoursJa,
   peopleJa,
@@ -56,6 +57,11 @@ describe('人の数', () => {
   ])('国の一覧表の千人の数：%s → %s', (thousand, expected) => {
     expect(thousandPeopleJa(thousand)).toBe(expected)
   })
+
+  it('言葉のあとに続けるとき、数字の前は空け、「約」の前は空けない', () => {
+    expect(`場所に${afterWordJa(peopleJa(300))}`).toBe('場所に 300 人')
+    expect(`場所に${afterWordJa(aboutPeopleJa(330_000))}`).toBe('場所に約 33 万人')
+  })
 })
 
 describe('割合', () => {
@@ -87,6 +93,18 @@ describe('割合', () => {
   it('割合は四捨五入する前の数で出し、1 を超えない', () => {
     expect(peopleOf(1.4, 2.8)).toEqual({ people: 1, peopleJa: '1 人', share: 0.5, shareJa: '50%' })
     expect(peopleOf(10.0004, 10).share).toBe(1)
+  })
+
+  it('並べ方と条件に使う数も、書き方と同じ分け方（「0%」「—」と書く所が、高い順の先頭に来ない）', () => {
+    const shareOf = (part: number, whole: number) => {
+      const { share, shareJa: written } = peopleOf(part, whole)
+      return [share, written]
+    }
+    expect(shareOf(0.49, 0.52)).toEqual([0, '0%'])
+    expect(shareOf(0.3, 0.4)).toEqual([0, '—'])
+    expect(shareOf(1.1, 1.2)).toEqual([1, '100%'])
+    expect(shareOf(0, 0)).toEqual([0, '—'])
+    expect(shareOf(1, 3)).toEqual([0.3333, '33%'])
   })
 
   it('続ける言葉は、% のあとだけ 1 字あける', () => {

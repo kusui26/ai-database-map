@@ -18,6 +18,7 @@ import {
   type StationDetail,
   type StationProfile,
 } from '@/shared/api'
+import { type Panel } from '@/shared/protocol'
 
 /** 駅詳細ツールの副産物（焦点カテゴリ・集約半径つき）。 */
 export type StationDetailEffect = {
@@ -112,6 +113,20 @@ export type GuideEffect = {
   readonly suggestionsJa: readonly string[]
 }
 
+/**
+ * バスの質問の副産物（2027-01-01・PR-4・`docs/transit_data.md` §12）。表と図は、サーバが共通 API の値から作ったもの（`panel`）。
+ * まちが決まっていれば、バスの地図でそのまちを開く。答えのあとの候補（チップ）も、サーバが決める。
+ */
+export type BusEffect = {
+  readonly kind: 'bus'
+  /** 答えたまち（市区町村コード）。全国と、まちの決まらない質問では null。 */
+  readonly code: string | null
+  /** 1 つの地区を聞かれたとき、地図で寄る地区。 */
+  readonly districtJa: string | null
+  readonly panel: Panel | null
+  readonly suggestionsJa: readonly string[]
+}
+
 /** ツールが記録しうる副産物（assemble がパネル/地図操作に変換）。 */
 export type ToolEffect =
   | StationDetailEffect
@@ -124,6 +139,7 @@ export type ToolEffect =
   | EvacuationEffect
   | EscapeEffect
   | GuideEffect
+  | BusEffect
 
 /** ツール実行順に副産物を集める収集器（1 リクエストにつき 1 個・クロージャで共有）。 */
 export type EffectCollector = {

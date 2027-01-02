@@ -506,7 +506,7 @@ export type HazardCatalogResponse = z.infer<typeof hazardCatalogResponseSchema>
  * これは「500 で落ちる」で済まず、**別の場所について自信満々に『指定区域に入っていません』と
  * 答える**という最悪の壊れ方になりうる（§7.5）。だから欠落として扱い、400 で弾く。
  */
-function queryNumber(min: number, max: number) {
+export function queryNumber(min: number, max: number) {
   return z.preprocess(
     (value) => (value === '' || value === null ? undefined : value),
     z.coerce.number({ error: '数値が必要です（未指定・空文字は不可）' }).min(min).max(max),

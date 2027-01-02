@@ -18,6 +18,7 @@
 
 import { type FocusEvent } from 'react'
 import { cn } from '@/lib/utils'
+import { type BusPresetId, busQuestionJa } from '@/shared/bus-questions'
 import { jobQuestionsJa } from '@/shared/guide'
 import { type SelectionSubject } from '@/shared/selection-subject'
 
@@ -46,6 +47,10 @@ export const AFTER_POINT: readonly string[] = [
   'この場所に近い駅は？',
 ]
 
+/** バスの画面の候補（2027-01-01・PR-4）。どれも決まった質問で、AI を使わずにすぐ答えが出る。 */
+const AFTER_BUS_TOWN: readonly BusPresetId[] = ['districts', 'draft', 'outlook', 'method']
+const AFTER_BUS_NATION: readonly BusPresetId[] = ['nation', 'nationSunday', 'method']
+
 const AFTER_GENERAL: readonly string[] = [
   '全国で人口が増えた駅ランキング',
   '千葉県で地価が上がった駅は？',
@@ -59,6 +64,9 @@ function usualChips(subject: SelectionSubject, hasMessages: boolean): readonly s
   return hasMessages ? AFTER_GENERAL : []
 }
 
+/** バスの画面で、まちを開いているか、全国か。 */
+export type BusChipScreen = 'town' | 'nation'
+
 /**
  * 出すチップ。**直前の答えに候補があればそれ**（アプリの案内のあとの、できること 4 つの質問・サーバが決める・
  * 2026-12・`docs/261128_fix_PLAN_app_description.md` §6.4）。無ければいつもの候補。会話の前は、最初の画面のボタンが聞く質問を除く。
@@ -67,8 +75,14 @@ export function chipsFor(
   subject: SelectionSubject,
   hasMessages: boolean,
   answerSuggestions: readonly string[] = [],
+  busScreen: BusChipScreen | null = null,
 ): readonly string[] {
   if (answerSuggestions.length > 0) return answerSuggestions
+  // バスの画面の最初の画面では、質問のボタンが同じことを聞くので、候補は出さない。
+  if (busScreen !== null && subject === 'none') {
+    const ids = busScreen === 'town' ? AFTER_BUS_TOWN : AFTER_BUS_NATION
+    return hasMessages ? ids.map((id) => busQuestionJa(id)) : []
+  }
   const chips = usualChips(subject, hasMessages)
   if (hasMessages) return chips
   const askedByButtons = new Set(jobQuestionsJa(subject))
@@ -79,13 +93,15 @@ export function chipsFor(
  * 直前の答えの候補のうち、いま出せるもの（2026-12-19・261219 §7）。候補は、質問を送ったときの選択に合わせてサーバが作る
  * （駅を選んでいれば「この駅…」、何も選んでいなければ駅名の入った例）。そのあと選択が変わったら（駅を外した・駅や地点を
  * 選んだ）出さず、いつもの候補に戻す——選んでいない駅について「この駅…」を聞かせない・選んでいる駅と別の駅の例を押させない。
+ * バスの画面でも同じ：答えのあとにまちを移ったら（`sameTown` が false）、前のまちに合わせた候補は出さない（2027-01-01・PR-4）。
  */
 export function liveAnswerSuggestions(
   suggestions: readonly string[],
   askedSubject: SelectionSubject,
   subject: SelectionSubject,
+  sameTown = true,
 ): readonly string[] {
-  return askedSubject === subject ? suggestions : []
+  return sameTown && askedSubject === subject ? suggestions : []
 }
 
 /**
@@ -103,12 +119,15 @@ export function SuggestionChips({
   subject,
   hasMessages,
   answerSuggestions,
+  busScreen,
   onPick,
   disabled,
   oneRow,
 }: {
   /** 地図でいま選んでいるもの（チャットが地図の選択から決める）。 */
   subject: SelectionSubject
+  /** バスの画面なら、まちか全国か（ふだんの地図では null）。 */
+  busScreen: BusChipScreen | null
   hasMessages: boolean
   /** 直前の答えに付いてきた候補のうち、いま出せるもの（`liveAnswerSuggestions`・無ければ空）。 */
   answerSuggestions: readonly string[]
@@ -125,7 +144,7 @@ export function SuggestionChips({
    */
   oneRow: boolean
 }) {
-  const chips = chipsFor(subject, hasMessages, answerSuggestions)
+  const chips = chipsFor(subject, hasMessages, answerSuggestions, busScreen)
   if (chips.length === 0) return null
 
   return (

@@ -294,6 +294,21 @@ describe('チャットの送信に地点を載せる（selectedPoint）', () => 
     })
   })
 
+  it('バスの画面を開いているときだけ、そのことと、開いているまちを送る（2027-01-01・PR-4）', () => {
+    const bus = { municipality: '39209' }
+    expect(chatBody(null, 1000, null, null, null, bus)).toEqual({ body: { bus } })
+    expect(chatBody(null, 1000, null, null, null, { municipality: null })).toEqual({
+      body: { bus: { municipality: null } },
+    })
+    // 駅や地点を選んでいれば、それも一緒に（「ここ」がどこかは、サーバが決める）
+    expect(chatBody('日吉#1', 1000, null, null, null, bus)).toEqual({
+      body: { selectedGrp: '日吉#1', radiusM: 1000, bus },
+    })
+    expect(chatBody('日吉#1', 1000, null, null, null, null)).toEqual({
+      body: { selectedGrp: '日吉#1', radiusM: 1000 },
+    })
+  })
+
   it('地点を渡さない呼び方（以前の呼び方）・地点が無いときは、以前の送信と同じ', () => {
     expect(chatBody(null, 1000, null)).toBeUndefined()
     expect(chatBody(null, 1000, null, null)).toBeUndefined()
